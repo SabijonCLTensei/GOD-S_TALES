@@ -1,0 +1,215 @@
+import React, { useEffect, useState } from "react";
+import { X, Users, Heart, Send, ShieldAlert, Ban, Globe, Sparkles } from "lucide-react";
+import { api, resolveMediaUrl } from "../api";
+import { formatRelativeTime, getAuraBannerStyle, getConceptGradient, getInitials } from "../utils/cosmicArt";
+
+export default function GodProfileModal({ godId, onClose, onOpenWorld, onRefreshDashboard, notify }) {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState(null);
+  const [pmText, setPmText] = useState("");
+  const [reportReason, setReportReason] = useState("");
+  const [showReport, setShowReport] = useState(false);
+
+  const load = async () => {
+    try {
+      setError(null);
+      const res = await api.getGodProfile(godId);
+      setData(res);
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  useEffect(() => {
+    if (godId) load();
+  }, [godId]);
+
+  if (!godId) return null;
+
+  const handleNeighbor = async () => {
+    try {
+      await api.requestNeighbor(godId);
+      notify("Neighbor request sent!");
+      load();
+    } catch (err) {
+      notify(err.message);
+    }
+  };
+
+  const handleToggleFollow = async () => {
+    try {
+      if (data.relationship.is_following) {
+        const res = await api.unfollowAngel(godId);
+        notify(res.message);
+      } else {
+        const res = await api.followAngel(godId);
+        notify(res.message);
+      }
+      await load();
+      await onRefreshDashboard();
+    } catch (err) {
+      notify(err.message);
+    }
+  };
+
+  const handleSendPm = async (e) => {
+    e.preventDefault();
+    if (!pmText.trim()) return;
+    try {
+      await api.sendMessage({ recipient_god_id: godId, body: pmText.trim() });
+      setPmText("");
+      notify("Private whisper delivered.");
+    } catch (err) {
+      notify(err.message);
+    }
+  };
+
+  const handleBlockToggle = async () => {
+    try {
+      if (data.relationship.is_blocked) {
+        await api.unblockGod(godId);
+        notify("God unblocked.");
+      } else {
+        await api.blockGod(godId);
+        notify("God blocked.");
+      }
+      load();
+    } catch (err) {
+      notify(err.message);
+    }
+  };
+
+  const handleReport = async (e) => {
+    e.preventDefault();
+    if (!reportReason.trim()) return;
+    try {
+      const res = await api.submitReport({ target_type: "GOD", target_id: godId, reason: reportReason });
+      notify(res.message);
+      setShowReport(false);
+      setReportReason("");
+    } catch (err) {
+      notify(err.message);
+    }
+  };
+
+  const avatarSrc = resolveMediaUrl(data?.god?.avatar_url);
+  const coverSrc = resolveMediaUrl(data?.god?.cover_url);
+  const primaryConcept = data?.concepts?.find((c) => c.association_role === "PRIMARY")?.name;
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="card modal-card" onClick={(e) => e.stopPropagation()}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.6rem" }}>
+          <h3 style={{ margin: 0 }}>God Profile</h3>
+          <button className="btn" onClick={onClose}><X size={16} /></button>
+        </div>
+
+        {error && <p style={{ color: "var(--rose)" }}>{error}</p>}
+        {!data && !error && <p style={{ color: "var(--text-muted)" }}>Loading celestial profile...</p>}
+
+        {data && (
+          <div>
+            <div className="card" style={{ ...getAuraBannerStyle(data.god.aura_theme), padding: "1rem", marginBottom: "0.85rem" }}>
+              {coverSrc && <img src={coverSrc} alt="Domain cover" className="domain-cover-banner" style={{ height: 120 }} />}
+              <div style={{ display: "flex", gap: "0.85rem", alignItems: "center" }}>
+                <div className="avatar-orb" style={{ width: 58, height: 58, border: "2px solid var(--gold)", background: getConceptGradient(primaryConcept).background }}>
+                  {avatarSrc ? <img src={avatarSrc} alt={data.god.godname} className="avatar-img" /> : getInitials(data.god.godname)}
+                </div>
+                <div>
+                  <span className="badge badge-gold">DOMAIN: {data.god.domain_name}</span>
+                  <h2 style={{ margin: "0.3rem 0 0.15rem" }}>{data.god.godname}</h2>
+                  <p style={{ color: "#cbd5e1", fontSize: "0.88rem", margin: 0 }}>{data.god.bio}</p>
+                </div>
+              </div>
+            </div>
+
+            <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginBottom: "0.75rem" }}>
+              <span className="badge badge-gold">{Number(data.god.dp_balance).toFixed(1)} DP</span>
+              {data.god.angel_count !== null && <span className="badge">{data.god.angel_count} Angels</span>}
+              <span className="badge">{data.god.neighbor_count} Neighbors</span>
+            </div>
+
+            <div style={{ marginBottom: "0.75rem" }}>
+              <strong style={{ fontSize: "0.85rem" }}>Concepts:</strong>
+              <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap", marginTop: "0.3rem" }}>
+                {data.concepts.map((c, i) => (
+                  <span key={i} className="badge badge-gold">{c.name} ({c.association_role})</span>
+                ))}
+                {data.angel_contributed_concepts.map((ac, i) => (
+                  <span key={i} className="badge badge-cyan">{ac.concept_name} ← {ac.angel_godname}</span>
+                ))}
+              </div>
+            </div>
+
+            {data.worlds.length > 0 && (
+              <div style={{ marginBottom: "0.85rem" }}>
+                <strong style={{ fontSize: "0.85rem" }}>Public Worlds:</strong>
+                <div style={{ display: "flex", flexDirection: "column", gap: "0.4rem", marginTop: "0.35rem" }}>
+                  {data.worlds.map((w) => (
+                    <div key={w.world_id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "0.85rem", padding: "0.35rem 0.5rem", background: "var(--bg-elevated)", borderRadius: 10 }}>
+                      <span><strong>{w.name}</strong> <span className="badge badge-cyan">{w.primary_concept_name || "Universe"}</span></span>
+                      {onOpenWorld && (
+                        <button className="btn" onClick={() => onOpenWorld(w.world_id)}><Globe size={13} /> Enter</button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {(data.heavenly_posts || []).length > 0 && (
+              <div style={{ marginBottom: "0.85rem" }}>
+                <strong style={{ fontSize: "0.85rem" }}><Sparkles size={13} color="var(--gold)" /> Recent Heavenly Dispatches ({data.heavenly_posts.length})</strong>
+                <div style={{ display: "flex", flexDirection: "column", gap: "0.4rem", marginTop: "0.35rem", maxHeight: 190, overflowY: "auto" }}>
+                  {data.heavenly_posts.map((hp) => (
+                    <div key={hp.post_id} style={{ padding: "0.5rem 0.65rem", background: "var(--bg-elevated)", borderRadius: 10, fontSize: "0.84rem" }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", gap: "0.5rem" }}>
+                        <strong>{hp.title || hp.post_type}</strong>
+                        <span style={{ color: "var(--text-muted)", fontSize: "0.75rem" }}>{formatRelativeTime(hp.created_at)}</span>
+                      </div>
+                      {hp.body && <div style={{ color: "#cbd5e1", marginTop: "0.2rem" }}>{hp.body.slice(0, 140)}</div>}
+                      <div style={{ fontSize: "0.74rem", color: "var(--gold)", marginTop: "0.2rem" }}>
+                        ❤️ {hp.likes_count || 0} • 💬 {hp.comments_count || 0}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {!data.relationship.is_self && (
+              <>
+                <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginTop: "0.85rem" }}>
+                  {!data.relationship.is_neighbor && (
+                    <button className="btn" onClick={handleNeighbor}><Users size={14} /> Add Neighbor</button>
+                  )}
+                  <button className="btn btn-primary" onClick={handleToggleFollow}>
+                    <Heart size={14} /> {data.relationship.is_following ? "Unfollow Angel" : "Follow as Angel"}
+                  </button>
+                  <button className="btn" onClick={handleBlockToggle}>
+                    <Ban size={14} /> {data.relationship.is_blocked ? "Unblock" : "Block"}
+                  </button>
+                  <button className="btn" onClick={() => setShowReport((v) => !v)}>
+                    <ShieldAlert size={14} /> Report
+                  </button>
+                </div>
+
+                <form onSubmit={handleSendPm} style={{ display: "flex", gap: "0.4rem", marginTop: "0.85rem" }}>
+                  <input className="input" style={{ marginTop: 0 }} value={pmText} onChange={(e) => setPmText(e.target.value)} placeholder={`Whisper to ${data.god.godname} (${data.god.allow_pm_from})...`} />
+                  <button className="btn btn-primary" type="submit"><Send size={14} /></button>
+                </form>
+
+                {showReport && (
+                  <form onSubmit={handleReport} style={{ marginTop: "0.75rem" }}>
+                    <input className="input" value={reportReason} onChange={(e) => setReportReason(e.target.value)} placeholder="Reason for report..." required />
+                    <button className="btn" type="submit" style={{ marginTop: "0.4rem" }}>Submit Report</button>
+                  </form>
+                )}
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

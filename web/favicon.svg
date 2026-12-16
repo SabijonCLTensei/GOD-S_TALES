@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="100%" height="100%">
+  <defs>
+    <radialGradient id="bgGrad" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#3D1559" />
+      <stop offset="100%" stop-color="#1A0B2E" />
+    </radialGradient>
+  </defs>
+  <circle cx="54" cy="54" r="54" fill="url(#bgGrad)" />
+  <!-- Sunburst rays / Divine aura -->
+  <path fill="#FFD700" d="M54,18 L58,32 L72,32 L60,42 L65,56 L54,46 L43,56 L48,42 L36,32 L50,32 Z"/>
+  <!-- Crown / Temple Pillar base -->
+  <path fill="#FFC107" d="M38,62 L70,62 L74,76 L34,76 Z"/>
+  <!-- Base platform -->
+  <path fill="#FFB300" d="M30,80 L78,80 L82,86 L26,86 Z"/>
+  <!-- Center star / gem -->
+  <path fill="#FFFFFF" d="M54,24 L56,30 L62,32 L56,34 L54,40 L52,34 L46,32 L52,30 Z"/>
+</svg>

@@ -1,0 +1,11 @@
+# Build outputs & IDE files
+/android/.gradle/
+/android/app/build/
+/android/build/
+/web/node_modules/
+/web/dist/
+/.idea/
+/.vscode/
+*.iml
+.DS_Store
+Thumbs.db

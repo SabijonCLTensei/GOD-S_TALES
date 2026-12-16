@@ -1,0 +1,57 @@
+version: "3.9"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: gods_tales_db
+    environment:
+      POSTGRES_USER: gods_tales
+      POSTGRES_PASSWORD: divine_secret_password
+      POSTGRES_DB: gods_tales_universe
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+      - ./database/seed.sql:/docker-entrypoint-initdb.d/02_seed.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gods_tales -d gods_tales_universe"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: gods_tales_redis
+    ports:
+      - "6379:6379"
+
+  backend:
+    build:
+      context: ./backend
+    container_name: gods_tales_api
+    environment:
+      PORT: 4000
+      DATABASE_URL: postgres://gods_tales:divine_secret_password@postgres:5432/gods_tales_universe
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: change_this_divine_jwt_secret_in_production
+      CORS_ORIGIN: http://localhost:5173
+    ports:
+      - "4000:4000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  web:
+    build:
+      context: ./web
+    container_name: gods_tales_web
+    environment:
+      VITE_API_URL: http://localhost:4000/api
+    ports:
+      - "5173:5173"
+    depends_on:
+      - backend
+
+volumes:
+  pgdata:

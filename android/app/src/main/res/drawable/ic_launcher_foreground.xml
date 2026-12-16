@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Sunburst rays / Divine aura -->
+    <path
+        android:fillColor="#FFD700"
+        android:pathData="M54,18 L58,32 L72,32 L60,42 L65,56 L54,46 L43,56 L48,42 L36,32 L50,32 Z"/>
+    <!-- Crown / Temple Pillar base -->
+    <path
+        android:fillColor="#FFC107"
+        android:pathData="M38,62 L70,62 L74,76 L34,76 Z"/>
+    <!-- Base platform -->
+    <path
+        android:fillColor="#FFB300"
+        android:pathData="M30,80 L78,80 L82,86 L26,86 Z"/>
+    <!-- Center star / gem -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,24 L56,30 L62,32 L56,34 L54,40 L52,34 L46,32 L52,30 Z"/>
+</vector>

@@ -1,0 +1,150 @@
+const express = require("express");
+const bcrypt = require("bcryptjs");
+const { pool, withTransaction } = require("../config/db");
+const { signGodToken, requireAuth } = require("../middleware/auth");
+
+const router = express.Router();
+
+// POST /api/auth/register — "Register as God"
+router.post("/register", async (req, res) => {
+  try {
+    const { email, godname, weakness, domain_name, concept_id, concept_name } = req.body;
+    if (!email || !godname || !weakness || (!concept_id && !concept_name)) {
+      return res.status(400).json({ error: "Email, Godname, Weakness (password), and a valid Primary Concept are required." });
+    }
+    if (String(weakness).length < 6) {
+      return res.status(400).json({ error: "Weakness must be at least 6 characters." });
+    }
+
+    const result = await withTransaction(async (client) => {
+      // Validate primary concept against controlled dictionary
+      const conceptQuery = concept_id
+        ? await client.query("SELECT * FROM concept WHERE concept_id = $1 AND status = 'APPROVED' AND is_admin_only = FALSE", [concept_id])
+        : await client.query("SELECT * FROM concept WHERE LOWER(name) = LOWER($1) AND status = 'APPROVED' AND is_admin_only = FALSE", [concept_name.trim()]);
+
+      if (conceptQuery.rows.length === 0) {
+        const err = new Error("Selected Concept is not in the approved Concept Dictionary.");
+        err.status = 400;
+        throw err;
+      }
+      const primaryConcept = conceptQuery.rows[0];
+
+      const weaknessHash = await bcrypt.hash(weakness, 10);
+      const finalDomainName = (domain_name && domain_name.trim()) || `${godname.trim()}'s Domain`;
+
+      const godRes = await client.query(
+        `INSERT INTO god (email, godname, weakness_hash, domain_name)
+         VALUES ($1, $2, $3, $4)
+         RETURNING god_id, email, godname, domain_name, domain_rename_count, is_admin, admin_aspect, created_at`,
+        [email.trim().toLowerCase(), godname.trim(), weaknessHash, finalDomainName]
+      );
+      const newGod = godRes.rows[0];
+
+      await client.query(
+        `INSERT INTO god_profile (god_id, bio) VALUES ($1, $2)`,
+        [newGod.god_id, `Sovereign of ${primaryConcept.name} and architect of ${finalDomainName}.`]
+      );
+
+      await client.query(
+        `INSERT INTO god_concept (god_id, concept_id, association_role) VALUES ($1, $2, 'PRIMARY')`,
+        [newGod.god_id, primaryConcept.concept_id]
+      );
+
+      // Initial 200 DP genesis grant recorded on immutable ledger
+      await client.query(
+        `INSERT INTO dp_account (god_id, balance, total_earned) VALUES ($1, 200.00, 200.00)`,
+        [newGod.god_id]
+      );
+      await client.query(
+        `INSERT INTO dp_transaction (tx_type, recipient_god_id, recipient_credit, newly_issued_amount, note)
+         VALUES ('GENESIS_GRANT', $1, 200.00, 200.00, 'Initial Divine Power awakening grant')`,
+        [newGod.god_id]
+      );
+
+      return {
+        god: {
+          ...newGod,
+          bio: `Sovereign of ${primaryConcept.name} and architect of ${finalDomainName}.`,
+          avatar_url: "",
+          cover_url: "",
+          aura_theme: "CELESTIAL_GOLD",
+          dp_balance: "200.00"
+        },
+        primaryConcept
+      };
+    });
+
+    const token = signGodToken(result.god);
+    return res.status(201).json({
+      message: "Ascension complete. Entering your Domain.",
+      token,
+      god: result.god,
+      primary_concept: result.primaryConcept
+    });
+  } catch (err) {
+    if (err.code === "23505") {
+      return res.status(409).json({ error: "Godname, Email, or Domain name is already claimed." });
+    }
+    return res.status(err.status || 500).json({ error: err.message || "Registration failed." });
+  }
+});
+
+// POST /api/auth/login — "Enter Domain"
+router.post("/login", async (req, res) => {
+  try {
+    const { godname, weakness } = req.body;
+    if (!godname || !weakness) {
+      return res.status(400).json({ error: "Godname (or Email) and Weakness are required." });
+    }
+
+    const resGod = await pool.query(
+      `SELECT g.*, p.bio, p.avatar_url, p.cover_url, p.aura_theme, dp.balance AS dp_balance
+       FROM god g
+       LEFT JOIN god_profile p ON p.god_id = g.god_id
+       LEFT JOIN dp_account dp ON dp.god_id = g.god_id
+       WHERE LOWER(g.godname) = LOWER($1) OR LOWER(g.email) = LOWER($1)`,
+      [godname.trim()]
+    );
+    if (resGod.rows.length === 0) {
+      return res.status(401).json({ error: "Unknown Godname or invalid Weakness." });
+    }
+
+    const god = resGod.rows[0];
+    if (god.status !== "ACTIVE") {
+      return res.status(403).json({ error: `Account status is ${god.status}.` });
+    }
+
+    const valid = await bcrypt.compare(weakness, god.weakness_hash);
+    if (!valid) {
+      return res.status(401).json({ error: "Unknown Godname or invalid Weakness." });
+    }
+
+    const token = signGodToken(god);
+    delete god.weakness_hash;
+    return res.json({ message: "Welcome back to your Domain.", token, god });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to enter Domain." });
+  }
+});
+
+// GET /api/auth/me
+router.get("/me", requireAuth, async (req, res) => {
+  try {
+    const godRes = await pool.query(
+      `SELECT g.god_id, g.email, g.godname, g.domain_name, g.domain_rename_count, g.is_admin, g.admin_aspect,
+              p.bio, p.avatar_url, p.cover_url, p.aura_theme, p.profile_visibility, p.concept_visibility,
+              dp.balance AS dp_balance
+       FROM god g
+       LEFT JOIN god_profile p ON p.god_id = g.god_id
+       LEFT JOIN dp_account dp ON dp.god_id = g.god_id
+       WHERE g.god_id = $1`,
+      [req.god.god_id]
+    );
+    if (godRes.rows.length === 0) return res.status(404).json({ error: "God not found." });
+    return res.json({ god: godRes.rows[0] });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to load God profile." });
+  }
+});
+
+module.exports = router;

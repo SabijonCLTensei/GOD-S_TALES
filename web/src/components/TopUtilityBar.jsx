@@ -1,0 +1,266 @@
+import React, { useEffect, useRef, useState } from "react";
+import { Bell, Search, CheckCheck, Coins, Flame } from "lucide-react";
+import { api, resolveMediaUrl } from "../api";
+import { formatRelativeTime, getConceptGradient, getInitials } from "../utils/cosmicArt";
+
+export default function TopUtilityBar({
+  god,
+  notifications,
+  onRefreshNotifications,
+  onOpenGod,
+  onOpenWorld,
+  onNavigate,
+  notify
+}) {
+  const [query, setQuery] = useState("");
+  const [searchResults, setSearchResults] = useState(null);
+  const [searching, setSearching] = useState(false);
+  const [showNotifs, setShowNotifs] = useState(false);
+  const [checkin, setCheckin] = useState({ streak_count: 0, claimed_today: false });
+  const containerRef = useRef(null);
+
+  useEffect(() => {
+    api.getCheckinStatus().then(setCheckin).catch(() => {});
+  }, [god?.god_id]);
+
+  // Debounced live search-as-you-type
+  useEffect(() => {
+    const q = query.trim();
+    if (!q) {
+      setSearchResults(null);
+      return undefined;
+    }
+    const timer = setTimeout(async () => {
+      setSearching(true);
+      try {
+        const res = await api.searchUniverse(q);
+        setSearchResults(res);
+      } catch {
+        // Ignore transient search errors while typing
+      } finally {
+        setSearching(false);
+      }
+    }, 260);
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  // Esc key & outside click dismissal
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") {
+        setSearchResults(null);
+        setShowNotifs(false);
+      }
+    };
+    const onClickOutside = (e) => {
+      if (containerRef.current && !containerRef.current.contains(e.target)) {
+        setSearchResults(null);
+        setShowNotifs(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    document.addEventListener("mousedown", onClickOutside);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("mousedown", onClickOutside);
+    };
+  }, []);
+
+  const handleDailyCheckin = async () => {
+    try {
+      const res = await api.claimDailyCheckin();
+      setCheckin({ streak_count: res.streak_count, claimed_today: true });
+      notify(res.message);
+      await onRefreshNotifications();
+    } catch (err) {
+      notify(err.message);
+    }
+  };
+
+  const unreadCount = (notifications || []).filter((n) => !n.is_read).length;
+
+  const handleSearch = async (e) => {
+    e.preventDefault();
+    if (!query.trim()) {
+      setSearchResults(null);
+      return;
+    }
+    try {
+      const res = await api.searchUniverse(query.trim());
+      setSearchResults(res);
+    } catch (err) {
+      notify(err.message);
+    }
+  };
+
+  const handleMarkAllRead = async () => {
+    try {
+      await api.markNotificationsRead({ all: true });
+      await onRefreshNotifications();
+    } catch (err) {
+      notify(err.message);
+    }
+  };
+
+  const handleClickNotification = async (n) => {
+    try {
+      if (!n.is_read) {
+        await api.markNotificationsRead({ notification_id: n.notification_id });
+        onRefreshNotifications();
+      }
+    } catch (_) {}
+    setShowNotifs(false);
+    if (!onNavigate) return;
+
+    const cat = String(n.category || "").toUpperCase();
+    if (cat === "PRIVATE_MESSAGE") {
+      onNavigate("HEAVENLY", { heavenlySubMode: "WHISPERS" });
+    } else if (cat === "PAAS_GAME") {
+      onNavigate(god?.is_admin && String(n.title || "").includes("Pending") ? "ADMIN" : "GAMES");
+    } else if (cat === "DIVINE_POWER") {
+      onNavigate("DP");
+    } else if (cat.includes("NEIGHBOR") || cat.includes("ANGEL")) {
+      onNavigate("SOCIAL");
+    } else if (n.target_tab) {
+      onNavigate(n.target_tab, n.target_id && n.target_tab === "WORLDS" ? { worldId: n.target_id } : {});
+    } else {
+      onNavigate("HEAVENLY");
+    }
+  };
+
+  const avatarSrc = resolveMediaUrl(god?.avatar_url);
+
+  return (
+    <div ref={containerRef} style={{ position: "relative", marginBottom: "1.25rem" }}>
+      <div className="card" style={{ padding: "0.75rem 1rem", marginBottom: 0, display: "flex", gap: "0.75rem", alignItems: "center", flexWrap: "wrap" }}>
+        <button
+          type="button"
+          className="avatar-orb"
+          style={{ width: 38, height: 38, border: "1px solid var(--gold)", background: getConceptGradient("Time").background, padding: 0, cursor: "pointer" }}
+          onClick={() => onNavigate && onNavigate("DOMAIN")}
+          title={`${god?.godname} — Open Domain`}
+        >
+          {avatarSrc ? <img src={avatarSrc} alt={god?.godname} className="avatar-img" /> : getInitials(god?.godname)}
+        </button>
+
+        <form onSubmit={handleSearch} style={{ display: "flex", gap: "0.4rem", flex: 1, minWidth: 210 }}>
+          <input
+            className="input"
+            style={{ marginTop: 0 }}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Live search Gods, Worlds, Concepts, Tales, #Tags..."
+          />
+          <button className="btn" type="submit">
+            <Search size={15} /> {searching ? "…" : "Search"}
+          </button>
+        </form>
+
+        <span className="badge badge-gold">
+          <Coins size={13} /> {Number(god?.dp_balance || 0).toFixed(1)} DP
+        </span>
+
+        <button
+          className={`btn btn-pill ${checkin.claimed_today ? "" : "btn-primary"}`}
+          onClick={handleDailyCheckin}
+          title="Claim +5 DP Daily Celestial Blessing"
+        >
+          <Flame size={14} /> {checkin.claimed_today ? `Streak ${checkin.streak_count}d` : "Daily +5 DP"}
+        </button>
+
+        <button className="btn" onClick={() => setShowNotifs((v) => !v)}>
+          <Bell size={15} /> Alerts {unreadCount > 0 && <span className="badge badge-rose">{unreadCount}</span>}
+        </button>
+      </div>
+
+      {/* SEARCH DROPDOWN */}
+      {searchResults && (
+        <div className="card" style={{ marginTop: "0.5rem", borderColor: "var(--cyan)" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.5rem" }}>
+            <strong>Search Results for "{query}"</strong>
+            <button className="btn" onClick={() => setSearchResults(null)}>Close</button>
+          </div>
+          <div className="grid-2">
+            <div>
+              <div className="label" style={{ marginTop: 0 }}>Gods ({(searchResults.gods || []).length})</div>
+              {(searchResults.gods || []).map((g) => (
+                <div key={g.god_id} style={{ padding: "0.35rem 0", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <span>{g.godname} <span className="badge badge-cyan">{g.primary_concept_name || "Cosmos"}</span></span>
+                  <button className="btn" onClick={() => { setSearchResults(null); onOpenGod(g.god_id); }}>View</button>
+                </div>
+              ))}
+
+              <div className="label">Worlds ({(searchResults.worlds || []).length})</div>
+              {(searchResults.worlds || []).map((w) => (
+                <div key={w.world_id} style={{ padding: "0.35rem 0", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <span>{w.name}</span>
+                  <button className="btn" onClick={() => { setSearchResults(null); onOpenWorld(w.world_id); }}>Open</button>
+                </div>
+              ))}
+            </div>
+            <div>
+              <div className="label" style={{ marginTop: 0 }}>Concepts, Tales & Dispatches</div>
+              {(searchResults.concepts || []).map((c) => (
+                <div key={c.concept_id} style={{ padding: "0.25rem 0", fontSize: "0.85rem" }}>
+                  <span className="badge badge-gold">{c.name}</span> {c.category}
+                </div>
+              ))}
+              {(searchResults.tales || []).map((t) => (
+                <div key={t.tale_id} style={{ padding: "0.25rem 0", fontSize: "0.85rem" }}>
+                  <a href="#tale" onClick={(e) => { e.preventDefault(); setSearchResults(null); onOpenWorld(t.world_id); }} style={{ color: "var(--cyan)" }}>
+                    {t.title}
+                  </a>{" "}
+                  ({t.world_name})
+                </div>
+              ))}
+              {(searchResults.heavenly_posts || []).map((p) => (
+                <div key={p.post_id} style={{ padding: "0.25rem 0", fontSize: "0.85rem" }}>
+                  <a href="#post" onClick={(e) => { e.preventDefault(); setSearchResults(null); onOpenGod(p.author_god_id); }} style={{ color: "var(--gold)" }}>
+                    {p.title || p.body?.slice(0, 48)}
+                  </a>{" "}
+                  <span style={{ color: "var(--text-muted)" }}>by {p.author_godname}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* NOTIFICATIONS PANEL */}
+      {showNotifs && (
+        <div className="card" style={{ marginTop: "0.5rem", borderColor: "var(--gold)", maxHeight: 340, overflowY: "auto" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.6rem" }}>
+            <strong>Notifications (Click to open)</strong>
+            <div style={{ display: "flex", gap: "0.4rem" }}>
+              <button className="btn" onClick={handleMarkAllRead}><CheckCheck size={14} /> Mark All Read</button>
+              <button className="btn" onClick={() => setShowNotifs(false)}>Close</button>
+            </div>
+          </div>
+          {notifications.length === 0 ? (
+            <p style={{ color: "var(--text-muted)", margin: 0 }}>No celestial alerts yet.</p>
+          ) : (
+            notifications.map((n) => (
+              <div
+                key={n.notification_id}
+                onClick={() => handleClickNotification(n)}
+                style={{
+                  padding: "0.55rem 0.45rem",
+                  borderBottom: "1px solid var(--border-subtle)",
+                  opacity: n.is_read ? 0.65 : 1,
+                  cursor: "pointer",
+                  borderRadius: 8
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem" }}>
+                  <strong>{n.is_read ? "" : "● "}{n.title}</strong>
+                  <span className="badge">{n.category} • {formatRelativeTime(n.created_at)}</span>
+                </div>
+                <div style={{ fontSize: "0.85rem", color: "var(--text-muted)" }}>{n.body}</div>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
