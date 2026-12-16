@@ -15,5 +15,7 @@ Write-Host "Changes committed." -ForegroundColor Green
 git tag $Version
 Write-Host "Git tag $Version created." -ForegroundColor Green
 
-git push origin main --tags
+# Ensure branch is main and push
+git branch -M main
+git push -u origin main --tags
 Write-Host "Successfully pushed code and tags to https://github.com/SabijonCLTensei/GOD-S_TALES" -ForegroundColor Cyan
