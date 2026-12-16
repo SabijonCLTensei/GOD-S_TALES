@@ -226,17 +226,28 @@ interface GodsTalesApi {
 }
 
 object ApiClient {
-    // 10.0.2.2 routes Android Emulator traffic to host machine localhost:4000
-    const val API_ORIGIN = "http://192.168.1.107:4000"
-    private const val BASE_URL = "$API_ORIGIN/api/"
+    var apiOrigin: String = "https://w0rl1l1l-4000.asse.devtunnels.ms"
+        private set
 
     @Volatile
     var authToken: String? = null
 
+    @Volatile
+    var service: GodsTalesApi = createService(apiOrigin)
+        private set
+
+    fun updateBaseUrl(newUrl: String) {
+        val cleaned = newUrl.trim().removeSuffix("/")
+        if (cleaned.isNotBlank()) {
+            apiOrigin = cleaned
+            service = createService(apiOrigin)
+        }
+    }
+
     fun resolveMediaUrl(url: String?): String {
         val raw = url?.trim().orEmpty()
         if (raw.isEmpty()) return ""
-        return if (raw.startsWith("/api/")) "$API_ORIGIN$raw" else raw
+        return if (raw.startsWith("/api/")) "$apiOrigin$raw" else raw
     }
 
     private val client: OkHttpClient by lazy {
@@ -254,9 +265,10 @@ object ApiClient {
             .build()
     }
 
-    val service: GodsTalesApi by lazy {
-        Retrofit.Builder()
-            .baseUrl(BASE_URL)
+    private fun createService(origin: String): GodsTalesApi {
+        val baseUrl = if (origin.endsWith("/api")) "$origin/" else if (origin.endsWith("/api/")) origin else "$origin/api/"
+        return Retrofit.Builder()
+            .baseUrl(baseUrl)
             .client(client)
             .addConverterFactory(GsonConverterFactory.create())
             .build()

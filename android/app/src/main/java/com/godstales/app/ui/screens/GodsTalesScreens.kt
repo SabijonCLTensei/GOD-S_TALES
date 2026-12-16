@@ -659,6 +659,7 @@ fun AdvancedSettingsTab(repo: UniverseRepository, onNotify: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     var showUpdateDialog by remember { mutableStateOf(false) }
     var latestVersionTag by remember { mutableStateOf("v2.1.0") }
+    var tempServerUrl by remember { mutableStateOf(repo.serverUrl.value) }
 
     val fontScale = repo.fontScale.value
     val uiDensity = repo.uiDensity.value
@@ -681,6 +682,40 @@ fun AdvancedSettingsTab(repo: UniverseRepository, onNotify: (String) -> Unit) {
             Text("Fine-tune typography scaling, spacing density, and interactive icon animations.", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF94A3B8))
             Spacer(Modifier.height(4.dp))
         }
+
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF121728))) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text("Custom Server URL (HTTP / HTTPS)", fontWeight = FontWeight.Bold, color = Color(0xFFF5C451))
+                    Text("Enter any backend server URL (e.g., https://... or http://192.168.x.x:4000)", style = MaterialTheme.typography.bodySmall, color = Color(0xFF94A3B8))
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = tempServerUrl,
+                        onValueChange = { tempServerUrl = it },
+                        label = { Text("Server Base URL") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = {
+                            val trimmed = tempServerUrl.trim()
+                            if (trimmed.isNotBlank()) {
+                                repo.serverUrl.value = trimmed
+                                ApiClient.updateBaseUrl(trimmed)
+                                onNotify("Connected to new server: $trimmed")
+                            } else {
+                                onNotify("Server URL cannot be blank!")
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Connect & Save Server URL")
+                    }
+                }
+            }
+        }
+
 
         item {
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF121728))) {
