@@ -23,8 +23,28 @@ function createApp() {
   const app = express();
 
   app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
-  app.use(cors({ origin: process.env.CORS_ORIGIN || "*" }));
+  app.use(cors({
+    origin: process.env.CORS_ORIGIN || "*",
+    methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With"],
+    credentials: true
+  }));
+  app.options("*", cors({
+    origin: process.env.CORS_ORIGIN || "*",
+    methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With"],
+    credentials: true
+  }));
   app.use(express.json({ limit: "10mb" }));
+
+  app.get("/", (_req, res) => {
+    res.json({
+      name: "GOD'S TALES API Server",
+      status: "ONLINE",
+      health_endpoint: "/api/health",
+      repository: "https://github.com/SabijonCLTensei/GOD-S_TALES"
+    });
+  });
 
   app.get("/api/health", (_req, res) => {
     res.json({

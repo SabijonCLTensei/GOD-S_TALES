@@ -226,7 +226,7 @@ interface GodsTalesApi {
 }
 
 object ApiClient {
-    var apiOrigin: String = "https://w0rl1l1l-4000.asse.devtunnels.ms"
+    var apiOrigin: String = "http://192.168.1.107:4000"
         private set
 
     @Volatile
@@ -237,8 +237,11 @@ object ApiClient {
         private set
 
     fun updateBaseUrl(newUrl: String) {
-        val cleaned = newUrl.trim().removeSuffix("/")
+        var cleaned = newUrl.trim().removeSuffix("/")
         if (cleaned.isNotBlank()) {
+            if (!cleaned.startsWith("http://") && !cleaned.startsWith("https://")) {
+                cleaned = "https://$cleaned"
+            }
             apiOrigin = cleaned
             service = createService(apiOrigin)
         }
