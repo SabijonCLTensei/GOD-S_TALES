@@ -906,3 +906,31 @@ fun TikTokShortsTab(
         onOpenWorld = onOpenWorld
     )
 }
+
+@Composable
+fun TikTokFeedForRepo(
+    repo: com.godstales.app.data.UniverseRepository,
+    onGift10x: (ShortTaleItem) -> Unit = {},
+    onOpenWorld: (String) -> Unit = {}
+) {
+    val items = repo.worlds.flatMap { world ->
+        world.tales.map { tale ->
+            ShortTaleItem(
+                id = tale.id,
+                authorGodname = tale.author,
+                worldName = world.name,
+                conceptTag = world.primaryConcept,
+                title = tale.title,
+                body = tale.content,
+                likesCount = 10
+            )
+        }
+    }
+
+    TikTokFeedScreen(
+        items = items,
+        onLikeToggle = {},
+        onGift10x = onGift10x,
+        onOpenWorld = onOpenWorld
+    )
+}

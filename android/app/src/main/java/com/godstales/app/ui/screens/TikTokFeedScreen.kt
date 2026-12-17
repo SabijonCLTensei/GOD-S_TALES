@@ -29,7 +29,8 @@ data class ShortTaleItem(
     val title: String,
     val body: String,
     val likesCount: Int,
-    val isLiked: Boolean = false
+    val isLiked: Boolean = false,
+    val videoUrl: String? = null
 )
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -57,15 +58,27 @@ fun TikTokFeedScreen(
         modifier = Modifier.fillMaxSize().background(Color(0xFF090B14))
     ) { page ->
         val item = items[page]
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color(0xFF10182B), Color(0xFF090B14), Color(0xFF05070D))
+        val isCurrent = pagerState.currentPage == page
+
+        Box(modifier = Modifier.fillMaxSize()) {
+            TikTokVideoStage(
+                videoUrl = item.videoUrl,
+                isCurrentPage = isCurrent,
+                fallbackTitle = item.title,
+                fallbackBody = item.body,
+                modifier = Modifier.fillMaxSize()
+            )
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color(0x44090B14), Color(0x88090B14), Color(0xE605070D))
+                        )
                     )
-                )
-        ) {
+            )
+
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
@@ -75,7 +88,7 @@ fun TikTokFeedScreen(
             ) {
                 IconButton(
                     onClick = { onLikeToggle(item.id) },
-                    modifier = Modifier.size(48.dp).clip(CircleShape).background(Color(0x55000000))
+                    modifier = Modifier.size(48.dp).clip(CircleShape).background(Color(0x66000000))
                 ) {
                     Icon(
                         imageVector = Icons.Default.Favorite,
@@ -87,7 +100,7 @@ fun TikTokFeedScreen(
 
                 IconButton(
                     onClick = { onGift10x(item) },
-                    modifier = Modifier.size(48.dp).clip(CircleShape).background(Color(0x55F5C451))
+                    modifier = Modifier.size(48.dp).clip(CircleShape).background(Color(0x66F5C451))
                 ) {
                     Icon(
                         imageVector = Icons.Default.Star,
@@ -99,7 +112,7 @@ fun TikTokFeedScreen(
 
                 IconButton(
                     onClick = { onOpenWorld(item.worldName) },
-                    modifier = Modifier.size(48.dp).clip(CircleShape).background(Color(0x5538BDF8))
+                    modifier = Modifier.size(48.dp).clip(CircleShape).background(Color(0x6638BDF8))
                 ) {
                     Icon(
                         imageVector = Icons.Default.Public,
@@ -118,7 +131,7 @@ fun TikTokFeedScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Surface(
-                    color = Color(0x3338BDF8),
+                    color = Color(0x4438BDF8),
                     shape = RoundedCornerShape(999.dp)
                 ) {
                     Text(
@@ -143,7 +156,7 @@ fun TikTokFeedScreen(
                 )
                 Text(
                     text = item.body,
-                    color = Color(0xFFCBD5E1),
+                    color = Color(0xFFE2E8F0),
                     fontSize = 14.sp,
                     maxLines = 4
                 )
@@ -157,4 +170,3 @@ fun TikTokFeedScreen(
         }
     }
 }
-
