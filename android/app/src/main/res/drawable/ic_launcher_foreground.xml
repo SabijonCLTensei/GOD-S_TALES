@@ -2,20 +2,23 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Sunburst rays / Divine aura -->
+    <!-- Halo Ring -->
     <path
-        android:fillColor="#FFD700"
-        android:pathData="M54,18 L58,32 L72,32 L60,42 L65,56 L54,46 L43,56 L48,42 L36,32 L50,32 Z"/>
-    <!-- Crown / Temple Pillar base -->
-    <path
-        android:fillColor="#FFC107"
-        android:pathData="M38,62 L70,62 L74,76 L34,76 Z"/>
-    <!-- Base platform -->
-    <path
-        android:fillColor="#FFB300"
-        android:pathData="M30,80 L78,80 L82,86 L26,86 Z"/>
-    <!-- Center star / gem -->
+        android:strokeColor="#FFD700"
+        android:strokeWidth="8"
+        android:pathData="M34,42 C34,35 43,30 54,30 C65,30 74,35 74,42 C74,49 65,54 54,54 C43,54 34,49 34,42 Z"/>
+    <!-- Left Wing -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M54,24 L56,30 L62,32 L56,34 L54,40 L52,34 L46,32 L52,30 Z"/>
+        android:pathData="M54,64 C40,62 22,50 14,35 C10,26 18,22 25,28 C35,36 45,48 54,58 Z"/>
+    <path
+        android:fillColor="#E2E8F0"
+        android:pathData="M54,72 C42,72 26,60 20,45 C15,36 21,33 28,40 C38,50 46,60 54,64 Z"/>
+    <!-- Right Wing -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,64 C68,62 86,50 94,35 C98,26 90,22 83,28 C73,36 63,48 54,58 Z"/>
+    <path
+        android:fillColor="#E2E8F0"
+        android:pathData="M54,72 C66,72 82,60 88,45 C93,36 87,33 80,40 C70,50 62,60 54,64 Z"/>
 </vector>

@@ -5,20 +5,23 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-private val CelestialDarkScheme = darkColorScheme(
-    primary = Color(0xFFF5C451),
-    onPrimary = Color(0xFF0B0E17),
+private val CyberpunkCosmicScheme = darkColorScheme(
+    primary = Color(0xFFFFD700),
+    onPrimary = Color(0xFF05070D),
     secondary = Color(0xFF38BDF8),
-    background = Color(0xFF090B14),
-    surface = Color(0xFF121728),
-    onBackground = Color(0xFFF1F5F9),
-    onSurface = Color(0xFFF1F5F9)
+    tertiary = Color(0xFFA78BFA),
+    background = Color(0xFF05070D),
+    surface = Color(0xFF0F1629),
+    onBackground = Color(0xFFF8FAFC),
+    onSurface = Color(0xFFF8FAFC),
+    surfaceVariant = Color(0xFF161F38),
+    primaryContainer = Color(0xFF3B2E0B)
 )
 
 @Composable
 fun GodsTalesTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = CelestialDarkScheme,
+        colorScheme = CyberpunkCosmicScheme,
         content = content
     )
 }

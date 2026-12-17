@@ -168,6 +168,30 @@ export default function HeavenlyView({
     }
   };
 
+  const handleLikeToggle = async (item) => {
+    try {
+      if (item.kind === "TALE" || item.tale_id) {
+        await api.likeTale(item.world_id || item.worldId, item.tale_id || item.id);
+      } else if (item.kind === "MEDIA" || item.media_id) {
+        await api.likeMedia(item.world_id || item.worldId, item.media_id || item.id);
+      } else {
+        await api.reactHeavenlyPost(item.post_id || item.id, "LIKE");
+      }
+    } catch (err) {
+      notify(err.message);
+    }
+  };
+
+  const handleDivineBundle = async (item) => {
+    await handleLikeToggle(item);
+    const authorId = item.authorGodId || item.author_god_id;
+    if (authorId && authorId !== activeGod.god_id) {
+      await api.sendGift10x({ recipient_god_id: authorId, spend_amount: 10, note: "Divine Bundle Blessing" });
+      await api.followAngel(authorId);
+    }
+    await Promise.all([loadAll(), onRefreshDashboard()]);
+  };
+
   const handleNeighbor = async (godId) => {
     try {
       await api.requestNeighbor(godId);
@@ -236,6 +260,11 @@ export default function HeavenlyView({
           activeGod={activeGod}
           items={shortsItems}
           savedBookmarkKeys={savedBookmarkKeys}
+          onLikeToggle={(id) => {
+            const item = shortsItems.find((s) => s.id === id || s.tale_id === id || s.post_id === id || s.media_id === id);
+            if (item) handleLikeToggle(item);
+          }}
+          onDivineBundle={handleDivineBundle}
           onOpenGod={onOpenGod}
           onOpenWorld={onOpenWorld}
           onRefreshFeed={() => loadAll()}

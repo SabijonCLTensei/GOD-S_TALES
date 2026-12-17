@@ -13,7 +13,7 @@ class UniverseRepository {
     val errorMessage = mutableStateOf<String?>(null)
 
     // Advanced UI & UX Preferences (100+ fine-grained settings)
-//    val serverUrl = mutableStateOf(ApiClient.apiOrigin)
+    val enableRandomYouTubeMusicPosts = mutableStateOf(true)
     val fontScale = mutableStateOf(1.0f) // 0.75f to 2.0f
     val uiDensity = mutableStateOf(1.0f) // 0.6f to 1.5f
     val animationsEnabled = mutableStateOf(true)

@@ -14,6 +14,7 @@ import ConceptsView from "./components/ConceptsView";
 import DivinePowerView from "./components/DivinePowerView";
 import AdminView from "./components/AdminView";
 import GameArcadeView from "./components/GameArcadeView";
+import YouTubeMusicPlayer from "./components/YouTubeMusicPlayer";
 import DemoSandbox from "./DemoSandbox";
 
 const VALID_TABS = new Set(["DOMAIN", "HEAVENLY", "WORLDS", "GAMES", "SOCIAL", "CONCEPTS", "DP", "ADMIN"]);
@@ -318,6 +319,7 @@ export default function App() {
         </button>
       </nav>
 
+      <YouTubeMusicPlayer notify={notify} />
       {toast && <div className="toast">{toast}</div>}
     </div>
   );

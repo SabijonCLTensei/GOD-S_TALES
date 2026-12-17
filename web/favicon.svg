@@ -1,17 +1,26 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="100%" height="100%">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="100%" height="100%">
   <defs>
-    <radialGradient id="bgGrad" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="#3D1559" />
-      <stop offset="100%" stop-color="#1A0B2E" />
+    <radialGradient id="sunburst" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#fffbdf" />
+      <stop offset="45%" stop-color="#ffe885" />
+      <stop offset="100%" stop-color="#f5c451" />
     </radialGradient>
+    <linearGradient id="haloGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fff" />
+      <stop offset="50%" stop-color="#ffd700" />
+      <stop offset="100%" stop-color="#ffa500" />
+    </linearGradient>
+    <linearGradient id="wingGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="100%" stop-color="#e2e8f0" />
+    </linearGradient>
   </defs>
-  <circle cx="54" cy="54" r="54" fill="url(#bgGrad)" />
-  <!-- Sunburst rays / Divine aura -->
-  <path fill="#FFD700" d="M54,18 L58,32 L72,32 L60,42 L65,56 L54,46 L43,56 L48,42 L36,32 L50,32 Z"/>
-  <!-- Crown / Temple Pillar base -->
-  <path fill="#FFC107" d="M38,62 L70,62 L74,76 L34,76 Z"/>
-  <!-- Base platform -->
-  <path fill="#FFB300" d="M30,80 L78,80 L82,86 L26,86 Z"/>
-  <!-- Center star / gem -->
-  <path fill="#FFFFFF" d="M54,24 L56,30 L62,32 L56,34 L54,40 L52,34 L46,32 L52,30 Z"/>
+  <rect width="512" height="512" fill="url(#sunburst)" rx="100" />
+  <ellipse cx="256" cy="180" rx="130" ry="42" fill="none" stroke="url(#haloGrad)" stroke-width="26" filter="drop-shadow(0 0 20px rgba(255,215,0,0.8))" />
+  <path fill="url(#wingGrad)" d="M256,320 C180,310 90,260 60,180 C40,130 70,110 100,140 C140,180 180,240 256,290 Z" filter="drop-shadow(0 10px 15px rgba(0,0,0,0.2))" />
+  <path fill="url(#wingGrad)" d="M256,340 C190,340 110,290 80,220 C65,180 90,165 115,190 C155,230 200,290 256,320 Z" />
+  <path fill="url(#wingGrad)" d="M256,370 C200,370 135,320 110,260 C95,225 115,215 135,235 C170,270 210,330 256,350 Z" />
+  <path fill="url(#wingGrad)" d="M256,320 C332,310 422,260 452,180 C472,130 442,110 412,140 C372,180 332,240 256,290 Z" filter="drop-shadow(0 10px 15px rgba(0,0,0,0.2))" />
+  <path fill="url(#wingGrad)" d="M256,340 C322,340 402,290 432,220 C447,180 422,165 397,190 C357,230 312,290 256,320 Z" />
+  <path fill="url(#wingGrad)" d="M256,370 C312,370 377,320 402,260 C417,225 397,215 377,235 C342,270 302,330 256,350 Z" />
 </svg>

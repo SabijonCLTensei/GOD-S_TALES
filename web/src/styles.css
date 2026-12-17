@@ -784,6 +784,104 @@ h1, h2, h3, .brand-title, .serif-display {
   animation: divinePulse 1.2s infinite ease-in-out;
 }
 
+/* Divinely Magnificent X/Reddit & Wattpad/LightNovel Polish */
+.card {
+  background: rgba(13, 17, 32, 0.72);
+  backdrop-filter: blur(16px);
+  border: 1px solid rgba(124, 140, 255, 0.12);
+  border-radius: 16px;
+  padding: 1.35rem 1.5rem;
+  margin-bottom: 1.15rem;
+  box-shadow: 0 10px 30px rgba(3, 6, 16, 0.4);
+  transition: border-color 0.2s ease;
+}
+
+.card:hover {
+  border-color: rgba(245, 196, 81, 0.35);
+}
+
+.tale-reader-body {
+  font-family: var(--serif-font);
+  font-size: 1.05rem;
+  line-height: 1.85;
+  color: #e2e8f0;
+  margin: 0.6rem 0;
+  letter-spacing: 0.015em;
+}
+
+/* Perfect Media Bounding to Prevent Cut-Outs */
+.media-stage-16x9 {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  background: #02040a;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.media-stage-16x9 img, .media-stage-16x9 video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+
+/* TikTok-Grade Full-Bleed Snap Feed */
+.shorts-snap-container {
+  height: calc(100dvh - 120px);
+  min-height: 560px;
+  overflow-y: auto;
+  scroll-snap-type: y mandatory;
+  scroll-snap-stop: always;
+  scrollbar-width: none;
+  border-radius: 20px;
+  border: 1px solid rgba(245, 196, 81, 0.28);
+  background: #050814;
+  box-shadow: 0 20px 55px rgba(0, 0, 0, 0.75);
+  position: relative;
+}
+
+.shorts-snap-container::-webkit-scrollbar {
+  display: none;
+}
+
+.shorts-snap-card {
+  height: 100%;
+  min-height: 560px;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 1.5rem;
+  overflow: hidden;
+}
+
+@keyframes heartBurstAnim {
+  0% { transform: scale(0.3) translateY(0); opacity: 1; }
+  50% { transform: scale(1.4) translateY(-30px); opacity: 0.9; }
+  100% { transform: scale(1.1) translateY(-70px); opacity: 0; }
+}
+
+.heart-burst-overlay {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  font-size: 4rem;
+  color: #f43f5e;
+  animation: heartBurstAnim 0.8s ease-out forwards;
+  pointer-events: none;
+  z-index: 50;
+  filter: drop-shadow(0 0 16px rgba(244, 63, 94, 0.8));
+}
+
+
 
 /* === TikTok-Style Vertical Snap Feed === */
 .shorts-snap-container {

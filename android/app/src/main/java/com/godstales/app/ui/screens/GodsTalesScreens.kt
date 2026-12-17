@@ -758,6 +758,21 @@ fun AdvancedSettingsTab(repo: UniverseRepository, onNotify: (String) -> Unit) {
         item {
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF121728))) {
                 Column(modifier = Modifier.padding(16.dp)) {
+                    Text("Random YouTube Music Posts", fontWeight = FontWeight.Bold, color = Color(0xFFF5C451))
+                    Text("Random gods share epic YouTube mythological soundtracks in feeds.", style = MaterialTheme.typography.bodySmall, color = Color(0xFF94A3B8))
+                    Spacer(Modifier.height(8.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Enable Random YouTube Music Posts", color = Color(0xFFF1F5F9))
+                        Switch(checked = repo.enableRandomYouTubeMusicPosts.value, onCheckedChange = { repo.enableRandomYouTubeMusicPosts.value = it })
+                    }
+                }
+            }
+        }
+
+
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF121728))) {
+                Column(modifier = Modifier.padding(16.dp)) {
                     Text("Typography Scaling (${String.format("%.2f", fontScale)}x)", fontWeight = FontWeight.Bold, color = Color(0xFFF1F5F9))
                     Text("Eliminate cut-off text and adjust overall text sizes.", style = MaterialTheme.typography.bodySmall, color = Color(0xFF94A3B8))
                     Slider(
@@ -916,13 +931,13 @@ fun TikTokFeedForRepo(
     val items = repo.worlds.flatMap { world ->
         world.tales.map { tale ->
             ShortTaleItem(
-                id = tale.id,
-                authorGodname = tale.author,
+                id = tale.taleId,
+                authorGodname = tale.authorLabel.ifBlank { "Celestial Author" },
                 worldName = world.name,
                 conceptTag = world.primaryConcept,
                 title = tale.title,
-                body = tale.content,
-                likesCount = 10
+                body = tale.content.ifBlank { tale.summary },
+                likesCount = tale.likesCount
             )
         }
     }
