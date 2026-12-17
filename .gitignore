@@ -1,11 +1,28 @@
-# Build outputs & IDE files
-/android/.gradle/
-/android/app/build/
-/android/build/
-/web/node_modules/
-/web/dist/
-/.idea/
-/.vscode/
-*.iml
+﻿# Android / Gradle / IDE
+android/.gradle/
+android/.idea/
+android/build/
+android/app/build/
+android/local.properties
+android/gradlew.zip
+*.apk
+*.aab
+
+# Node / Web
+node_modules/
+web/dist/
+web/.vite/
+backend/.env
+
+# User Uploads & Archives
+backend/uploads/*
+!backend/uploads/.gitkeep
+GODS_TALES.zip
+draft/*.zip
+
+# OS
 .DS_Store
 Thumbs.db
+
+# Local PGlite DB
+backend/.pglite-data/

@@ -891,3 +891,18 @@ fun AdvancedSettingsTab(repo: UniverseRepository, onNotify: (String) -> Unit) {
     }
 }
 
+
+@Composable
+fun TikTokShortsTab(
+    items: List<ShortTaleItem>,
+    onLikeToggle: (String) -> Unit = {},
+    onGift10x: (ShortTaleItem) -> Unit = {},
+    onOpenWorld: (String) -> Unit = {}
+) {
+    TikTokFeedScreen(
+        items = items,
+        onLikeToggle = onLikeToggle,
+        onGift10x = onGift10x,
+        onOpenWorld = onOpenWorld
+    )
+}
