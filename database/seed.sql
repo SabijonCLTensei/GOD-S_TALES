@@ -30,7 +30,14 @@ INSERT INTO concept (concept_id, name, slug, category, description, concept_type
 ('11111111-1111-1111-1111-111111111110', 'Time Dilation', 'time-dilation', 'TEMPORAL', 'Specialized evolution of Time allowing localized acceleration or stasis.', 'EVOLVED', 'APPROVED', FALSE),
 ('11111111-1111-1111-1111-111111111111', 'Creation', 'creation', 'ADMIN_ASPECT', 'Platform administrator aspect: genesis and system instantiation.', 'ADMIN', 'APPROVED', TRUE),
 ('11111111-1111-1111-1111-111111111112', 'Destruction', 'destruction', 'ADMIN_ASPECT', 'Platform administrator aspect: moderation enforcement and removal.', 'ADMIN', 'APPROVED', TRUE),
-('11111111-1111-1111-1111-111111111113', 'Modification', 'modification', 'ADMIN_ASPECT', 'Platform administrator aspect: configuration and rule governance.', 'ADMIN', 'APPROVED', TRUE)
+('11111111-1111-1111-1111-111111111113', 'Modification', 'modification', 'ADMIN_ASPECT', 'Platform administrator aspect: configuration and rule governance.', 'ADMIN', 'APPROVED', TRUE),
+('11111111-1111-1111-1111-111111111114', 'Quantum', 'quantum', 'COSMIC', 'Subatomic entanglement, probability waves, and reality warping.', 'BASE', 'APPROVED', FALSE),
+('11111111-1111-1111-1111-111111111115', 'Void', 'void', 'UMBRAL', 'Infinite emptiness, dark matter absorption, and silent abyss.', 'BASE', 'APPROVED', FALSE),
+('11111111-1111-1111-1111-111111111116', 'Ether', 'ether', 'CELESTIAL', 'Quintessence, mystical energy, and spiritual resonance.', 'BASE', 'APPROVED', FALSE),
+('11111111-1111-1111-1111-111111111117', 'Plasma', 'plasma', 'ELEMENTAL', 'Supercharged ions, solar winds, and lightning discharges.', 'BASE', 'APPROVED', FALSE),
+('11111111-1111-1111-1111-111111111118', 'Eclipse', 'eclipse', 'CELESTIAL', 'Alignment of sun and shadow, mystic portals, and cosmic shifts.', 'BASE', 'APPROVED', FALSE),
+('11111111-1111-1111-1111-111111111119', 'Nebula', 'nebula', 'COSMIC', 'Stellar nurseries, cosmic dust, and colorful gaseous clouds.', 'BASE', 'APPROVED', FALSE),
+('11111111-1111-1111-1111-111111111120', 'Zenith', 'zenith', 'CELESTIAL', 'Peak power, meridian alignment, and absolute ascendance.', 'BASE', 'APPROVED', FALSE)
 ON CONFLICT (slug) DO NOTHING;
 
 -- Concept Lineage & Combination Recipes
