@@ -99,6 +99,9 @@ router.post("/neighbors/request", requireAuth, async (req, res) => {
         );
         return res.status(201).json({ neighbor: re.rows[0] });
       }
+      if (existing.rows[0].status === "PENDING" || existing.rows[0].status === "ACCEPTED") {
+        return res.status(200).json({ message: `Neighbor relation already ${existing.rows[0].status}.`, neighbor: existing.rows[0] });
+      }
       return res.status(409).json({ error: `Neighbor relation already ${existing.rows[0].status}.` });
     }
 
