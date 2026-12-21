@@ -2,14 +2,18 @@
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -17,9 +21,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.godstales.app.ui.components.TuxActionRailButton
+import com.godstales.app.ui.components.TuxBadge
+import com.godstales.app.ui.components.TuxHeartBurstOverlay
+import com.godstales.app.ui.theme.TuxColors
+import com.godstales.app.ui.theme.TuxRadius
+import com.godstales.app.ui.theme.TuxSpacing
 
 data class ShortTaleItem(
     val id: String,
@@ -43,24 +55,37 @@ fun TikTokFeedScreen(
 ) {
     if (items.isEmpty()) {
         Box(
-            modifier = Modifier.fillMaxSize().background(Color(0xFF090B14)),
+            modifier = Modifier.fillMaxSize().background(TuxColors.CanvasBlack),
             contentAlignment = Alignment.Center
         ) {
-            Text("No Tales in the Heavenly Feed yet.", color = Color(0xFF94A3B8))
+            Text("No Tales in the Heavenly Feed yet.", color = TuxColors.TextTertiary)
         }
         return
     }
 
     val pagerState = rememberPagerState(pageCount = { items.size })
+    var burstMap by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
 
     VerticalPager(
         state = pagerState,
-        modifier = Modifier.fillMaxSize().background(Color(0xFF090B14))
+        modifier = Modifier.fillMaxSize().background(TuxColors.CanvasBlack)
     ) { page ->
         val item = items[page]
         val isCurrent = pagerState.currentPage == page
+        val burstKey = burstMap[item.id] ?: 0L
 
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(item.id) {
+                    detectTapGestures(
+                        onDoubleTap = {
+                            burstMap = burstMap + (item.id to System.currentTimeMillis())
+                            if (!item.isLiked) onLikeToggle(item.id)
+                        }
+                    )
+                }
+        ) {
             TikTokVideoStage(
                 videoUrl = item.videoUrl,
                 isCurrentPage = isCurrent,
@@ -74,98 +99,111 @@ fun TikTokFeedScreen(
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            listOf(Color(0x44090B14), Color(0x88090B14), Color(0xE605070D))
+                            0.0f to TuxColors.ScrimMid,
+                            0.35f to Color.Transparent,
+                            0.72f to TuxColors.ScrimMid,
+                            1.0f to TuxColors.CanvasBlack.copy(alpha = 0.92f)
                         )
                     )
             )
 
+            TuxHeartBurstOverlay(triggerKey = burstKey)
+
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 14.dp, bottom = 92.dp),
+                    .padding(end = TuxSpacing.md, bottom = 72.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(18.dp)
+                verticalArrangement = Arrangement.spacedBy(TuxSpacing.lg)
             ) {
-                IconButton(
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .background(TuxColors.ElevatedCard)
+                        .border(1.5.dp, TuxColors.TextPrimary, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = initialsFor(item.authorGodname),
+                        color = TuxColors.TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                }
+
+                TuxActionRailButton(
+                    icon = Icons.Default.Favorite,
+                    label = "${item.likesCount}",
                     onClick = { onLikeToggle(item.id) },
-                    modifier = Modifier.size(48.dp).clip(CircleShape).background(Color(0x66000000))
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Favorite,
-                        contentDescription = "Like",
-                        tint = if (item.isLiked) Color(0xFFF43F5E) else Color.White
-                    )
-                }
-                Text("${item.likesCount}", color = Color.White, fontSize = 12.sp)
+                    tint = if (item.isLiked) TuxColors.AccentCrimson else TuxColors.TextPrimary,
+                    containerColor = TuxColors.ScrimMid
+                )
 
-                IconButton(
+                TuxActionRailButton(
+                    icon = Icons.Default.Star,
+                    label = "10:100",
                     onClick = { onGift10x(item) },
-                    modifier = Modifier.size(48.dp).clip(CircleShape).background(Color(0x66F5C451))
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Star,
-                        contentDescription = "Send 10:100 DP Gift",
-                        tint = Color(0xFFF5C451)
-                    )
-                }
-                Text("10:100", color = Color(0xFFF5C451), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    tint = TuxColors.CanvasBlack,
+                    containerColor = TuxColors.AccentGold,
+                    labelColor = TuxColors.AccentGold
+                )
 
-                IconButton(
+                TuxActionRailButton(
+                    icon = Icons.Default.Public,
+                    label = "World",
                     onClick = { onOpenWorld(item.worldName) },
-                    modifier = Modifier.size(48.dp).clip(CircleShape).background(Color(0x6638BDF8))
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Public,
-                        contentDescription = "Enter World",
-                        tint = Color(0xFF38BDF8)
-                    )
-                }
-                Text("World", color = Color(0xFF38BDF8), fontSize = 11.sp)
+                    tint = TuxColors.AccentCyan,
+                    containerColor = TuxColors.ScrimMid,
+                    borderColor = TuxColors.AccentCyan.copy(alpha = 0.45f),
+                    labelColor = TuxColors.AccentCyan
+                )
             }
 
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .fillMaxWidth(0.78f)
-                    .padding(start = 16.dp, bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .fillMaxWidth(0.76f)
+                    .padding(start = TuxSpacing.lg, bottom = TuxSpacing.xxl),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Surface(
-                    color = Color(0x4438BDF8),
-                    shape = RoundedCornerShape(999.dp)
-                ) {
-                    Text(
-                        text = "#${item.conceptTag}",
-                        color = Color(0xFF38BDF8),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
+                TuxBadge(
+                    text = "#${item.conceptTag}",
+                    textColor = TuxColors.AccentCyan,
+                    containerColor = TuxColors.AccentCyanDim,
+                    borderColor = TuxColors.AccentCyan.copy(alpha = 0.35f)
+                )
                 Text(
                     text = "@${item.authorGodname}",
-                    color = Color(0xFFF5C451),
+                    color = TuxColors.AccentGold,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp
+                    style = MaterialTheme.typography.titleMedium
                 )
                 Text(
                     text = item.title,
-                    color = Color.White,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 20.sp
+                    color = TuxColors.TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleLarge
                 )
                 Text(
                     text = item.body,
-                    color = Color(0xFFE2E8F0),
-                    fontSize = 14.sp,
-                    maxLines = 4
+                    color = TuxColors.TextHigh,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    text = "World: ${item.worldName}  •  Tap to enter ->",
-                    color = Color(0xFF94A3B8),
-                    fontSize = 12.sp,
+                Surface(
+                    shape = RoundedCornerShape(TuxRadius.pill),
+                    color = TuxColors.FillSubtle,
                     modifier = Modifier.clickable { onOpenWorld(item.worldName) }
-                )
+                ) {
+                    Text(
+                        text = "World: ${item.worldName}  →",
+                        color = TuxColors.TextHigh,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
             }
         }
     }

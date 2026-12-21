@@ -1,15 +1,21 @@
 package com.godstales.app.ui.screens
 
 import android.content.Intent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
@@ -20,15 +26,28 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.godstales.app.data.UniverseRepository
 import com.godstales.app.model.PostCommentItem
 import com.godstales.app.network.ApiClient
+import com.godstales.app.ui.components.TuxActionRailButton
+import com.godstales.app.ui.components.TuxBadge
+import com.godstales.app.ui.components.TuxCard
+import com.godstales.app.ui.components.TuxHeartBurstOverlay
+import com.godstales.app.ui.components.TuxSegmentedPillRow
+import com.godstales.app.ui.components.TuxSheetHeader
+import com.godstales.app.ui.components.TuxUnderlineTabBar
+import com.godstales.app.ui.components.tuxTextFieldColors
+import com.godstales.app.ui.theme.TuxColors
+import com.godstales.app.ui.theme.TuxRadius
+import com.godstales.app.ui.theme.TuxSpacing
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -48,8 +67,9 @@ fun HeavenlySocialScreen(
     onNotify: (String) -> Unit
 ) {
     var subMode by remember(initialSubMode) { mutableStateOf(initialSubMode) }
+    val subModes = listOf("FEED", "SHORTS", "DISCOVER", "WHISPERS")
+    val selectedIdx = subModes.indexOf(subMode).coerceAtLeast(0)
 
-    // Unified items from Heavenly Posts + Recent Tales + Recent Media
     val unifiedItems = remember(repo.heavenlyPosts.size, repo.fypTales.size, repo.fypMedia.size, repo.heavenlyPosts.toList()) {
         val hp = repo.heavenlyPosts.map { p ->
             UnifiedFeedItem(
@@ -116,32 +136,47 @@ fun HeavenlySocialScreen(
         (hp + tales + media).sortedByDescending { it.createdAt }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        // Sub-mode switcher (Pantheon Feed | Shorts | Discover | Whispers)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 10.dp)) {
-            item {
-                FilterChip(selected = subMode == "FEED", onClick = { subMode = "FEED" }, label = { Text("Pantheon Feed") })
-            }
-            item {
-                FilterChip(selected = subMode == "SHORTS", onClick = { subMode = "SHORTS" }, label = { Text("Shorts (${unifiedItems.size})") })
-            }
-            item {
-                FilterChip(selected = subMode == "DISCOVER", onClick = { subMode = "DISCOVER" }, label = { Text("Discover & Ranks") })
-            }
-            item {
-                FilterChip(selected = subMode == "WHISPERS", onClick = { subMode = "WHISPERS" }, label = { Text("Whispers (${repo.messages.size})") })
-            }
-        }
+    val isShorts = subMode == "SHORTS"
+    val tabLabels = listOf("Feed", "Shorts", "Discover", "Whispers")
 
-        when (subMode) {
-            "FEED" -> PantheonFeedTab(repo, unifiedItems, onOpenGod, onOpenWorld, { subMode = "SHORTS" }, onNotify)
-            "SHORTS" -> ShortsVerticalPagerTab(repo, unifiedItems, onOpenGod, onOpenWorld, onNotify)
-            "DISCOVER" -> DiscoverAndRanksTab(repo, onOpenGod, onOpenWorld, onNotify)
-            "WHISPERS" -> WhispersMessengerTab(repo, onOpenGod, onNotify)
+    Box(modifier = Modifier.fillMaxSize().background(if (isShorts) TuxColors.CanvasBlack else TuxColors.BaseSurface)) {
+        if (isShorts) {
+            // Edge-to-edge full-bleed Shorts with floating translucent top underline tabs
+            ShortsVerticalPagerTab(repo, unifiedItems, onOpenGod, onOpenWorld, onNotify)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(TuxColors.ScrimDeep, Color.Transparent)))
+                    .align(Alignment.TopCenter)
+                    .padding(top = 2.dp)
+            ) {
+                TuxUnderlineTabBar(
+                    tabs = tabLabels,
+                    selectedIndex = selectedIdx,
+                    onSelect = { subMode = subModes[it] },
+                    overDarkMedia = true
+                )
+            }
+        } else {
+            Column(modifier = Modifier.fillMaxSize()) {
+                TuxUnderlineTabBar(
+                    tabs = tabLabels,
+                    selectedIndex = selectedIdx,
+                    onSelect = { subMode = subModes[it] }
+                )
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    when (subMode) {
+                        "FEED" -> PantheonFeedTab(repo, unifiedItems, onOpenGod, onOpenWorld, { subMode = "SHORTS" }, onNotify)
+                        "DISCOVER" -> DiscoverAndRanksTab(repo, onOpenGod, onOpenWorld, onNotify)
+                        "WHISPERS" -> WhispersMessengerTab(repo, onOpenGod, onNotify)
+                    }
+                }
+            }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PantheonFeedTab(
     repo: UniverseRepository,
@@ -156,19 +191,22 @@ private fun PantheonFeedTab(
     val savedKeys = remember(repo.bookmarks.toList()) {
         repo.bookmarks.map { "${it.targetType}:${it.targetId}" }.toSet()
     }
+    val animationsEnabled = repo.animationsEnabled.value
 
     var feedFilter by remember { mutableStateOf("FOR_YOU") }
     var activeTag by remember { mutableStateOf("") }
+    var showComposer by remember { mutableStateOf(false) }
 
-    // Quick Composer state
+    // Composer state
     var composerMode by remember { mutableStateOf("TEXT") }
-    var targetWorldId by remember { mutableStateOf<String?>(null) } // null = Heavenly Realm
+    var targetWorldId by remember { mutableStateOf<String?>(null) }
     var composerTitle by remember { mutableStateOf("") }
     var composerBody by remember { mutableStateOf("") }
     var composerMediaUrl by remember { mutableStateOf("") }
     var composerVisibility by remember { mutableStateOf("PUBLIC") }
 
-    // Modals: Comments, Echo, Edit, Report, 10:100 Gift
+    // Modals / Sheets
+    var menuItemKey by remember { mutableStateOf<String?>(null) }
     var commentsItem by remember { mutableStateOf<UnifiedFeedItem?>(null) }
     var commentsList by remember { mutableStateOf<List<PostCommentItem>>(emptyList()) }
     var commentDraft by remember { mutableStateOf("") }
@@ -210,32 +248,169 @@ private fun PantheonFeedTab(
         list
     }
 
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        // Story Rings Strip
+    LazyColumn(
+        contentPadding = PaddingValues(horizontal = TuxSpacing.md, vertical = TuxSpacing.sm),
+        verticalArrangement = Arrangement.spacedBy(TuxSpacing.md)
+    ) {
+        // Compact 1-Row Composer Trigger (keeps feed immediately above the fold)
         item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("✦ Active Gods & Realms", fontWeight = FontWeight.Bold, color = Color(0xFFF5C451))
-                        TextButton(onClick = onOpenShorts) { Text("Watch Shorts ▶") }
+            TuxCard(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = TuxSpacing.md, vertical = 10.dp),
+                onClick = { showComposer = true }
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CosmicAvatar(name = me.godname, avatarUrl = me.avatarUrl, concept = me.resolvedConcept, size = 36.dp)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(TuxRadius.pill))
+                            .background(TuxColors.SurfaceInput)
+                            .padding(horizontal = 14.dp, vertical = 9.dp)
+                    ) {
+                        Text(
+                            "Share a dispatch, tale, or video…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TuxColors.TextTertiary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(repo.fypWorlds) { w ->
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier.width(72.dp).clickable { onOpenWorld(w.id) }
+                    IconButton(
+                        onClick = { composerMode = "VIDEO"; showComposer = true },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(Icons.Default.Videocam, contentDescription = "Video", tint = TuxColors.AccentCrimson, modifier = Modifier.size(20.dp))
+                    }
+                    IconButton(
+                        onClick = { composerMode = "IMAGE"; showComposer = true },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(Icons.Default.Image, contentDescription = "Photo", tint = TuxColors.AccentCyan, modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
+        }
+
+        // Story Rings Strip (compact horizontal strip with optional subtle breathing ring)
+        if (repo.fypWorlds.isNotEmpty() || repo.fypGods.isNotEmpty()) {
+            item {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(TuxSpacing.md),
+                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp)
+                ) {
+                    items(repo.fypWorlds) { w ->
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.width(64.dp).clickable { onOpenWorld(w.id) }
+                        ) {
+                            CosmicAvatar(
+                                name = w.name,
+                                concept = w.primaryConcept,
+                                size = 54.dp,
+                                showStoryRing = true,
+                                animateRing = animationsEnabled
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                w.name,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TuxColors.TextSecondary
+                            )
+                        }
+                    }
+                    items(repo.fypGods) { g ->
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.width(64.dp).clickable { onOpenGod(g.id) }
+                        ) {
+                            CosmicAvatar(
+                                name = g.godname,
+                                avatarUrl = g.avatarUrl,
+                                concept = g.resolvedConcept,
+                                size = 54.dp,
+                                showStoryRing = true,
+                                animateRing = animationsEnabled
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                g.godname,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TuxColors.TextSecondary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Compact Pill Filter Row + Trending Tags + Shorts Jump
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(
+                        "FOR_YOU" to "For You",
+                        "FOLLOWING" to "Following",
+                        "VIDEOS" to "Videos",
+                        "HEAVENLY" to "Heavenly",
+                        "TALES" to "Tales"
+                    ).forEach { (id, label) ->
+                        item {
+                            val selected = feedFilter == id
+                            Surface(
+                                shape = RoundedCornerShape(TuxRadius.pill),
+                                color = if (selected) TuxColors.TextPrimary else TuxColors.FillSubtle,
+                                modifier = Modifier.clickable { feedFilter = id }
                             ) {
-                                CosmicAvatar(name = w.name, concept = w.primaryConcept, size = 54.dp)
-                                Text(w.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (selected) TuxColors.CanvasBlack else TuxColors.TextSecondary,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
                             }
                         }
-                        items(repo.fypGods) { g ->
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier.width(72.dp).clickable { onOpenGod(g.id) }
+                    }
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(TuxRadius.pill),
+                            color = TuxColors.AccentCrimsonDim,
+                            modifier = Modifier.clickable { onOpenShorts() }
+                        ) {
+                            Text(
+                                text = "▶ Shorts",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TuxColors.AccentCrimson,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+                if (repo.trendingTags.isNotEmpty()) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(repo.trendingTags) { t ->
+                            val selected = activeTag.equals(t.tag, ignoreCase = true)
+                            Surface(
+                                shape = RoundedCornerShape(TuxRadius.pill),
+                                color = if (selected) TuxColors.AccentCyanDim else Color.Transparent,
+                                border = BorderStroke(1.dp, if (selected) TuxColors.AccentCyan else TuxColors.BorderSubtle),
+                                modifier = Modifier.clickable { activeTag = if (selected) "" else t.tag }
                             ) {
-                                CosmicAvatar(name = g.godname, avatarUrl = g.avatarUrl, concept = g.resolvedConcept, size = 54.dp)
-                                Text(g.godname, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
+                                Text(
+                                    text = "${t.tag} (${t.count})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selected) TuxColors.AccentCyan else TuxColors.TextTertiary,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
                             }
                         }
                     }
@@ -243,80 +418,352 @@ private fun PantheonFeedTab(
             }
         }
 
-        // Quick Composer (Text / Video / Image -> Heavenly Realm or World)
-        item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Compose Dispatch or Upload Video", fontWeight = FontWeight.Bold, color = Color(0xFFF5C451))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("TEXT" to "Post", "VIDEO" to "Video", "IMAGE" to "Photo").forEach { (id, lbl) ->
-                            FilterChip(selected = composerMode == id, onClick = { composerMode = id }, label = { Text(lbl) })
-                        }
-                    }
+        // Feed Cards
+        items(displayedItems, key = { it.key }) { item ->
+            val isOwner = item.feedType == "HEAVENLY_POST" && (item.revealedGodId == me.id || me.isAdmin)
+            val canGift = item.revealedGodId != null && item.revealedGodId != me.id
+            val isSaved = savedKeys.contains("${item.feedType}:${item.targetId}")
 
-                    // Destination selector
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        item {
-                            FilterChip(
-                                selected = targetWorldId == null,
-                                onClick = { targetWorldId = null },
-                                label = { Text("✦ Heavenly Realm") }
-                            )
-                        }
-                        items(writableWorlds) { (wId, wName) ->
-                            FilterChip(
-                                selected = targetWorldId == wId,
-                                onClick = { targetWorldId = wId },
-                                label = { Text("🌐 $wName") }
-                            )
-                        }
-                    }
-
-                    OutlinedTextField(
-                        value = composerTitle,
-                        onValueChange = { composerTitle = it },
-                        label = { Text(if (composerMode == "VIDEO") "Video Title" else "Title") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    if (composerMode != "TEXT") {
-                        AndroidMediaPickerButton(
-                            repo = repo,
-                            mimeFilter = if (composerMode == "VIDEO") "video/*" else "image/*",
-                            buttonLabel = if (composerMode == "VIDEO") "Pick Video from Phone (.mp4/.webm)" else "Pick Image from Phone",
-                            onUploaded = { fileUrl, _, filename ->
-                                composerMediaUrl = fileUrl
-                                if (composerTitle.isBlank()) composerTitle = filename.substringBeforeLast(".")
-                                onNotify("Uploaded $filename!")
-                            },
-                            onError = onNotify
-                        )
-                        OutlinedTextField(
-                            value = composerMediaUrl,
-                            onValueChange = { composerMediaUrl = it },
-                            label = { Text("Or paste Media / YouTube URL") },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-
-                    OutlinedTextField(
-                        value = composerBody,
-                        onValueChange = { composerBody = it },
-                        label = { Text("Story / Caption (use #Hashtags!)") },
-                        minLines = 2,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
+            TuxCard(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // Author Header + Single Overflow Menu
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        if (targetWorldId == null) {
-                            FilterChip(
-                                selected = composerVisibility == "NEIGHBORS",
-                                onClick = { composerVisibility = if (composerVisibility == "PUBLIC") "NEIGHBORS" else "PUBLIC" },
-                                label = { Text(if (composerVisibility == "PUBLIC") "🌍 Public" else "🤝 Neighbors") }
-                            )
-                        } else Spacer(Modifier.width(1.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f).let { m ->
+                                if (item.revealedGodId != null) m.clickable { onOpenGod(item.revealedGodId) } else m
+                            }
+                        ) {
+                            CosmicAvatar(name = item.authorLabel, avatarUrl = item.authorAvatarUrl, concept = item.conceptName, size = 38.dp)
+                            Spacer(Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    if (item.revealedGodId != null) item.authorLabel else "Anonymous • ${item.authorLabel}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = TuxColors.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    "${item.worldName ?: "Heavenly Realm"} • ${item.conceptName ?: "Cosmos"}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TuxColors.TextTertiary
+                                )
+                            }
+                        }
+                        Box {
+                            IconButton(
+                                onClick = { menuItemKey = if (menuItemKey == item.key) null else item.key },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(Icons.Default.MoreHoriz, contentDescription = "More", tint = TuxColors.TextTertiary, modifier = Modifier.size(20.dp))
+                            }
+                            DropdownMenu(
+                                expanded = menuItemKey == item.key,
+                                onDismissRequest = { menuItemKey = null },
+                                containerColor = TuxColors.SurfaceVariant
+                            ) {
+                                if (isOwner) {
+                                    DropdownMenuItem(
+                                        text = { Text("Edit Post") },
+                                        leadingIcon = { Icon(Icons.Default.Edit, null, modifier = Modifier.size(18.dp)) },
+                                        onClick = {
+                                            menuItemKey = null
+                                            editItem = item
+                                            editTitle = item.title
+                                            editBody = item.body
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Delete Post", color = TuxColors.WarningCoral) },
+                                        leadingIcon = { Icon(Icons.Default.Delete, null, tint = TuxColors.WarningCoral, modifier = Modifier.size(18.dp)) },
+                                        onClick = {
+                                            menuItemKey = null
+                                            scope.launch { onNotify(repo.deleteHeavenlyPost(item.targetId)) }
+                                        }
+                                    )
+                                } else {
+                                    DropdownMenuItem(
+                                        text = { Text("Report Content") },
+                                        leadingIcon = { Icon(Icons.Default.Flag, null, modifier = Modifier.size(18.dp)) },
+                                        onClick = {
+                                            menuItemKey = null
+                                            reportItem = item
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
 
-                        Button(onClick = {
+                    if (item.recommendationReason.isNotBlank()) {
+                        TuxBadge(
+                            text = "✦ ${item.recommendationReason}",
+                            textColor = TuxColors.SuccessEmerald,
+                            containerColor = TuxColors.SuccessEmeraldDim
+                        )
+                    }
+                    if (item.title.isNotBlank()) {
+                        Text(item.title, style = MaterialTheme.typography.titleMedium, color = TuxColors.TextPrimary)
+                    }
+                    if (item.mediaType == "VIDEO" && item.mediaUrl.isNotBlank()) {
+                        ExoVideoPlayer(
+                            url = item.mediaUrl,
+                            title = item.title,
+                            autoPlay = false,
+                            muted = false,
+                            modifier = Modifier.fillMaxWidth().height(210.dp)
+                        )
+                    } else if (item.mediaType == "IMAGE" && item.mediaUrl.isNotBlank()) {
+                        AsyncImage(
+                            model = ApiClient.resolveMediaUrl(item.mediaUrl),
+                            contentDescription = item.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxWidth().height(210.dp).clip(RoundedCornerShape(TuxRadius.sm))
+                        )
+                    }
+                    if (item.body.isNotBlank()) {
+                        Text(item.body, style = MaterialTheme.typography.bodyLarge, color = TuxColors.TextHigh)
+                    }
+
+                    item.echoPreview?.let { ep ->
+                        Surface(
+                            color = TuxColors.BaseSurface,
+                            shape = RoundedCornerShape(TuxRadius.sm),
+                            border = BorderStroke(1.dp, TuxColors.AccentCyan.copy(alpha = 0.25f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("↻ Echoed ${ep.targetType} from ${ep.authorLabel}", style = MaterialTheme.typography.labelSmall, color = TuxColors.AccentCyan)
+                                if (ep.title.isNotBlank()) Text(ep.title, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
+                                if (ep.excerpt.isNotBlank()) Text(ep.excerpt, style = MaterialTheme.typography.bodySmall, color = TuxColors.TextSecondary, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = TuxColors.FillSubtle)
+
+                    // Compact Low-Friction Action Row
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (item.feedType == "HEAVENLY_POST") {
+                            items(COSMIC_REACTIONS) { (key, emoji) ->
+                                val selected = item.myReaction == key
+                                val cnt = item.reactionCounts[key] ?: if (key == "LIKE") item.likesCount else 0
+                                Surface(
+                                    shape = RoundedCornerShape(TuxRadius.pill),
+                                    color = if (selected) TuxColors.AccentCrimsonDim else TuxColors.FillSubtle,
+                                    border = BorderStroke(1.dp, if (selected) TuxColors.AccentCrimson.copy(alpha = 0.5f) else Color.Transparent),
+                                    modifier = Modifier.clickable { scope.launch { onNotify(repo.reactHeavenlyPost(item.targetId, key)) } }
+                                ) {
+                                    Text(
+                                        text = if (cnt > 0) "$emoji $cnt" else emoji,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TuxColors.TextHigh,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            item {
+                                Surface(
+                                    shape = RoundedCornerShape(TuxRadius.pill),
+                                    color = TuxColors.FillSubtle,
+                                    modifier = Modifier.clickable {
+                                        scope.launch {
+                                            val msg = if (item.feedType == "TALE") repo.likeTale(item.worldId!!, item.targetId)
+                                            else repo.likeMedia(item.worldId!!, item.targetId)
+                                            onNotify(msg)
+                                        }
+                                    }
+                                ) {
+                                    Text("❤️ ${item.likesCount}", style = MaterialTheme.typography.labelSmall, color = TuxColors.TextHigh, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                                }
+                            }
+                        }
+
+                        item {
+                            Surface(
+                                shape = RoundedCornerShape(TuxRadius.pill),
+                                color = TuxColors.FillSubtle,
+                                modifier = Modifier.clickable {
+                                    commentsItem = item
+                                    scope.launch {
+                                        commentsList = runCatching {
+                                            when (item.feedType) {
+                                                "HEAVENLY_POST" -> ApiClient.service.getHeavenlyPostComments(item.targetId).comments
+                                                "TALE" -> ApiClient.service.getTaleComments(item.worldId!!, item.targetId).comments
+                                                else -> ApiClient.service.getMediaComments(item.worldId!!, item.targetId).comments
+                                            }
+                                        }.getOrDefault(emptyList())
+                                    }
+                                }
+                            ) {
+                                Text("💬 ${item.commentsCount}", style = MaterialTheme.typography.labelSmall, color = TuxColors.TextHigh, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                            }
+                        }
+
+                        item {
+                            Surface(
+                                shape = RoundedCornerShape(TuxRadius.pill),
+                                color = TuxColors.FillSubtle,
+                                modifier = Modifier.clickable { echoItem = item; echoQuote = "" }
+                            ) {
+                                Text("↻ Echo", style = MaterialTheme.typography.labelSmall, color = TuxColors.TextSecondary, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                            }
+                        }
+
+                        item {
+                            Surface(
+                                shape = RoundedCornerShape(TuxRadius.pill),
+                                color = if (isSaved) TuxColors.AccentGoldDim else TuxColors.FillSubtle,
+                                modifier = Modifier.clickable {
+                                    scope.launch {
+                                        onNotify(repo.toggleBookmark(item.feedType, item.targetId, item.title.ifBlank { "Saved Dispatch" }, item.worldName ?: "Heavenly Realm"))
+                                    }
+                                }
+                            ) {
+                                Text(
+                                    if (isSaved) "★ Saved" else "☆ Save",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isSaved) TuxColors.AccentGold else TuxColors.TextSecondary,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+
+                        if (canGift) {
+                            item {
+                                Surface(
+                                    shape = RoundedCornerShape(TuxRadius.pill),
+                                    color = TuxColors.AccentGoldDim,
+                                    modifier = Modifier.clickable { giftItem = item }
+                                ) {
+                                    Text("✦ 10:100", style = MaterialTheme.typography.labelSmall, color = TuxColors.AccentGold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                                }
+                            }
+                        }
+
+                        if (item.worldId != null) {
+                            item {
+                                Surface(
+                                    shape = RoundedCornerShape(TuxRadius.pill),
+                                    color = TuxColors.AccentCyanDim,
+                                    modifier = Modifier.clickable { onOpenWorld(item.worldId) }
+                                ) {
+                                    Text("World →", style = MaterialTheme.typography.labelSmall, color = TuxColors.AccentCyan, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Bottom Sheet: Quick Composer
+    if (showComposer) {
+        ModalBottomSheet(
+            onDismissRequest = { showComposer = false },
+            containerColor = TuxColors.ElevatedCard,
+            scrimColor = TuxColors.SheetBackdrop,
+            shape = RoundedCornerShape(topStart = TuxRadius.lg, topEnd = TuxRadius.lg),
+            dragHandle = null
+        ) {
+            TuxSheetHeader(title = "Create Dispatch", onClose = { showComposer = false })
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(TuxSpacing.lg),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                TuxSegmentedPillRow(
+                    options = listOf("TEXT" to "Post", "VIDEO" to "Video", "IMAGE" to "Photo"),
+                    selectedKey = composerMode,
+                    onSelect = { composerMode = it }
+                )
+
+                Text("Destination", style = MaterialTheme.typography.labelSmall, color = TuxColors.TextTertiary)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    item {
+                        val sel = targetWorldId == null
+                        Surface(
+                            shape = RoundedCornerShape(TuxRadius.pill),
+                            color = if (sel) TuxColors.AccentGoldDim else TuxColors.FillSubtle,
+                            border = BorderStroke(1.dp, if (sel) TuxColors.AccentGold else Color.Transparent),
+                            modifier = Modifier.clickable { targetWorldId = null }
+                        ) {
+                            Text("✦ Heavenly Realm", style = MaterialTheme.typography.labelSmall, color = if (sel) TuxColors.AccentGold else TuxColors.TextSecondary, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                        }
+                    }
+                    items(writableWorlds) { (wId, wName) ->
+                        val sel = targetWorldId == wId
+                        Surface(
+                            shape = RoundedCornerShape(TuxRadius.pill),
+                            color = if (sel) TuxColors.AccentCyanDim else TuxColors.FillSubtle,
+                            border = BorderStroke(1.dp, if (sel) TuxColors.AccentCyan else Color.Transparent),
+                            modifier = Modifier.clickable { targetWorldId = wId }
+                        ) {
+                            Text(wName, style = MaterialTheme.typography.labelSmall, color = if (sel) TuxColors.AccentCyan else TuxColors.TextSecondary, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = composerTitle,
+                    onValueChange = { composerTitle = it },
+                    label = { Text(if (composerMode == "VIDEO") "Video Title" else "Title") },
+                    colors = tuxTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (composerMode != "TEXT") {
+                    AndroidMediaPickerButton(
+                        repo = repo,
+                        mimeFilter = if (composerMode == "VIDEO") "video/*" else "image/*",
+                        buttonLabel = if (composerMode == "VIDEO") "Pick Video (.mp4/.webm)" else "Pick Image from Phone",
+                        onUploaded = { fileUrl, _, filename ->
+                            composerMediaUrl = fileUrl
+                            if (composerTitle.isBlank()) composerTitle = filename.substringBeforeLast(".")
+                            onNotify("Uploaded $filename!")
+                        },
+                        onError = onNotify
+                    )
+                    OutlinedTextField(
+                        value = composerMediaUrl,
+                        onValueChange = { composerMediaUrl = it },
+                        label = { Text("Or paste Media / YouTube URL") },
+                        colors = tuxTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                OutlinedTextField(
+                    value = composerBody,
+                    onValueChange = { composerBody = it },
+                    label = { Text("Story / Caption (#Hashtags)") },
+                    minLines = 3,
+                    colors = tuxTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    if (targetWorldId == null) {
+                        Surface(
+                            shape = RoundedCornerShape(TuxRadius.pill),
+                            color = TuxColors.FillSubtle,
+                            modifier = Modifier.clickable { composerVisibility = if (composerVisibility == "PUBLIC") "NEIGHBORS" else "PUBLIC" }
+                        ) {
+                            Text(
+                                if (composerVisibility == "PUBLIC") "🌍 Public" else "🤝 Neighbors",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TuxColors.TextHigh,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
+                    } else Spacer(Modifier.width(1.dp))
+
+                    Button(
+                        onClick = {
                             scope.launch {
                                 val wId = targetWorldId
                                 val msg = if (wId == null) {
@@ -336,257 +783,113 @@ private fun PantheonFeedTab(
                                 composerTitle = ""
                                 composerBody = ""
                                 composerMediaUrl = ""
+                                showComposer = false
                             }
-                        }) {
-                            Text("Publish")
-                        }
+                        },
+                        shape = RoundedCornerShape(TuxRadius.pill),
+                        colors = ButtonDefaults.buttonColors(containerColor = TuxColors.AccentGold, contentColor = TuxColors.CanvasBlack),
+                        modifier = Modifier.height(TuxSpacing.TouchMin)
+                    ) {
+                        Text("Publish", fontWeight = FontWeight.Bold)
                     }
                 }
-            }
-        }
-
-        // Feed Filters & Trending #Tags
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(
-                        "FOR_YOU" to "For You",
-                        "FOLLOWING" to "Following",
-                        "VIDEOS" to "Videos",
-                        "HEAVENLY" to "Heavenly",
-                        "TALES" to "Tales"
-                    ).forEach { (id, label) ->
-                        item {
-                            FilterChip(selected = feedFilter == id, onClick = { feedFilter = id }, label = { Text(label) })
-                        }
-                    }
-                }
-                if (repo.trendingTags.isNotEmpty()) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(repo.trendingTags) { t ->
-                            FilterChip(
-                                selected = activeTag.equals(t.tag, ignoreCase = true),
-                                onClick = { activeTag = if (activeTag.equals(t.tag, ignoreCase = true)) "" else t.tag },
-                                label = { Text("${t.tag} (${t.count})") }
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Feed Stream
-        items(displayedItems, key = { it.key }) { item ->
-            val isOwner = item.feedType == "HEAVENLY_POST" && (item.revealedGodId == me.id || me.isAdmin)
-            val canGift = item.revealedGodId != null && item.revealedGodId != me.id
-            val isSaved = savedKeys.contains("${item.feedType}:${item.targetId}")
-
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f).let { m ->
-                                if (item.revealedGodId != null) m.clickable { onOpenGod(item.revealedGodId) } else m
-                            }
-                        ) {
-                            CosmicAvatar(name = item.authorLabel, avatarUrl = item.authorAvatarUrl, concept = item.conceptName, size = 40.dp)
-                            Spacer(Modifier.width(10.dp))
-                            Column {
-                                Text(
-                                    if (item.revealedGodId != null) item.authorLabel else "🎭 ${item.authorLabel}",
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    "${item.worldName ?: "Heavenly Realm"} • ${item.conceptName ?: "Cosmos"}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFFF5C451)
-                                )
-                            }
-                        }
-                        if (isOwner) {
-                            Row {
-                                IconButton(onClick = {
-                                    editItem = item
-                                    editTitle = item.title
-                                    editBody = item.body
-                                }) { Icon(Icons.Default.Edit, contentDescription = "Edit") }
-                                IconButton(onClick = {
-                                    scope.launch { onNotify(repo.deleteHeavenlyPost(item.targetId)) }
-                                }) { Icon(Icons.Default.Delete, contentDescription = "Delete", tint = Color(0xFFFB7185)) }
-                            }
-                        } else {
-                            IconButton(onClick = { reportItem = item }) {
-                                Icon(Icons.Default.Flag, contentDescription = "Report", tint = Color(0xFF94A3B8))
-                            }
-                        }
-                    }
-
-                    if (item.recommendationReason.isNotBlank()) {
-                        Text("✦ ${item.recommendationReason}", style = MaterialTheme.typography.labelSmall, color = Color(0xFF34D399))
-                    }
-                    if (item.title.isNotBlank()) {
-                        Text(item.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    }
-                    if (item.mediaType == "VIDEO" && item.mediaUrl.isNotBlank()) {
-                        ExoVideoPlayer(
-                            url = item.mediaUrl,
-                            title = item.title,
-                            autoPlay = false,
-                            muted = false,
-                            modifier = Modifier.fillMaxWidth().height(210.dp)
-                        )
-                    } else if (item.mediaType == "IMAGE" && item.mediaUrl.isNotBlank()) {
-                        AsyncImage(
-                            model = ApiClient.resolveMediaUrl(item.mediaUrl),
-                            contentDescription = item.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxWidth().height(210.dp).clip(RoundedCornerShape(12.dp))
-                        )
-                    }
-                    if (item.body.isNotBlank()) {
-                        Text(item.body, style = MaterialTheme.typography.bodyMedium)
-                    }
-
-                    // Echo / Quoted Preview Card
-                    item.echoPreview?.let { ep ->
-                        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF0B1020)), modifier = Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(10.dp)) {
-                                Text("↻ Echoed ${ep.targetType} from ${ep.authorLabel}", style = MaterialTheme.typography.labelSmall, color = Color(0xFF38BDF8))
-                                if (ep.title.isNotBlank()) Text(ep.title, fontWeight = FontWeight.Bold)
-                                if (ep.excerpt.isNotBlank()) Text(ep.excerpt, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-
-                    // Reactions & Actions Row
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (item.feedType == "HEAVENLY_POST") {
-                            items(COSMIC_REACTIONS) { (key, emoji) ->
-                                val cnt = item.reactionCounts[key] ?: if (key == "LIKE") item.likesCount else 0
-                                FilterChip(
-                                    selected = item.myReaction == key,
-                                    onClick = { scope.launch { onNotify(repo.reactHeavenlyPost(item.targetId, key)) } },
-                                    label = { Text(if (cnt > 0) "$emoji $cnt" else emoji) }
-                                )
-                            }
-                        } else {
-                            item {
-                                OutlinedButton(onClick = {
-                                    scope.launch {
-                                        val msg = if (item.feedType == "TALE") repo.likeTale(item.worldId!!, item.targetId)
-                                        else repo.likeMedia(item.worldId!!, item.targetId)
-                                        onNotify(msg)
-                                    }
-                                }) { Text("❤️ ${item.likesCount}") }
-                            }
-                        }
-
-                        item {
-                            OutlinedButton(onClick = {
-                                commentsItem = item
-                                scope.launch {
-                                    commentsList = runCatching {
-                                        when (item.feedType) {
-                                            "HEAVENLY_POST" -> ApiClient.service.getHeavenlyPostComments(item.targetId).comments
-                                            "TALE" -> ApiClient.service.getTaleComments(item.worldId!!, item.targetId).comments
-                                            else -> ApiClient.service.getMediaComments(item.worldId!!, item.targetId).comments
-                                        }
-                                    }.getOrDefault(emptyList())
-                                }
-                            }) { Text("💬 ${item.commentsCount}") }
-                        }
-                        item {
-                            OutlinedButton(onClick = { echoItem = item; echoQuote = "" }) { Text("↻ Echo") }
-                        }
-                        item {
-                            OutlinedButton(onClick = {
-                                scope.launch {
-                                    onNotify(repo.toggleBookmark(item.feedType, item.targetId, item.title.ifBlank { "Saved Dispatch" }, item.worldName ?: "Heavenly Realm"))
-                                }
-                            }) { Text(if (isSaved) "★ Saved" else "☆ Save") }
-                        }
-                        if (canGift) {
-                            item {
-                                OutlinedButton(onClick = { giftItem = item }) { Text("🎁 10:100") }
-                            }
-                        }
-                        if (item.worldId != null) {
-                            item {
-                                OutlinedButton(onClick = { onOpenWorld(item.worldId) }) { Text("🌐 World") }
-                            }
-                        }
-                    }
-                }
+                Spacer(Modifier.height(TuxSpacing.md))
             }
         }
     }
 
-    // Comments Dialog
+    // Bottom Sheet: Comments
     commentsItem?.let { target ->
-        AlertDialog(
+        ModalBottomSheet(
             onDismissRequest = { commentsItem = null },
-            title = { Text("Comments — ${target.title.ifBlank { target.authorLabel }}") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    LazyColumn(modifier = Modifier.heightIn(max = 220.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (commentsList.isEmpty()) {
-                            item { Text("No comments yet.", color = Color(0xFF94A3B8)) }
-                        } else {
-                            items(commentsList) { cm ->
-                                Text("${cm.authorLabel}: ${cm.body}", style = MaterialTheme.typography.bodySmall)
+            containerColor = TuxColors.ElevatedCard,
+            scrimColor = TuxColors.SheetBackdrop,
+            shape = RoundedCornerShape(topStart = TuxRadius.lg, topEnd = TuxRadius.lg),
+            dragHandle = null
+        ) {
+            TuxSheetHeader(title = "${commentsList.size} Comments", onClose = { commentsItem = null })
+            Column(Modifier.padding(TuxSpacing.lg), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                LazyColumn(modifier = Modifier.heightIn(max = 280.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (commentsList.isEmpty()) {
+                        item { Text("No comments yet. Start the thread!", color = TuxColors.TextTertiary) }
+                    } else {
+                        items(commentsList) { cm ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
+                                CosmicAvatar(name = cm.authorLabel, size = 30.dp)
+                                Column {
+                                    Text(cm.authorLabel, style = MaterialTheme.typography.labelMedium, color = TuxColors.TextSecondary)
+                                    Text(cm.body, style = MaterialTheme.typography.bodyMedium, color = TuxColors.TextPrimary)
+                                }
                             }
                         }
                     }
-                    OutlinedTextField(value = commentDraft, onValueChange = { commentDraft = it }, label = { Text("Write comment...") }, modifier = Modifier.fillMaxWidth())
                 }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    val txt = commentDraft.trim()
-                    if (txt.isBlank()) return@Button
-                    scope.launch {
-                        runCatching {
-                            when (target.feedType) {
-                                "HEAVENLY_POST" -> ApiClient.service.addHeavenlyPostComment(target.targetId, mapOf("body" to txt))
-                                "TALE" -> ApiClient.service.addTaleComment(target.worldId!!, target.targetId, mapOf("body" to txt))
-                                else -> ApiClient.service.addMediaComment(target.worldId!!, target.targetId, mapOf("body" to txt))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = commentDraft,
+                        onValueChange = { commentDraft = it },
+                        placeholder = { Text("Add comment…") },
+                        shape = RoundedCornerShape(TuxRadius.pill),
+                        colors = tuxTextFieldColors(),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = {
+                            val txt = commentDraft.trim()
+                            if (txt.isBlank()) return@IconButton
+                            scope.launch {
+                                runCatching {
+                                    when (target.feedType) {
+                                        "HEAVENLY_POST" -> ApiClient.service.addHeavenlyPostComment(target.targetId, mapOf("body" to txt))
+                                        "TALE" -> ApiClient.service.addTaleComment(target.worldId!!, target.targetId, mapOf("body" to txt))
+                                        else -> ApiClient.service.addMediaComment(target.worldId!!, target.targetId, mapOf("body" to txt))
+                                    }
+                                    commentsList = when (target.feedType) {
+                                        "HEAVENLY_POST" -> ApiClient.service.getHeavenlyPostComments(target.targetId).comments
+                                        "TALE" -> ApiClient.service.getTaleComments(target.worldId!!, target.targetId).comments
+                                        else -> ApiClient.service.getMediaComments(target.worldId!!, target.targetId).comments
+                                    }
+                                    commentDraft = ""
+                                    repo.refreshFypLive()
+                                }.onFailure { onNotify(it.message ?: "Failed to post comment") }
                             }
-                            commentsList = when (target.feedType) {
-                                "HEAVENLY_POST" -> ApiClient.service.getHeavenlyPostComments(target.targetId).comments
-                                "TALE" -> ApiClient.service.getTaleComments(target.worldId!!, target.targetId).comments
-                                else -> ApiClient.service.getMediaComments(target.worldId!!, target.targetId).comments
-                            }
-                            commentDraft = ""
-                            repo.refreshFypLive()
-                        }.onFailure { onNotify(it.message ?: "Failed to post comment") }
+                        },
+                        modifier = Modifier.size(44.dp).clip(CircleShape).background(TuxColors.AccentGold)
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Post", tint = TuxColors.CanvasBlack)
                     }
-                }) { Text("Post") }
-            },
-            dismissButton = { TextButton(onClick = { commentsItem = null }) { Text("Close") } }
-        )
+                }
+                Spacer(Modifier.height(TuxSpacing.sm))
+            }
+        }
     }
 
     // Echo Dialog
     echoItem?.let { target ->
         AlertDialog(
             onDismissRequest = { echoItem = null },
+            containerColor = TuxColors.ElevatedCard,
             title = { Text("Echo to Heavenly Realm") },
             text = {
                 OutlinedTextField(
                     value = echoQuote,
                     onValueChange = { echoQuote = it },
                     label = { Text("Add commentary / #hashtags (optional)") },
+                    colors = tuxTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
             },
             confirmButton = {
-                Button(onClick = {
-                    scope.launch {
-                        onNotify(repo.createHeavenlyPost("", echoQuote.trim(), "TEXT", "", "PUBLIC", target.feedType, target.targetId))
-                        echoItem = null
-                    }
-                }) { Text("Echo") }
+                Button(
+                    onClick = {
+                        scope.launch {
+                            onNotify(repo.createHeavenlyPost("", echoQuote.trim(), "TEXT", "", "PUBLIC", target.feedType, target.targetId))
+                            echoItem = null
+                        }
+                    },
+                    shape = RoundedCornerShape(TuxRadius.pill)
+                ) { Text("Echo") }
             },
             dismissButton = { TextButton(onClick = { echoItem = null }) { Text("Cancel") } }
         )
@@ -596,20 +899,24 @@ private fun PantheonFeedTab(
     editItem?.let { target ->
         AlertDialog(
             onDismissRequest = { editItem = null },
+            containerColor = TuxColors.ElevatedCard,
             title = { Text("Edit Heavenly Post") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = editTitle, onValueChange = { editTitle = it }, label = { Text("Title") })
-                    OutlinedTextField(value = editBody, onValueChange = { editBody = it }, label = { Text("Body") })
+                    OutlinedTextField(value = editTitle, onValueChange = { editTitle = it }, label = { Text("Title") }, colors = tuxTextFieldColors())
+                    OutlinedTextField(value = editBody, onValueChange = { editBody = it }, label = { Text("Body") }, colors = tuxTextFieldColors())
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    scope.launch {
-                        onNotify(repo.updateHeavenlyPost(target.targetId, editTitle, editBody, target.visibility))
-                        editItem = null
-                    }
-                }) { Text("Save") }
+                Button(
+                    onClick = {
+                        scope.launch {
+                            onNotify(repo.updateHeavenlyPost(target.targetId, editTitle, editBody, target.visibility))
+                            editItem = null
+                        }
+                    },
+                    shape = RoundedCornerShape(TuxRadius.pill)
+                ) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { editItem = null }) { Text("Cancel") } }
         )
@@ -619,47 +926,56 @@ private fun PantheonFeedTab(
     reportItem?.let { target ->
         AlertDialog(
             onDismissRequest = { reportItem = null },
+            containerColor = TuxColors.ElevatedCard,
             title = { Text("Report Content") },
-            text = { OutlinedTextField(value = reportReason, onValueChange = { reportReason = it }, label = { Text("Reason") }) },
+            text = { OutlinedTextField(value = reportReason, onValueChange = { reportReason = it }, label = { Text("Reason") }, colors = tuxTextFieldColors()) },
             confirmButton = {
-                Button(onClick = {
-                    if (reportReason.isBlank()) return@Button
-                    scope.launch {
-                        runCatching {
-                            ApiClient.service.submitReport(mapOf("target_type" to target.feedType, "target_id" to target.targetId, "reason" to reportReason.trim()))
-                        }.onSuccess { onNotify("Report submitted.") }
-                        reportItem = null
-                        reportReason = ""
-                    }
-                }) { Text("Submit") }
+                Button(
+                    onClick = {
+                        if (reportReason.isBlank()) return@Button
+                        scope.launch {
+                            runCatching {
+                                ApiClient.service.submitReport(mapOf("target_type" to target.feedType, "target_id" to target.targetId, "reason" to reportReason.trim()))
+                            }.onSuccess { onNotify("Report submitted.") }
+                            reportItem = null
+                            reportReason = ""
+                        }
+                    },
+                    shape = RoundedCornerShape(TuxRadius.pill)
+                ) { Text("Submit") }
             },
             dismissButton = { TextButton(onClick = { reportItem = null }) { Text("Cancel") } }
         )
     }
 
-    // Quick 10:100 Gift Dialog
+    // 10:100 Gift Dialog
     giftItem?.let { target ->
         AlertDialog(
             onDismissRequest = { giftItem = null },
+            containerColor = TuxColors.ElevatedCard,
             title = { Text("10:100 Blessing → ${target.authorLabel}") },
             text = {
-                OutlinedTextField(value = giftAmountText, onValueChange = { giftAmountText = it }, label = { Text("Spend DP (Recipient gets 10x)") })
+                OutlinedTextField(value = giftAmountText, onValueChange = { giftAmountText = it }, label = { Text("Spend DP (Recipient gets 10x)") }, colors = tuxTextFieldColors())
             },
             confirmButton = {
-                Button(onClick = {
-                    val amt = giftAmountText.toDoubleOrNull() ?: 10.0
-                    scope.launch {
-                        runCatching {
-                            ApiClient.service.sendGift10x(
-                                mapOf("recipient_god_id" to target.revealedGodId!!, "spend_amount" to amt, "idempotency_key" to "android-gift-${System.currentTimeMillis()}")
-                            )
-                        }.onSuccess {
-                            repo.refreshAllLive()
-                            onNotify("Blessed ${target.authorLabel} with ${amt * 10} DP!")
-                        }.onFailure { onNotify(it.message ?: "Gift failed") }
-                        giftItem = null
-                    }
-                }) { Text("Send Blessing") }
+                Button(
+                    onClick = {
+                        val amt = giftAmountText.toDoubleOrNull() ?: 10.0
+                        scope.launch {
+                            runCatching {
+                                ApiClient.service.sendGift10x(
+                                    mapOf("recipient_god_id" to target.revealedGodId!!, "spend_amount" to amt, "idempotency_key" to "android-gift-${System.currentTimeMillis()}")
+                                )
+                            }.onSuccess {
+                                repo.refreshAllLive()
+                                onNotify("Blessed ${target.authorLabel} with ${amt * 10} DP!")
+                            }.onFailure { onNotify(it.message ?: "Gift failed") }
+                            giftItem = null
+                        }
+                    },
+                    shape = RoundedCornerShape(TuxRadius.pill),
+                    colors = ButtonDefaults.buttonColors(containerColor = TuxColors.AccentGold, contentColor = TuxColors.CanvasBlack)
+                ) { Text("Send Blessing") }
             },
             dismissButton = { TextButton(onClick = { giftItem = null }) { Text("Cancel") } }
         )
@@ -676,40 +992,52 @@ private fun ShortsVerticalPagerTab(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val animationsEnabled = repo.animationsEnabled.value
     var videosOnly by remember { mutableStateOf(false) }
     var muted by remember { mutableStateOf(false) }
+    var burstMap by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
 
     val visible = remember(allItems, videosOnly) {
         if (!videosOnly) allItems else allItems.filter { it.mediaType == "VIDEO" }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
-            FilterChip(selected = !videosOnly, onClick = { videosOnly = false }, label = { Text("All Shorts (${allItems.size})") })
-            FilterChip(selected = videosOnly, onClick = { videosOnly = true }, label = { Text("Videos Only") })
-            FilterChip(selected = muted, onClick = { muted = !muted }, label = { Text(if (muted) "Muted" else "Sound On") })
+    if (visible.isEmpty()) {
+        Box(Modifier.fillMaxSize().background(TuxColors.CanvasBlack), contentAlignment = Alignment.Center) {
+            Text("No Celestial Shorts yet.", color = TuxColors.TextTertiary)
         }
+        return
+    }
 
-        if (visible.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("No Celestial Shorts yet.", color = Color(0xFF94A3B8))
-            }
-            return
-        }
-
-        val pagerState = rememberPagerState(pageCount = { visible.size })
+    val pagerState = rememberPagerState(pageCount = { visible.size })
+    Box(modifier = Modifier.fillMaxSize().background(TuxColors.CanvasBlack)) {
         VerticalPager(
             state = pagerState,
-            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(18.dp)).background(Color(0xFF050814))
+            modifier = Modifier.fillMaxSize()
         ) { page ->
             val item = visible[page]
             val isActive = pagerState.currentPage == page
             val accent = conceptAccentColor(item.conceptName)
+            val burstKey = burstMap[item.key] ?: 0L
+            val isFollowing = item.revealedGodId != null && repo.followingGodIds.contains(item.revealedGodId)
 
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Brush.verticalGradient(listOf(accent.copy(alpha = 0.25f), Color(0xFF070913))))
+                    .background(Brush.verticalGradient(listOf(accent.copy(alpha = 0.24f), TuxColors.CanvasBlack)))
+                    .pointerInput(item.key) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                burstMap = burstMap + (item.key to System.currentTimeMillis())
+                                scope.launch {
+                                    when (item.feedType) {
+                                        "HEAVENLY_POST" -> repo.reactHeavenlyPost(item.targetId, "LIKE")
+                                        "TALE" -> repo.likeTale(item.worldId!!, item.targetId)
+                                        else -> repo.likeMedia(item.worldId!!, item.targetId)
+                                    }
+                                }
+                            }
+                        )
+                    }
             ) {
                 if (item.mediaType == "VIDEO" && item.mediaUrl.isNotBlank()) {
                     ExoVideoPlayer(
@@ -729,45 +1057,107 @@ private fun ShortsVerticalPagerTab(
                     )
                 }
 
+                // TUX Vertical Scrim for instant text legibility
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Brush.verticalGradient(listOf(Color.Black.copy(0.35f), Color.Transparent, Color.Black.copy(0.85f))))
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to TuxColors.ScrimMid,
+                                0.28f to Color.Transparent,
+                                0.68f to TuxColors.ScrimMid,
+                                1.0f to TuxColors.CanvasBlack.copy(alpha = 0.94f)
+                            )
+                        )
                 )
 
-                // Top info pill
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(14.dp).align(Alignment.TopStart),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("${item.mediaType} • ${item.worldName ?: "Heavenly Realm"}", color = Color(0xFFF5C451), fontWeight = FontWeight.Bold)
-                    Text("${page + 1}/${visible.size}", color = Color.White)
-                }
+                TuxHeartBurstOverlay(triggerKey = burstKey, enabled = animationsEnabled)
 
-                // Bottom text + Right floating Action Rail
+                // Compact floating sub-controls below the top underline tabs
                 Row(
-                    modifier = Modifier.fillMaxWidth().align(Alignment.BottomStart).padding(16.dp),
-                    verticalAlignment = Alignment.Bottom
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = TuxSpacing.md, vertical = 52.dp)
+                        .align(Alignment.TopCenter),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        if (item.title.isNotBlank()) {
-                            Text(item.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Color.White)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Surface(
+                            shape = RoundedCornerShape(TuxRadius.pill),
+                            color = if (!videosOnly) TuxColors.TextPrimary.copy(alpha = 0.92f) else TuxColors.ScrimMid,
+                            modifier = Modifier.clickable { videosOnly = false }
+                        ) {
+                            Text("All", style = MaterialTheme.typography.labelSmall, color = if (!videosOnly) TuxColors.CanvasBlack else TuxColors.TextPrimary, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
                         }
-                        Text(
-                            item.authorLabel,
-                            color = Color(0xFF38BDF8),
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.let { m -> if (item.revealedGodId != null) m.clickable { onOpenGod(item.revealedGodId) } else m }
-                        )
-                        if (item.body.isNotBlank()) {
-                            Spacer(Modifier.height(4.dp))
-                            Text(item.body, color = Color(0xFFE2E8F0), maxLines = 5, overflow = TextOverflow.Ellipsis)
+                        Surface(
+                            shape = RoundedCornerShape(TuxRadius.pill),
+                            color = if (videosOnly) TuxColors.TextPrimary.copy(alpha = 0.92f) else TuxColors.ScrimMid,
+                            modifier = Modifier.clickable { videosOnly = true }
+                        ) {
+                            Text("Videos", style = MaterialTheme.typography.labelSmall, color = if (videosOnly) TuxColors.CanvasBlack else TuxColors.TextPrimary, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
                         }
                     }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("${page + 1}/${visible.size}", style = MaterialTheme.typography.labelSmall, color = TuxColors.TextSecondary)
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(TuxColors.ScrimMid)
+                                .border(1.dp, TuxColors.BorderControl, CircleShape)
+                                .clickable { muted = !muted },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (muted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
+                                contentDescription = "Mute",
+                                tint = TuxColors.TextPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
 
-                    Spacer(Modifier.width(12.dp))
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        IconButton(onClick = {
+                // Bottom-Right TUX Action Rail
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = TuxSpacing.md, bottom = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    // Creator Avatar + overlapping #FE2C55 '+' pip
+                    Box(contentAlignment = Alignment.BottomCenter) {
+                        CosmicAvatar(
+                            name = item.authorLabel,
+                            avatarUrl = item.authorAvatarUrl,
+                            concept = item.conceptName,
+                            size = 46.dp,
+                            onClick = item.revealedGodId?.let { gid -> { onOpenGod(gid) } }
+                        )
+                        if (!isFollowing && item.revealedGodId != null) {
+                            Box(
+                                modifier = Modifier
+                                    .offset(y = 8.dp)
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .background(TuxColors.AccentCrimson)
+                                    .clickable { onOpenGod(item.revealedGodId) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = "Follow", tint = Color.White, modifier = Modifier.size(14.dp))
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(2.dp))
+
+                    TuxActionRailButton(
+                        icon = Icons.Default.Favorite,
+                        label = "${item.likesCount}",
+                        tint = if (item.myReaction == "LIKE") TuxColors.AccentCrimson else TuxColors.TextPrimary,
+                        animationsEnabled = animationsEnabled,
+                        onClick = {
                             scope.launch {
                                 val msg = when (item.feedType) {
                                     "HEAVENLY_POST" -> repo.reactHeavenlyPost(item.targetId, "LIKE")
@@ -776,30 +1166,100 @@ private fun ShortsVerticalPagerTab(
                                 }
                                 onNotify(msg)
                             }
-                        }) { Icon(Icons.Default.Favorite, contentDescription = "Like", tint = Color(0xFFFB7185)) }
-                        Text("${item.likesCount}", color = Color.White, style = MaterialTheme.typography.labelSmall)
-
-                        IconButton(onClick = {
-                            scope.launch { onNotify(repo.createHeavenlyPost("", "", "TEXT", "", "PUBLIC", item.feedType, item.targetId)) }
-                        }) { Icon(Icons.Default.Repeat, contentDescription = "Echo", tint = Color(0xFF34D399)) }
-
-                        IconButton(onClick = {
-                            scope.launch { onNotify(repo.toggleBookmark(item.feedType, item.targetId, item.title.ifBlank { "Short" }, item.worldName ?: "Heavenly Realm")) }
-                        }) { Icon(Icons.Default.Bookmark, contentDescription = "Save", tint = Color(0xFFF5C451)) }
-
-                        if (item.worldId != null) {
-                            IconButton(onClick = { onOpenWorld(item.worldId) }) {
-                                Icon(Icons.Default.Public, contentDescription = "World", tint = Color(0xFF38BDF8))
-                            }
                         }
+                    )
 
-                        IconButton(onClick = {
+                    TuxActionRailButton(
+                        icon = Icons.Default.Repeat,
+                        label = "Echo",
+                        tint = TuxColors.SuccessEmerald,
+                        animationsEnabled = animationsEnabled,
+                        onClick = {
+                            scope.launch { onNotify(repo.createHeavenlyPost("", "", "TEXT", "", "PUBLIC", item.feedType, item.targetId)) }
+                        }
+                    )
+
+                    TuxActionRailButton(
+                        icon = Icons.Default.Bookmark,
+                        label = "Save",
+                        tint = TuxColors.AccentGold,
+                        animationsEnabled = animationsEnabled,
+                        onClick = {
+                            scope.launch { onNotify(repo.toggleBookmark(item.feedType, item.targetId, item.title.ifBlank { "Short" }, item.worldName ?: "Heavenly Realm")) }
+                        }
+                    )
+
+                    if (item.worldId != null) {
+                        TuxActionRailButton(
+                            icon = Icons.Default.Public,
+                            label = "World",
+                            tint = TuxColors.AccentCyan,
+                            borderColor = TuxColors.AccentCyan.copy(alpha = 0.45f),
+                            animationsEnabled = animationsEnabled,
+                            onClick = { onOpenWorld(item.worldId) }
+                        )
+                    }
+
+                    TuxActionRailButton(
+                        icon = Icons.Default.Share,
+                        label = "Share",
+                        animationsEnabled = animationsEnabled,
+                        onClick = {
                             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                                 putExtra(Intent.EXTRA_TEXT, "${item.title.ifBlank { "Cosmic Dispatch" }} — ${item.authorLabel} on GOD'S TALES")
                                 type = "text/plain"
                             }
                             context.startActivity(Intent.createChooser(sendIntent, "Share Lore"))
-                        }) { Icon(Icons.Default.Share, contentDescription = "Share", tint = Color.White) }
+                        }
+                    )
+                }
+
+                // Bottom-Left Metadata Stack (max 74% width so rail never overlaps)
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth(0.74f)
+                        .padding(start = TuxSpacing.lg, bottom = TuxSpacing.xxl),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        item.conceptName?.let {
+                            TuxBadge(text = "#$it", textColor = TuxColors.AccentCyan, containerColor = TuxColors.AccentCyanDim)
+                        }
+                        TuxBadge(text = item.mediaType, textColor = TuxColors.AccentGold, containerColor = TuxColors.ScrimMid)
+                    }
+                    Text(
+                        text = "@${item.authorLabel}",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = TuxColors.TextPrimary,
+                        modifier = Modifier.let { m -> if (item.revealedGodId != null) m.clickable { onOpenGod(item.revealedGodId) } else m }
+                    )
+                    if (item.title.isNotBlank()) {
+                        Text(
+                            text = item.title,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = TuxColors.TextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (item.body.isNotBlank()) {
+                        Text(
+                            text = item.body,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TuxColors.TextHigh,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (item.worldName != null) {
+                        Text(
+                            text = "${item.worldName}  →",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TuxColors.AccentGold,
+                            modifier = Modifier.clickable { item.worldId?.let(onOpenWorld) }
+                        )
                     }
                 }
             }
@@ -818,68 +1278,95 @@ private fun DiscoverAndRanksTab(
     val me = repo.currentGod.value ?: return
     var sortBy by remember { mutableStateOf("angels") }
 
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { Text("Concept-Aware Gods", fontWeight = FontWeight.Bold, color = Color(0xFFF5C451)) }
+    LazyColumn(
+        contentPadding = PaddingValues(TuxSpacing.lg),
+        verticalArrangement = Arrangement.spacedBy(TuxSpacing.sm)
+    ) {
+        item {
+            Text("Concept-Aware Gods", style = MaterialTheme.typography.titleMedium, color = TuxColors.AccentGold)
+        }
         items(repo.fypGods.filter { it.id != me.id }) { god ->
             val following = repo.followingGodIds.contains(god.id)
-            Card(modifier = Modifier.fillMaxWidth().clickable { onOpenGod(god.id) }) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CosmicAvatar(name = god.godname, avatarUrl = god.avatarUrl, concept = god.resolvedConcept, size = 42.dp)
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text("${god.godname} (${god.resolvedConcept})", fontWeight = FontWeight.Bold)
-                            Text("${god.domainName} • ${god.angelCount} Angels • ${god.dpBalance} DP", style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                    if (god.recommendationReason.isNotBlank()) {
-                        Text(god.recommendationReason, style = MaterialTheme.typography.labelSmall, color = Color(0xFF34D399))
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { scope.launch { onNotify(repo.requestNeighbor(god.id)) } }) { Text("+ Neighbor") }
-                        Button(onClick = { scope.launch { onNotify(repo.followAsAngel(god)) } }, enabled = !following) {
-                            Text(if (following) "Angel Linked" else "Follow (50 DP)")
+            TuxCard(modifier = Modifier.fillMaxWidth(), onClick = { onOpenGod(god.id) }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CosmicAvatar(name = god.godname, avatarUrl = god.avatarUrl, concept = god.resolvedConcept, size = 44.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(god.godname, fontWeight = FontWeight.Bold, color = TuxColors.TextPrimary)
+                        Text("${god.resolvedConcept} • ${god.angelCount} Angels • ${god.dpBalance} DP", style = MaterialTheme.typography.labelSmall, color = TuxColors.TextSecondary)
+                        if (god.recommendationReason.isNotBlank()) {
+                            Text(god.recommendationReason, style = MaterialTheme.typography.labelSmall, color = TuxColors.SuccessEmerald)
                         }
                     }
                 }
-            }
-        }
-
-        item { Text("Featured Worlds", fontWeight = FontWeight.Bold, color = Color(0xFF38BDF8)) }
-        items(repo.fypWorlds) { w ->
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Row(Modifier.padding(14.dp).fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(w.name, fontWeight = FontWeight.Bold)
-                        Text("${w.primaryConcept} • ${w.memberCount} Avatars", style = MaterialTheme.typography.bodySmall, color = Color(0xFF94A3B8))
-                    }
-                    Button(onClick = { onOpenWorld(w.id) }) { Text("Explore") }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { scope.launch { onNotify(repo.requestNeighbor(god.id)) } },
+                        shape = RoundedCornerShape(TuxRadius.pill),
+                        border = BorderStroke(1.dp, TuxColors.BorderControl),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                        modifier = Modifier.height(34.dp)
+                    ) { Text("+ Neighbor", style = MaterialTheme.typography.labelSmall) }
+                    Button(
+                        onClick = { scope.launch { onNotify(repo.followAsAngel(god)) } },
+                        enabled = !following,
+                        shape = RoundedCornerShape(TuxRadius.pill),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (following) TuxColors.FillSubtle else TuxColors.AccentCrimson,
+                            contentColor = TuxColors.TextPrimary
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                        modifier = Modifier.height(34.dp)
+                    ) { Text(if (following) "Following" else "Follow (50 DP)", style = MaterialTheme.typography.labelSmall) }
                 }
             }
         }
 
         item {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Pantheon Leaderboard", fontWeight = FontWeight.Bold, color = Color(0xFFF5C451))
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    listOf("angels" to "Angels", "earned_dp" to "DP", "worlds" to "Worlds").forEach { (s, lbl) ->
-                        FilterChip(
-                            selected = sortBy == s,
-                            onClick = {
-                                sortBy = s
-                                scope.launch { repo.refreshFypLive(s) }
-                            },
-                            label = { Text(lbl) }
-                        )
+            Spacer(Modifier.height(6.dp))
+            Text("Featured Worlds", style = MaterialTheme.typography.titleMedium, color = TuxColors.AccentCyan)
+        }
+        items(repo.fypWorlds) { w ->
+            TuxCard(modifier = Modifier.fillMaxWidth(), onClick = { onOpenWorld(w.id) }) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(w.name, fontWeight = FontWeight.Bold, color = TuxColors.TextPrimary)
+                        Text("${w.primaryConcept} • ${w.memberCount} Avatars", style = MaterialTheme.typography.labelSmall, color = TuxColors.TextTertiary)
                     }
+                    Button(
+                        onClick = { onOpenWorld(w.id) },
+                        shape = RoundedCornerShape(TuxRadius.pill),
+                        colors = ButtonDefaults.buttonColors(containerColor = TuxColors.FillSubtle, contentColor = TuxColors.TextPrimary),
+                        modifier = Modifier.height(34.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)
+                    ) { Text("Explore", style = MaterialTheme.typography.labelSmall) }
                 }
             }
         }
+
+        item {
+            Spacer(Modifier.height(6.dp))
+            Text("Pantheon Leaderboard", style = MaterialTheme.typography.titleMedium, color = TuxColors.AccentGold)
+            Spacer(Modifier.height(6.dp))
+            TuxSegmentedPillRow(
+                options = listOf("angels" to "Angels", "earned_dp" to "DP", "worlds" to "Worlds"),
+                selectedKey = sortBy,
+                onSelect = {
+                    sortBy = it
+                    scope.launch { repo.refreshFypLive(it) }
+                }
+            )
+        }
         items(repo.leaderboard) { row ->
-            Card(modifier = Modifier.fillMaxWidth().clickable { onOpenGod(row.godId) }) {
-                Row(Modifier.padding(12.dp).fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("${row.godname} (${row.primaryConcept ?: "—"})", fontWeight = FontWeight.Bold)
-                    Text("${row.angelCount} Angels • ${row.earnedDp.toInt()} DP", color = Color(0xFFF5C451), style = MaterialTheme.typography.bodySmall)
+            TuxCard(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = TuxSpacing.md, vertical = 10.dp),
+                onClick = { onOpenGod(row.godId) }
+            ) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("${row.godname} (${row.primaryConcept ?: "—"})", fontWeight = FontWeight.SemiBold, color = TuxColors.TextPrimary)
+                    Text("${row.angelCount} Angels • ${row.earnedDp.toInt()} DP", color = TuxColors.AccentGold, style = MaterialTheme.typography.labelSmall)
                 }
             }
         }
@@ -898,7 +1385,6 @@ private fun WhispersMessengerTab(
     var activePeerId by remember { mutableStateOf(repo.fypGods.firstOrNull { it.id != me.id }?.id ?: "") }
     var pmBody by remember { mutableStateOf("") }
 
-    // Live polling every 8 seconds while viewing Whispers
     LaunchedEffect(Unit) {
         while (true) {
             delay(8000)
@@ -925,53 +1411,92 @@ private fun WhispersMessengerTab(
             .sortedBy { it.createdAt }
     }
 
-    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(value = peerFilter, onValueChange = { peerFilter = it }, label = { Text("Filter Gods for Whispers...") }, modifier = Modifier.fillMaxWidth())
+    Column(
+        modifier = Modifier.fillMaxSize().padding(horizontal = TuxSpacing.lg, vertical = TuxSpacing.sm),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        OutlinedTextField(
+            value = peerFilter,
+            onValueChange = { peerFilter = it },
+            placeholder = { Text("Search Gods…") },
+            leadingIcon = { Icon(Icons.Default.Search, null, tint = TuxColors.TextTertiary) },
+            shape = RoundedCornerShape(TuxRadius.pill),
+            colors = tuxTextFieldColors(),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
 
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             items(peers) { (id, name, avatar) ->
-                FilterChip(
-                    selected = activePeerId == id,
-                    onClick = { activePeerId = id },
-                    leadingIcon = { CosmicAvatar(name = name, avatarUrl = avatar, size = 24.dp) },
-                    label = { Text(name) }
-                )
+                val selected = activePeerId == id
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.width(62.dp).clickable { activePeerId = id }
+                ) {
+                    CosmicAvatar(
+                        name = name,
+                        avatarUrl = avatar,
+                        size = 46.dp,
+                        showStoryRing = selected
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        name,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (selected) TuxColors.AccentGold else TuxColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
 
         val activePeerName = peers.firstOrNull { it.first == activePeerId }?.second
         if (activePeerName != null) {
+            HorizontalDivider(color = TuxColors.FillSubtle)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Whispering with $activePeerName", fontWeight = FontWeight.Bold, color = Color(0xFFF5C451))
-                TextButton(onClick = { onOpenGod(activePeerId) }) { Text("View Domain") }
+                Text(activePeerName, style = MaterialTheme.typography.titleSmall, color = TuxColors.TextPrimary)
+                TextButton(onClick = { onOpenGod(activePeerId) }) { Text("View Domain", color = TuxColors.AccentCyan) }
             }
         }
 
         LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (thread.isEmpty()) {
-                item { Text("No whispers yet. Send the first message below.", color = Color(0xFF94A3B8)) }
+                item { Text("No whispers yet. Start the conversation below.", color = TuxColors.TextTertiary) }
             } else {
                 items(thread, key = { it.pmId }) { pm ->
                     val isMe = pm.senderGodId == me.id
                     Box(Modifier.fillMaxWidth(), contentAlignment = if (isMe) Alignment.CenterEnd else Alignment.CenterStart) {
-                        Card(
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (isMe) Color(0xFF3A2D12) else Color(0xFF1B233D)
+                        Surface(
+                            shape = RoundedCornerShape(
+                                topStart = 16.dp,
+                                topEnd = 16.dp,
+                                bottomStart = if (isMe) 16.dp else 4.dp,
+                                bottomEnd = if (isMe) 4.dp else 16.dp
                             ),
+                            color = if (isMe) TuxColors.AccentGold else TuxColors.SurfaceInput,
                             modifier = Modifier.widthIn(max = 280.dp)
                         ) {
-                            Text(pm.body, modifier = Modifier.padding(10.dp), color = Color.White)
+                            Text(
+                                pm.body,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                                color = if (isMe) TuxColors.CanvasBlack else TuxColors.TextPrimary,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
                         }
                     }
                 }
             }
         }
 
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(bottom = TuxSpacing.xs), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = pmBody,
                 onValueChange = { pmBody = it },
-                label = { Text("Send whisper...") },
+                placeholder = { Text("Send whisper…") },
+                shape = RoundedCornerShape(TuxRadius.pill),
+                colors = tuxTextFieldColors(),
+                singleLine = true,
                 modifier = Modifier.weight(1f)
             )
             IconButton(
@@ -981,9 +1506,10 @@ private fun WhispersMessengerTab(
                         onNotify(repo.sendWhisper(activePeerId, pmBody.trim()))
                         pmBody = ""
                     }
-                }
+                },
+                modifier = Modifier.size(44.dp).clip(CircleShape).background(TuxColors.AccentGold)
             ) {
-                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", tint = Color(0xFFF5C451))
+                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", tint = TuxColors.CanvasBlack)
             }
         }
     }

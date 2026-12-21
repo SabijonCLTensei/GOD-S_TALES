@@ -62,22 +62,34 @@ export default function AuthView({ onAuthSuccess, onOpenDemoSandbox, notify }) {
   };
 
   return (
-    <div style={{ maxWidth: 500, margin: "3.5rem auto", padding: "1rem" }}>
-      <div className="card" style={{ borderColor: "rgba(245,196,81,0.45)" }}>
-        <div style={{ textAlign: "center", marginBottom: "1.25rem" }}>
-          <Crown size={36} color="#f5c451" />
-          <h1 className="brand-title" style={{ fontSize: "1.65rem", marginTop: "0.4rem" }}>GOD'S TALES</h1>
-          <p style={{ color: "var(--text-muted)", fontSize: "0.9rem", margin: 0 }}>
-            An interconnected universe of Gods, Worlds, Avatars, Concepts, and collaborative Tales.
-          </p>
+    <div style={{ maxWidth: 440, margin: "4rem auto", padding: "1rem" }}>
+      <div style={{ textAlign: "center", marginBottom: "1.5rem" }}>
+        <div style={{ width: 52, height: 52, borderRadius: "999px", background: "var(--gold-dim)", display: "inline-flex", alignItems: "center", justifyContent: "center", marginBottom: "0.65rem" }}>
+          <Crown size={26} color="#face15" />
         </div>
+        <h1 className="brand-title" style={{ fontSize: "1.7rem", margin: 0 }}>GOD'S TALES</h1>
+        <p style={{ color: "var(--text-secondary)", fontSize: "0.88rem", margin: "0.4rem 0 0" }}>
+          Every God creates Worlds. Every Avatar enters a new story.
+        </p>
+      </div>
 
-        <div className="tab-bar" style={{ justifyContent: "center" }}>
-          <button className={`btn ${authMode === "LOGIN" ? "btn-primary" : ""}`} onClick={() => setAuthMode("LOGIN")}>
+      <div className="card" style={{ padding: "1.35rem" }}>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.25rem", background: "var(--bg-elevated)", padding: "3px", borderRadius: "999px", marginBottom: "1rem" }}>
+          <button
+            type="button"
+            className="btn"
+            style={{ border: "none", background: authMode === "LOGIN" ? "var(--bg-card)" : "transparent", color: authMode === "LOGIN" ? "#fff" : "var(--text-muted)" }}
+            onClick={() => setAuthMode("LOGIN")}
+          >
             Enter Domain
           </button>
-          <button className={`btn ${authMode === "REGISTER" ? "btn-primary" : ""}`} onClick={() => setAuthMode("REGISTER")}>
-            Register as God
+          <button
+            type="button"
+            className="btn"
+            style={{ border: "none", background: authMode === "REGISTER" ? "var(--bg-card)" : "transparent", color: authMode === "REGISTER" ? "#fff" : "var(--text-muted)" }}
+            onClick={() => setAuthMode("REGISTER")}
+          >
+            Register
           </button>
         </div>
 

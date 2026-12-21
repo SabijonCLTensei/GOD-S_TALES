@@ -215,27 +215,19 @@ export default function HeavenlyView({
 
   return (
     <div>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.75rem", marginBottom: "1rem" }}>
-        <div>
-          <h2 style={{ margin: 0 }}>Heavenly Realm</h2>
-          <div style={{ fontSize: "0.82rem", color: "var(--text-muted)" }}>
-            Pantheon Feed, Celestial Shorts, Discovery & God-to-God Whispers
-          </div>
-        </div>
-        <div style={{ display: "flex", gap: "0.45rem", flexWrap: "wrap" }}>
-          <button className={`btn ${subMode === "FEED" ? "btn-primary" : ""}`} onClick={() => setSubMode("FEED")}>
-            <Compass size={15} /> Pantheon Feed
-          </button>
-          <button className={`btn ${subMode === "SHORTS" ? "btn-primary" : ""}`} onClick={() => setSubMode("SHORTS")}>
-            <Film size={15} /> Shorts ({shortsItems.length})
-          </button>
-          <button className={`btn ${subMode === "DISCOVER" ? "btn-primary" : ""}`} onClick={() => setSubMode("DISCOVER")}>
-            <Trophy size={15} /> Discover & Ranks
-          </button>
-          <button className={`btn ${subMode === "WHISPERS" ? "btn-primary" : ""}`} onClick={() => setSubMode("WHISPERS")}>
-            <MessageCircle size={15} /> Whispers ({messages.length})
-          </button>
-        </div>
+      <div className="tux-tab-bar">
+        <button className={`tux-tab ${subMode === "FEED" ? "active" : ""}`} onClick={() => setSubMode("FEED")}>
+          <Compass size={15} /> Feed
+        </button>
+        <button className={`tux-tab ${subMode === "SHORTS" ? "active" : ""}`} onClick={() => setSubMode("SHORTS")}>
+          <Film size={15} /> Shorts ({shortsItems.length})
+        </button>
+        <button className={`tux-tab ${subMode === "DISCOVER" ? "active" : ""}`} onClick={() => setSubMode("DISCOVER")}>
+          <Trophy size={15} /> Discover
+        </button>
+        <button className={`tux-tab ${subMode === "WHISPERS" ? "active" : ""}`} onClick={() => setSubMode("WHISPERS")}>
+          <MessageCircle size={15} /> Whispers ({messages.length})
+        </button>
       </div>
 
       {subMode === "FEED" && (

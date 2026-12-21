@@ -152,13 +152,13 @@ export default function ShortsFeedView({
               {muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
             </button>
 
-            {/* Right-Hand Action Rail */}
-            <div className="shorts-action-rail" style={{ zIndex: 3, position: "absolute", right: "1rem", bottom: "5.5rem" }}>
-              {/* Creator Avatar & Quick Follow */}
-              <div style={{ display: "flex", flexDirection: "column", alignItems: "center", marginBottom: "0.5rem" }}>
+            {/* Right-Hand TUX Action Rail */}
+            <div className="shorts-action-rail">
+              {/* Creator Avatar & Quick Follow '+' Pip */}
+              <div style={{ display: "flex", flexDirection: "column", alignItems: "center", marginBottom: "0.25rem" }}>
                 <div
                   className="avatar-orb"
-                  style={{ width: 48, height: 48, background: "linear-gradient(135deg, #f5c451, #7c8cff)", cursor: "pointer" }}
+                  style={{ width: 46, height: 46, border: "1.5px solid #fff", background: "linear-gradient(135deg, #face15, #20d5ec)", cursor: "pointer" }}
                   onClick={() => authorId && onOpenGod(authorId)}
                 >
                   {author.slice(0, 2).toUpperCase()}
@@ -167,7 +167,7 @@ export default function ShortsFeedView({
                   <button
                     type="button"
                     onClick={() => setFollowedMap((prev) => ({ ...prev, [authorId]: true }))}
-                    style={{ width: 22, height: 22, borderRadius: "999px", background: "#f43f5e", color: "#fff", border: "none", marginTop: "-11px", display: "grid", placeItems: "center", cursor: "pointer", fontSize: "12px", fontWeight: "bold" }}
+                    style={{ width: 20, height: 20, borderRadius: "999px", background: "#fe2c55", color: "#fff", border: "none", marginTop: "-10px", display: "grid", placeItems: "center", cursor: "pointer", fontSize: "13px", fontWeight: "bold", lineHeight: 1 }}
                     title="Follow Creator"
                   >
                     +
@@ -179,14 +179,14 @@ export default function ShortsFeedView({
               <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
                 <button
                   type="button"
-                  className="rail-btn animate-icon-pulse"
+                  className="rail-btn"
                   onClick={() => {
                     setLikedMap((prev) => ({ ...prev, [id]: !isLiked }));
                     onLikeToggle(id);
                   }}
-                  style={{ color: isLiked ? "#f43f5e" : "#fff", borderColor: isLiked ? "#f43f5e" : "rgba(255,255,255,0.22)" }}
+                  style={{ color: isLiked ? "#fe2c55" : "#fff", borderColor: isLiked ? "#fe2c55" : "rgba(255,255,255,0.22)" }}
                 >
-                  <Heart size={22} fill={isLiked ? "#f43f5e" : "none"} />
+                  <Heart size={22} fill={isLiked ? "#fe2c55" : "none"} />
                 </button>
                 <span className="rail-label">{displayLikes}</span>
               </div>
@@ -195,20 +195,19 @@ export default function ShortsFeedView({
               <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
                 <button
                   type="button"
-                  className="rail-btn animate-icon-pulse"
+                  className="rail-btn"
                   onClick={() => executeDivineBundle(item)}
                   disabled={isInFlight}
                   title="Single-Button Divine Bundle (Like + 10:100 DP + Follow)"
                   style={{
-                    background: "linear-gradient(135deg, #f5c451 0%, #d99b26 100%)",
-                    borderColor: "#f5c451",
-                    color: "#0b0e17",
-                    boxShadow: "0 0 20px rgba(245,196,81,0.45)"
+                    background: "#face15",
+                    borderColor: "#face15",
+                    color: "#000000"
                   }}
                 >
-                  <Star size={22} fill={isInFlight ? "none" : "#0b0e17"} />
+                  <Star size={22} fill={isInFlight ? "none" : "#000000"} />
                 </button>
-                <span className="rail-label" style={{ color: "#f5c451" }}>{isInFlight ? "Blessing..." : "Divine 10:100"}</span>
+                <span className="rail-label" style={{ color: "#face15" }}>{isInFlight ? "Sending…" : "10:100"}</span>
               </div>
 
               {/* Comments / Convo Drawer */}
@@ -229,11 +228,11 @@ export default function ShortsFeedView({
                   type="button"
                   className="rail-btn"
                   onClick={() => onOpenWorld(item)}
-                  style={{ borderColor: "rgba(56,189,248,0.45)", background: "rgba(56,189,248,0.15)" }}
+                  style={{ borderColor: "rgba(32,213,236,0.45)", background: "rgba(32,213,236,0.16)" }}
                 >
-                  <Globe size={20} color="#38bdf8" />
+                  <Globe size={20} color="#20d5ec" />
                 </button>
-                <span className="rail-label" style={{ color: "#38bdf8" }}>World</span>
+                <span className="rail-label" style={{ color: "#20d5ec" }}>World</span>
               </div>
             </div>
 
@@ -242,10 +241,10 @@ export default function ShortsFeedView({
               <span className="badge badge-cyan" style={{ marginBottom: "0.35rem" }}>
                 #{concept}
               </span>
-              <h4 style={{ margin: "0.2rem 0 0.25rem 0", color: "#f5c451", fontFamily: "Cinzel, serif", fontSize: "1.1rem" }}>
+              <h4 style={{ margin: "0.15rem 0 0.2rem 0", color: "#face15", fontSize: "0.98rem", fontWeight: 700 }}>
                 @{author}
               </h4>
-              <h2 style={{ margin: "0 0 0.4rem 0", color: "#f8fafc", fontFamily: "Cinzel, serif", fontSize: "1.35rem" }}>
+              <h2 style={{ margin: "0 0 0.35rem 0", color: "#ffffff", fontSize: "1.22rem", fontWeight: 700, lineHeight: 1.25 }}>
                 {item.title}
               </h2>
               <p

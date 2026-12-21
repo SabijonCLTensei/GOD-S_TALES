@@ -6,6 +6,13 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -36,6 +43,9 @@ import coil.compose.AsyncImage
 import com.godstales.app.data.UniverseRepository
 import com.godstales.app.model.EchoPreviewItem
 import com.godstales.app.network.ApiClient
+import com.godstales.app.ui.theme.TuxColors
+import com.godstales.app.ui.theme.TuxMotion
+import com.godstales.app.ui.theme.TuxRadius
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -66,12 +76,12 @@ data class UnifiedFeedItem(
 
 fun conceptAccentColor(concept: String?): Color {
     return when (concept?.trim()?.lowercase()) {
-        "fire" -> Color(0xFFFB7185)
-        "water" -> Color(0xFF38BDF8)
-        "time" -> Color(0xFFF5C451)
-        "space" -> Color(0xFFA78BFA)
+        "fire" -> TuxColors.AccentCrimson
+        "water" -> TuxColors.AccentCyan
+        "time" -> TuxColors.AccentGold
+        "space" -> TuxColors.AccentViolet
         "shadow" -> Color(0xFF64748B)
-        "light" -> Color(0xFFFDE047)
+        "light" -> TuxColors.AccentGold
         else -> Color(0xFF7C8CFF)
     }
 }
@@ -99,16 +109,47 @@ fun CosmicAvatar(
     avatarUrl: String? = null,
     concept: String? = null,
     size: Dp = 42.dp,
+    showStoryRing: Boolean = false,
+    animateRing: Boolean = false,
     onClick: (() -> Unit)? = null
 ) {
     val resolved = ApiClient.resolveMediaUrl(avatarUrl)
     val accent = conceptAccentColor(concept)
+    val ringAlpha = if (showStoryRing && animateRing) {
+        val infinite = rememberInfiniteTransition(label = "storyRing")
+        infinite.animateFloat(
+            initialValue = 0.55f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = TuxMotion.RingLoopMs / 2, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "storyRingAlpha"
+        ).value
+    } else {
+        0.75f
+    }
+
+    val outerBrush = if (showStoryRing) {
+        Brush.linearGradient(
+            listOf(
+                TuxColors.AccentCrimson.copy(alpha = ringAlpha),
+                TuxColors.AccentGold.copy(alpha = ringAlpha),
+                TuxColors.AccentCyan.copy(alpha = ringAlpha)
+            )
+        )
+    } else {
+        Brush.linearGradient(listOf(accent.copy(alpha = 0.55f), TuxColors.BorderControl))
+    }
+
     Box(
         modifier = Modifier
             .size(size)
             .clip(CircleShape)
-            .background(Brush.linearGradient(listOf(accent.copy(alpha = 0.7f), Color(0xFF1E293B))))
-            .border(1.5.dp, Color(0xFFF5C451).copy(alpha = 0.6f), CircleShape)
+            .border(if (showStoryRing) 2.dp else 1.dp, outerBrush, CircleShape)
+            .padding(if (showStoryRing) 3.dp else 1.dp)
+            .clip(CircleShape)
+            .background(Brush.linearGradient(listOf(accent.copy(alpha = 0.65f), TuxColors.ElevatedCard)))
             .let { if (onClick != null) it.clickable { onClick() } else it },
         contentAlignment = Alignment.Center
     ) {
@@ -120,7 +161,12 @@ fun CosmicAvatar(
                 modifier = Modifier.fillMaxSize()
             )
         } else {
-            Text(initialsFor(name), color = Color.White, fontWeight = FontWeight.ExtraBold)
+            Text(
+                text = initialsFor(name),
+                color = TuxColors.TextPrimary,
+                fontWeight = FontWeight.Bold,
+                style = if (size <= 32.dp) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium
+            )
         }
     }
 }
@@ -138,8 +184,10 @@ fun ExoVideoPlayer(
     val resolved = remember(url) { ApiClient.resolveMediaUrl(url) }
 
     if (!isPlayableVideoUrl(resolved)) {
-        Card(
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF151C34)),
+        Surface(
+            color = TuxColors.CanvasBlack,
+            shape = RoundedCornerShape(TuxRadius.md),
+            border = BorderStroke(1.dp, TuxColors.FillSubtle),
             modifier = modifier
         ) {
             Column(
@@ -147,10 +195,14 @@ fun ExoVideoPlayer(
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Icon(Icons.Default.Movie, contentDescription = null, tint = Color(0xFF38BDF8), modifier = Modifier.size(36.dp))
+                Icon(Icons.Default.Movie, contentDescription = null, tint = TuxColors.AccentCyan, modifier = Modifier.size(36.dp))
                 Spacer(Modifier.height(6.dp))
-                Text("$title — Cosmic Reel", fontWeight = FontWeight.Bold, color = Color(0xFFF5C451))
-                Text(resolved.ifBlank { "No stream URL" }, style = MaterialTheme.typography.bodySmall, color = Color(0xFF94A3B8))
+                Text("$title — Cosmic Reel", fontWeight = FontWeight.SemiBold, color = TuxColors.AccentGold)
+                Text(
+                    resolved.ifBlank { "No stream URL" },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TuxColors.TextTertiary
+                )
             }
         }
         return
@@ -194,7 +246,7 @@ fun ExoVideoPlayer(
             view.player = player
             view.useController = useController
         },
-        modifier = modifier.clip(RoundedCornerShape(12.dp)).background(Color.Black)
+        modifier = modifier.clip(RoundedCornerShape(TuxRadius.md)).background(TuxColors.CanvasBlack)
     )
 }
 
@@ -244,9 +296,11 @@ fun AndroidMediaPickerButton(
     OutlinedButton(
         onClick = { launcher.launch(mimeFilter) },
         enabled = !uploading,
-        modifier = Modifier.fillMaxWidth()
+        shape = RoundedCornerShape(TuxRadius.pill),
+        border = BorderStroke(1.dp, TuxColors.BorderControl),
+        modifier = Modifier.fillMaxWidth().height(44.dp)
     ) {
-        Icon(Icons.Default.CloudUpload, contentDescription = null)
+        Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(8.dp))
         Text(if (uploading) "Uploading to Universe..." else buttonLabel)
     }

@@ -62,7 +62,8 @@ export default function PantheonFeedView({
   const [expandedComments, setExpandedComments] = useState({});
   const [commentInputs, setCommentInputs] = useState({});
 
-  // Quick Composer
+  // Quick Composer (progressive disclosure modal/sheet)
+  const [showComposer, setShowComposer] = useState(false);
   const [targetDestination, setTargetDestination] = useState("HEAVENLY");
   const [composerMode, setComposerMode] = useState("TEXT"); // TEXT | VIDEO | IMAGE
   const [composerTitle, setComposerTitle] = useState("");
@@ -213,6 +214,7 @@ export default function PantheonFeedView({
       setComposerBody("");
       setComposerUrl("");
       setComposerFileSize(0);
+      setShowComposer(false);
       await Promise.all([onRefreshFeed(), onRefreshDashboard()]);
     } catch (err) {
       notify(err.message);
@@ -426,110 +428,139 @@ export default function PantheonFeedView({
       {/* 2-Column Facebook/X Desktop Feed Layout */}
       <div className="pantheon-grid">
         <div>
-          {/* Universal Social Quick Post Composer */}
-          <form onSubmit={handleQuickPublish} className="card">
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.6rem", flexWrap: "wrap", marginBottom: "0.75rem" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
-                <div className="avatar-orb" style={{ background: getConceptGradient("Time").background }}>
-                  {myAvatarSrc ? <img src={myAvatarSrc} alt={activeGod.godname} className="avatar-img" /> : getInitials(activeGod.godname)}
-                </div>
-                <div>
-                  <strong>Post anything to the Universe, {activeGod.godname}</strong>
-                  <div style={{ fontSize: "0.76rem", color: "var(--text-muted)" }}>
-                    Use #Hashtags and @Godname mentions • Direct Heavenly Realm or World
-                  </div>
-                </div>
-              </div>
-              <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap" }}>
-                <button type="button" className={`btn btn-pill ${composerMode === "TEXT" ? "btn-primary" : ""}`} onClick={() => setComposerMode("TEXT")}>
-                  <BookOpen size={13} /> Post / Story
-                </button>
-                <button
-                  type="button"
-                  className={`btn btn-pill ${composerMode === "VIDEO" ? "btn-primary" : ""}`}
-                  onClick={() => { setComposerMode("VIDEO"); setComposerMediaType("VIDEO"); }}
-                >
-                  <Film size={13} /> Video (File / URL)
-                </button>
-                <button
-                  type="button"
-                  className={`btn btn-pill ${composerMode === "IMAGE" ? "btn-primary" : ""}`}
-                  onClick={() => { setComposerMode("IMAGE"); setComposerMediaType("IMAGE"); }}
-                >
-                  <Image size={13} /> Photo / Art
-                </button>
-              </div>
+          {/* Compact 1-Row TUX Composer Trigger (opens sheet modal on click) */}
+          <div className="card tux-composer-trigger" onClick={() => setShowComposer(true)}>
+            <div className="avatar-orb" style={{ width: 36, height: 36, background: getConceptGradient("Time").background }}>
+              {myAvatarSrc ? <img src={myAvatarSrc} alt={activeGod.godname} className="avatar-img" /> : getInitials(activeGod.godname)}
             </div>
-
-            <div className="grid-2" style={{ gap: "0.65rem", marginBottom: "0.6rem" }}>
-              <select className="select" style={{ marginTop: 0 }} value={targetDestination} onChange={(e) => setTargetDestination(e.target.value)}>
-                <option value="HEAVENLY">✦ Heavenly Realm (Post Directly — No World Required)</option>
-                {writableWorlds.map((w) => (
-                  <option key={w.world_id} value={w.world_id}>🌐 World: {w.name}</option>
-                ))}
-              </select>
-              <input
-                className="input"
-                style={{ marginTop: 0 }}
-                placeholder={composerMode === "VIDEO" ? "Video Title..." : composerMode === "IMAGE" ? "Artwork / Photo Title..." : "Post or Tale Title..."}
-                value={composerTitle}
-                onChange={(e) => setComposerTitle(e.target.value)}
-              />
+            <div className="tux-composer-fake-input">
+              Share a dispatch, tale, or video…
             </div>
+            <button
+              type="button"
+              className="tux-icon-btn"
+              title="Post Video"
+              onClick={(e) => { e.stopPropagation(); setComposerMode("VIDEO"); setComposerMediaType("VIDEO"); setShowComposer(true); }}
+            >
+              <Film size={18} color="#fe2c55" />
+            </button>
+            <button
+              type="button"
+              className="tux-icon-btn"
+              title="Post Photo"
+              onClick={(e) => { e.stopPropagation(); setComposerMode("IMAGE"); setComposerMediaType("IMAGE"); setShowComposer(true); }}
+            >
+              <Image size={18} color="#20d5ec" />
+            </button>
+          </div>
 
-            {composerMode !== "TEXT" && (
-              <div style={{ marginBottom: "0.65rem" }}>
-                <MediaUploadPicker
-                  accept={composerMode === "VIDEO" ? "video/*" : "image/*,.pdf"}
-                  label={composerMode === "VIDEO" ? "Upload Video File from Computer (.mp4, .webm, .mov)" : "Upload Image or Document from Computer"}
-                  valueUrl={composerUrl}
-                  mediaType={composerMediaType}
-                  onUploaded={({ file_url, media_type, file_size_bytes, titleSuggestion }) => {
-                    setComposerUrl(file_url);
-                    setComposerMediaType(media_type);
-                    setComposerFileSize(file_size_bytes);
-                    if (!composerTitle.trim() && titleSuggestion) setComposerTitle(titleSuggestion);
-                  }}
-                  onUrlChange={(val) => {
-                    setComposerUrl(val);
-                    setComposerMediaType(composerMode === "VIDEO" ? "VIDEO" : "IMAGE");
-                  }}
-                  notify={notify}
-                />
-              </div>
-            )}
-
-            <textarea
-              className="textarea"
-              rows={2}
-              placeholder={composerMode === "TEXT" ? "What is happening across your Domain? Try #TimeWeave or @Lyra Astra" : "Caption or description (optional)..."}
-              value={composerBody}
-              onChange={(e) => setComposerBody(e.target.value)}
-            />
-
-            {mentionSuggestions.length > 0 && (
-              <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap", marginTop: "0.4rem" }}>
-                <span style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>Mention:</span>
-                {mentionSuggestions.map((g) => (
-                  <button key={g.god_id} type="button" className="hashtag-pill" onClick={() => applyMention(g.godname)}>
-                    @{g.godname}
+          {/* Composer Sheet Modal */}
+          {showComposer && (
+            <div className="modal-backdrop" onClick={() => setShowComposer(false)}>
+              <form
+                onSubmit={handleQuickPublish}
+                className="modal-card card"
+                onClick={(e) => e.stopPropagation()}
+                style={{ padding: "1.15rem" }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.85rem", paddingBottom: "0.65rem", borderBottom: "1px solid var(--border-subtle)" }}>
+                  <strong style={{ fontSize: "1rem" }}>Create Dispatch</strong>
+                  <button type="button" className="tux-icon-btn" onClick={() => setShowComposer(false)} aria-label="Close">
+                    <X size={18} />
                   </button>
-                ))}
-              </div>
-            )}
+                </div>
 
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem", marginTop: "0.65rem", flexWrap: "wrap" }}>
-              {targetDestination === "HEAVENLY" ? (
-                <select className="select" style={{ width: 190, marginTop: 0 }} value={composerVisibility} onChange={(e) => setComposerVisibility(e.target.value)}>
-                  <option value="PUBLIC">🌍 Public Universe</option>
-                  <option value="NEIGHBORS">🤝 Neighbors Only</option>
-                </select>
-              ) : <span />}
-              <button className="btn btn-primary" type="submit">
-                <PlusCircle size={15} /> {targetDestination === "HEAVENLY" ? "Post to Heavenly Realm" : "Publish to World"}
-              </button>
+                <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap", marginBottom: "0.75rem" }}>
+                  <button type="button" className={`btn btn-pill ${composerMode === "TEXT" ? "btn-primary" : ""}`} onClick={() => setComposerMode("TEXT")}>
+                    <BookOpen size={13} /> Post / Story
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn btn-pill ${composerMode === "VIDEO" ? "btn-primary" : ""}`}
+                    onClick={() => { setComposerMode("VIDEO"); setComposerMediaType("VIDEO"); }}
+                  >
+                    <Film size={13} /> Video
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn btn-pill ${composerMode === "IMAGE" ? "btn-primary" : ""}`}
+                    onClick={() => { setComposerMode("IMAGE"); setComposerMediaType("IMAGE"); }}
+                  >
+                    <Image size={13} /> Photo / Art
+                  </button>
+                </div>
+
+                <div className="grid-2" style={{ gap: "0.65rem", marginBottom: "0.6rem" }}>
+                  <select className="select" style={{ marginTop: 0 }} value={targetDestination} onChange={(e) => setTargetDestination(e.target.value)}>
+                    <option value="HEAVENLY">✦ Heavenly Realm</option>
+                    {writableWorlds.map((w) => (
+                      <option key={w.world_id} value={w.world_id}>World: {w.name}</option>
+                    ))}
+                  </select>
+                  <input
+                    className="input"
+                    style={{ marginTop: 0 }}
+                    placeholder={composerMode === "VIDEO" ? "Video Title…" : composerMode === "IMAGE" ? "Photo Title…" : "Post or Tale Title…"}
+                    value={composerTitle}
+                    onChange={(e) => setComposerTitle(e.target.value)}
+                  />
+                </div>
+
+                {composerMode !== "TEXT" && (
+                  <div style={{ marginBottom: "0.65rem" }}>
+                    <MediaUploadPicker
+                      accept={composerMode === "VIDEO" ? "video/*" : "image/*,.pdf"}
+                      label={composerMode === "VIDEO" ? "Upload Video (.mp4, .webm, .mov)" : "Upload Image or Document"}
+                      valueUrl={composerUrl}
+                      mediaType={composerMediaType}
+                      onUploaded={({ file_url, media_type, file_size_bytes, titleSuggestion }) => {
+                        setComposerUrl(file_url);
+                        setComposerMediaType(media_type);
+                        setComposerFileSize(file_size_bytes);
+                        if (!composerTitle.trim() && titleSuggestion) setComposerTitle(titleSuggestion);
+                      }}
+                      onUrlChange={(val) => {
+                        setComposerUrl(val);
+                        setComposerMediaType(composerMode === "VIDEO" ? "VIDEO" : "IMAGE");
+                      }}
+                      notify={notify}
+                    />
+                  </div>
+                )}
+
+                <textarea
+                  className="textarea"
+                  rows={3}
+                  placeholder={composerMode === "TEXT" ? "What is happening across your Domain? Try #TimeWeave or @Lyra Astra" : "Caption or description (optional)…"}
+                  value={composerBody}
+                  onChange={(e) => setComposerBody(e.target.value)}
+                />
+
+                {mentionSuggestions.length > 0 && (
+                  <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap", marginTop: "0.45rem" }}>
+                    <span style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>Mention:</span>
+                    {mentionSuggestions.map((g) => (
+                      <button key={g.god_id} type="button" className="hashtag-pill" onClick={() => applyMention(g.godname)}>
+                        @{g.godname}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem", marginTop: "0.85rem", flexWrap: "wrap" }}>
+                  {targetDestination === "HEAVENLY" ? (
+                    <select className="select" style={{ width: 170, marginTop: 0 }} value={composerVisibility} onChange={(e) => setComposerVisibility(e.target.value)}>
+                      <option value="PUBLIC">Public Universe</option>
+                      <option value="NEIGHBORS">Neighbors Only</option>
+                    </select>
+                  ) : <span />}
+                  <button className="btn btn-primary" type="submit">
+                    <PlusCircle size={15} /> {targetDestination === "HEAVENLY" ? "Publish Post" : "Publish to World"}
+                  </button>
+                </div>
+              </form>
             </div>
-          </form>
+          )}
 
           {/* Feed Filter Pills + Active Hashtag Pill */}
           <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center", marginBottom: "1rem" }}>

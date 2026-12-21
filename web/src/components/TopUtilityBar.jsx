@@ -131,47 +131,52 @@ export default function TopUtilityBar({
   const avatarSrc = resolveMediaUrl(god?.avatar_url);
 
   return (
-    <div ref={containerRef} style={{ position: "relative", marginBottom: "1.25rem" }}>
-      <div className="card" style={{ padding: "0.75rem 1rem", marginBottom: 0, display: "flex", gap: "0.75rem", alignItems: "center", flexWrap: "wrap" }}>
+    <div ref={containerRef} style={{ position: "relative" }}>
+      <header className="tux-topbar">
         <button
           type="button"
           className="avatar-orb"
-          style={{ width: 38, height: 38, border: "1px solid var(--gold)", background: getConceptGradient("Time").background, padding: 0, cursor: "pointer" }}
+          style={{ width: 34, height: 34, border: "1.5px solid var(--gold)", background: getConceptGradient("Time").background, padding: 0, cursor: "pointer" }}
           onClick={() => onNavigate && onNavigate("DOMAIN")}
           title={`${god?.godname} — Open Domain`}
         >
           {avatarSrc ? <img src={avatarSrc} alt={god?.godname} className="avatar-img" /> : getInitials(god?.godname)}
         </button>
 
-        <form onSubmit={handleSearch} style={{ display: "flex", gap: "0.4rem", flex: 1, minWidth: 210 }}>
+        <form onSubmit={handleSearch} className="tux-search-pill">
+          <Search size={15} color="rgba(255,255,255,0.5)" />
           <input
-            className="input"
-            style={{ marginTop: 0 }}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Live search Gods, Worlds, Concepts, Tales, #Tags..."
+            placeholder={searching ? "Searching…" : "Search Gods, Worlds, #Tags…"}
           />
-          <button className="btn" type="submit">
-            <Search size={15} /> {searching ? "…" : "Search"}
-          </button>
         </form>
 
-        <span className="badge badge-gold">
-          <Coins size={13} /> {Number(god?.dp_balance || 0).toFixed(1)} DP
+        <span className="badge badge-gold" style={{ height: 32, padding: "0 0.65rem", flexShrink: 0 }}>
+          <Coins size={13} /> {Number(god?.dp_balance || 0).toFixed(0)} DP
         </span>
 
         <button
-          className={`btn btn-pill ${checkin.claimed_today ? "" : "btn-primary"}`}
+          type="button"
+          className={`btn btn-pill ${checkin.claimed_today ? "btn-ghost" : "btn-primary"}`}
           onClick={handleDailyCheckin}
           title="Claim +5 DP Daily Celestial Blessing"
+          style={{ height: 32, flexShrink: 0 }}
         >
-          <Flame size={14} /> {checkin.claimed_today ? `Streak ${checkin.streak_count}d` : "Daily +5 DP"}
+          <Flame size={13} /> {checkin.claimed_today ? `${checkin.streak_count}d` : "+5 DP"}
         </button>
 
-        <button className="btn" onClick={() => setShowNotifs((v) => !v)}>
-          <Bell size={15} /> Alerts {unreadCount > 0 && <span className="badge badge-rose">{unreadCount}</span>}
+        <button
+          type="button"
+          className="tux-icon-btn"
+          onClick={() => setShowNotifs((v) => !v)}
+          aria-label="Notifications"
+          title="Alerts"
+        >
+          <Bell size={19} />
+          {unreadCount > 0 && <span className="tux-notif-dot">{unreadCount > 99 ? "99+" : unreadCount}</span>}
         </button>
-      </div>
+      </header>
 
       {/* SEARCH DROPDOWN */}
       {searchResults && (

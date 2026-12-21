@@ -23,18 +23,18 @@ export default function YouTubeMusicPlayer({ notify }) {
   };
 
   return (
-    <div style={{ position: "fixed", bottom: "1.25rem", left: "1.25rem", zIndex: 1100 }}>
+    <div className="tux-music-dock">
       {isOpen ? (
-        <div className="card" style={{ width: 310, padding: "1rem", marginBottom: 0, border: "1px solid rgba(245, 196, 81, 0.45)", background: "rgba(9, 13, 26, 0.95)" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.6rem" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: "0.45rem", color: "var(--gold)", fontWeight: 700, fontSize: "0.88rem" }}>
-              <Radio size={16} className={isPlaying ? "animate-icon-pulse" : ""} /> Celestial Soundtrack
+        <div className="card" style={{ width: 290, padding: "0.85rem", marginBottom: 0, borderColor: "var(--border-control)", background: "rgba(11, 11, 15, 0.96)", backdropFilter: "blur(14px)" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.55rem" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", color: "var(--gold)", fontWeight: 700, fontSize: "0.82rem" }}>
+              <Radio size={15} /> Celestial Soundtrack
             </div>
-            <button className="btn btn-ghost btn-pill" onClick={() => setIsOpen(false)} style={{ padding: "0.2rem 0.5rem", fontSize: "0.75rem" }}>Minimize</button>
+            <button className="btn btn-ghost btn-pill" onClick={() => setIsOpen(false)} style={{ padding: "0.2rem 0.55rem", fontSize: "0.72rem" }}>Hide</button>
           </div>
 
-          <div style={{ fontSize: "0.82rem", color: "var(--text-main)", fontWeight: 600, marginBottom: "0.4rem", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-            🎵 {track.title}
+          <div style={{ fontSize: "0.82rem", color: "var(--text-main)", fontWeight: 600, marginBottom: "0.45rem", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+            {track.title}
           </div>
 
           {/* Hidden or visible YouTube iframe stream */}
@@ -57,27 +57,27 @@ export default function YouTubeMusicPlayer({ notify }) {
                 notify(isPlaying ? "Soundtrack paused." : `Playing: ${track.title}`);
               }}
             >
-              {isPlaying ? <Pause size={14} /> : <Play size={14} />} {isPlaying ? "Pause" : "Play"}
+              {isPlaying ? <Pause size={13} /> : <Play size={13} />} {isPlaying ? "Pause" : "Play"}
             </button>
             <button className="btn btn-ghost btn-pill" onClick={handleNext} title="Next Track">
-              <SkipForward size={14} /> Next
+              <SkipForward size={13} /> Next
             </button>
             <button className="btn btn-ghost btn-pill" onClick={() => setIsMuted(!isMuted)} title={isMuted ? "Unmute" : "Mute"}>
-              {isMuted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+              {isMuted ? <VolumeX size={13} /> : <Volume2 size={13} />}
             </button>
           </div>
         </div>
       ) : (
         <button
-          className="btn btn-primary"
+          className="btn"
           onClick={() => {
             setIsOpen(true);
             setIsPlaying(true);
             notify(`Celestial Soundtrack active: ${track.title}`);
           }}
-          style={{ borderRadius: "999px", padding: "0.6rem 1.1rem", display: "flex", alignItems: "center", gap: "0.5rem", boxShadow: "0 8px 24px rgba(245,196,81,0.3)" }}
+          style={{ borderRadius: "999px", padding: "0.52rem 0.9rem", background: "rgba(22, 24, 35, 0.94)", borderColor: "var(--border-control)", backdropFilter: "blur(10px)", boxShadow: "0 8px 24px rgba(0,0,0,0.45)" }}
         >
-          <Music size={16} /> 🎵 Soundtrack
+          <Music size={15} color="#face15" /> <span style={{ fontSize: "0.78rem" }}>Sound</span>
         </button>
       )}
     </div>
