@@ -172,6 +172,12 @@ fun UniverseHomeScaffold(repo: UniverseRepository) {
     val unreadNotifs = repo.notifications.count { !it.isRead }
     val checkin = repo.checkinStatus.value
 
+    LaunchedEffect(Unit) {
+        scope.launch {
+            runCatching { repo.refreshAllLive() }
+        }
+    }
+
     // Auto-dismiss transient toast banner
     LaunchedEffect(statusMessage) {
         if (statusMessage != null) {
