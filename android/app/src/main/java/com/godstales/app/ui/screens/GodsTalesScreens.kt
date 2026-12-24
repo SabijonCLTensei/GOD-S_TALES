@@ -47,6 +47,7 @@ import com.godstales.app.ui.theme.TuxRadius
 import com.godstales.app.ui.theme.TuxSpacing
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.godstales.app.R
 
 @Composable
 fun LoginOrRegisterScreen(repo: UniverseRepository) {
@@ -54,7 +55,7 @@ fun LoginOrRegisterScreen(repo: UniverseRepository) {
     var isRegister by remember { mutableStateOf(false) }
     var email by remember { mutableStateOf("") }
     var godname by remember { mutableStateOf("Chronos Prime") }
-    var weakness by remember { mutableStateOf("dev1234") }
+    var weakness by remember { mutableStateOf("1234") }
     var domainName by remember { mutableStateOf("") }
     var selectedConcept by remember { mutableStateOf("Time") }
     var showServerDialog by remember { mutableStateOf(false) }
@@ -74,15 +75,12 @@ fun LoginOrRegisterScreen(repo: UniverseRepository) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(TuxSpacing.md)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(56.dp)
-                    .clip(CircleShape)
-                    .background(TuxColors.AccentGoldDim),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = TuxColors.AccentGold, modifier = Modifier.size(28.dp))
-            }
+            AsyncImage(
+                model = R.drawable.gods_tales_logo,
+                contentDescription = "GOD'S TALES Logo",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.size(110.dp)
+            )
             Text(
                 text = "GOD'S TALES",
                 style = MaterialTheme.typography.displaySmall,

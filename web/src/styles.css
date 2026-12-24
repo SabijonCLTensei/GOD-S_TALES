@@ -968,3 +968,25 @@ h1, h2, h3 {
     transition-duration: 0.01ms !important;
   }
 }
+
+
+
+.topbar-logout-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.topbar-logout-btn:hover {
+  background: rgba(220, 60, 60, 0.12);
+  border-color: #dc3c3c;
+  color: #dc3c3c;
+}

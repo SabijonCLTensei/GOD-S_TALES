@@ -272,7 +272,7 @@ data class ServerHealthResult(
 )
 
 object ApiClient {
-    const val DEFAULT_API_ORIGIN = "http://192.168.1.107:4000"
+    const val DEFAULT_API_ORIGIN = "http://192.168.1.1:4000"
     const val EMULATOR_API_ORIGIN = "http://10.0.2.2:4000"
     private const val PREFS_NAME = "gods_tales_dev_prefs"
     private const val KEY_API_ORIGIN = "api_origin"
@@ -349,7 +349,7 @@ object ApiClient {
     fun normalizeOrigin(raw: String): Result<String> {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) {
-            return Result.failure(IllegalArgumentException("Enter a server URL (e.g. https://your-tunnel.trycloudflare.com or http://192.168.1.107:4000)."))
+            return Result.failure(IllegalArgumentException("Enter a server URL (e.g. https://your-tunnel.trycloudflare.com)."))
         }
         if (trimmed.any { it.isWhitespace() }) {
             return Result.failure(IllegalArgumentException("Server URL cannot contain spaces."))

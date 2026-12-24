@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Bell, Search, CheckCheck, Coins, Flame } from "lucide-react";
 import { api, resolveMediaUrl } from "../api";
 import { formatRelativeTime, getConceptGradient, getInitials } from "../utils/cosmicArt";
+import { LogOut } from "lucide-react";
 
 export default function TopUtilityBar({
   god,
@@ -11,7 +12,8 @@ export default function TopUtilityBar({
   onOpenWorld,
   onNavigate,
   onGoLive,
-  notify
+  notify,
+  onLogout
 }) {
   const [query, setQuery] = useState("");
   const [searchResults, setSearchResults] = useState(null);
@@ -21,7 +23,7 @@ export default function TopUtilityBar({
   const containerRef = useRef(null);
 
   useEffect(() => {
-    api.getCheckinStatus().then(setCheckin).catch(() => {});
+    api.getCheckinStatus().then(setCheckin).catch(() => { });
   }, [god?.god_id]);
 
   // Debounced live search-as-you-type
@@ -109,7 +111,7 @@ export default function TopUtilityBar({
         await api.markNotificationsRead({ notification_id: n.notification_id });
         onRefreshNotifications();
       }
-    } catch (_) {}
+    } catch (_) { }
     setShowNotifs(false);
     if (!onNavigate) return;
 
@@ -186,6 +188,16 @@ export default function TopUtilityBar({
         >
           <Bell size={19} />
           {unreadCount > 0 && <span className="tux-notif-dot">{unreadCount > 99 ? "99+" : unreadCount}</span>}
+        </button>
+
+        <button
+          className="topbar-logout-btn"
+          onClick={onLogout}
+          title="Leave Domain"
+          aria-label="Log out"
+        >
+          <LogOut size={18} />
+          {/* <span>Logout</span> */}
         </button>
       </header>
 
