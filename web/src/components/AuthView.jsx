@@ -20,7 +20,7 @@ export default function AuthView({ onAuthSuccess, onOpenDemoSandbox, notify }) {
   };
 
   const [loginName, setLoginName] = useState("Chronos Prime");
-  const [loginWeakness, setLoginWeakness] = useState("dev1234");
+  const [loginWeakness, setLoginWeakness] = useState("1234");
 
   const [regEmail, setRegEmail] = useState("");
   const [regGodname, setRegGodname] = useState("");
@@ -102,7 +102,7 @@ export default function AuthView({ onAuthSuccess, onOpenDemoSandbox, notify }) {
         {authMode === "LOGIN" ? (
           <form onSubmit={handleLogin}>
             <label className="label">Godname or Email</label>
-            <input className="input" value={loginName} onChange={(e) => setLoginName(e.target.value)} placeholder="Chronos Prime or GOD" required />
+            <input className="input" value={loginName} onChange={(e) => setLoginName(e.target.value)} placeholder="Godname or Email" required />
 
             <label className="label">Weakness (Password)</label>
             <input className="input" type="password" value={loginWeakness} onChange={(e) => setLoginWeakness(e.target.value)} required />
@@ -111,7 +111,7 @@ export default function AuthView({ onAuthSuccess, onOpenDemoSandbox, notify }) {
               {loading ? "Opening Gate..." : "Enter Domain"}
             </button>
             <p style={{ fontSize: "0.78rem", color: "var(--text-muted)", marginTop: "0.85rem" }}>
-              Seeded Gods: <strong>Chronos Prime</strong>, <strong>Ignis Sol</strong>, <strong>Nerissa Tide</strong>, or <strong>GOD</strong> (Admin) — Weakness: <code>dev1234</code>
+              Seeded Gods: <strong>Chronos Prime</strong>, <strong>Ignis Sol</strong>, <strong>Nerissa Tide</strong>, or <strong>GOD</strong> (Admin) — Weakness: <code>password1234</code>
             </p>
           </form>
         ) : (

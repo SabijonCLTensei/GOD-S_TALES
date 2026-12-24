@@ -268,6 +268,9 @@ export default function App() {
           onGoLive={handleGoLive}
           notify={notify}
         />
+        <button className="nav-btn" onClick={handleLogout}>
+            <LogOut size={18} /> Leave Domain
+          </button>
 
         {activeTab === "DOMAIN" && (
           <DomainView

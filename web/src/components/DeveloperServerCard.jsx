@@ -114,7 +114,7 @@ export default function DeveloperServerCard({ notify, onApplied, compact = false
           className="input"
           value={draftUrl}
           onChange={(e) => setDraftUrl(e.target.value)}
-          placeholder="https://your-tunnel.trycloudflare.com or http://192.168.1.107:4000"
+          placeholder="https://unto-membership-accompanying-flip.trycloudflare.com"
           spellCheck={false}
           autoCapitalize="none"
           style={{ marginTop: 0, fontSize: "0.84rem" }}

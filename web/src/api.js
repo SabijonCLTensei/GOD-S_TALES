@@ -12,7 +12,7 @@ function isPrivateOrLocalHost(hostname) {
 
 export function normalizeApiOrigin(raw) {
   const trimmed = String(raw || "").trim();
-  if (!trimmed) throw new Error("Enter a server URL (e.g. https://your-tunnel.trycloudflare.com or http://192.168.1.107:4000).");
+  if (!trimmed) throw new Error("Enter a server URL (e.g. https://unto-membership-accompanying-flip.trycloudflare.com).");
   if (/\s/.test(trimmed)) throw new Error("Server URL cannot contain spaces.");
 
   let candidate = trimmed;
