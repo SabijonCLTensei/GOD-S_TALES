@@ -704,7 +704,7 @@ export default function PantheonFeedView({
                           <img
                             src={mediaSrc}
                             alt={item.title || "Post artwork"}
-                            style={{ width: "100%", maxHeight: 360, objectFit: "cover", borderRadius: 12, border: "1px solid var(--border-subtle)", marginBottom: "0.5rem" }}
+                            style={{ width: "100%", height: "auto", maxHeight: "75vh", objectFit: "contain", background: "#000", display: "block", borderRadius: 12, border: "1px solid var(--border-subtle)", marginBottom: "0.5rem" }}
                           />
                         )}
                         {(item.media_type === "DOCUMENT" || item.post_type === "DOCUMENT") && (

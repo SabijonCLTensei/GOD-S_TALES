@@ -1,17 +1,147 @@
-const API_BASE = import.meta.env.VITE_API_URL || "http://localhost:4000/api";
-export const API_ORIGIN = API_BASE.replace(/\/api\/?$/, "");
+const API_ORIGIN_KEY = "gods_tales_api_origin";
 const TOKEN_KEY = "gods_tales_jwt";
+
+function isPrivateOrLocalHost(hostname) {
+  const h = String(hostname || "").toLowerCase();
+  if (h === "localhost" || h === "127.0.0.1" || h === "10.0.2.2" || h === "::1") return true;
+  if (/^192\.168\.\d{1,3}\.\d{1,3}$/.test(h)) return true;
+  if (/^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h)) return true;
+  if (/^172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}$/.test(h)) return true;
+  return false;
+}
+
+export function normalizeApiOrigin(raw) {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) throw new Error("Enter a server URL (e.g. https://your-tunnel.trycloudflare.com or http://192.168.1.107:4000).");
+  if (/\s/.test(trimmed)) throw new Error("Server URL cannot contain spaces.");
+
+  let candidate = trimmed;
+  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(candidate)) {
+    const bareHost = candidate.split("/")[0].split(":")[0];
+    const scheme = isPrivateOrLocalHost(bareHost) ? "http://" : "https://";
+    candidate = `${scheme}${candidate}`;
+  }
+
+  let parsed;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    throw new Error("Invalid server URL format.");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error("Only http:// and https:// URLs are supported.");
+  }
+  if (!parsed.hostname) {
+    throw new Error("Server URL is missing a hostname.");
+  }
+
+  let origin = parsed.origin;
+  let pathname = parsed.pathname.replace(/\/+$/, "").replace(/\/api$/i, "");
+  // Keep optional subpath prefix if user mounted API under a subfolder
+  return pathname && pathname !== "/" ? `${origin}${pathname}` : origin;
+}
+
+export function getDefaultApiOrigin() {
+  const envUrl = import.meta.env.VITE_API_URL;
+  if (envUrl) {
+    try {
+      return normalizeApiOrigin(envUrl);
+    } catch {
+      // ignore invalid env value
+    }
+  }
+  if (typeof window !== "undefined" && window.location?.origin) {
+    return window.location.origin;
+  }
+  return "http://localhost:4000";
+}
+
+export function getCustomApiOrigin() {
+  try {
+    const saved = localStorage.getItem(API_ORIGIN_KEY);
+    if (!saved) return "";
+    return normalizeApiOrigin(saved);
+  } catch {
+    return "";
+  }
+}
+
+export function isCustomApiOrigin() {
+  return Boolean(getCustomApiOrigin());
+}
+
+export function getApiOrigin() {
+  return getCustomApiOrigin() || getDefaultApiOrigin();
+}
+
+export function getApiBase() {
+  return `${getApiOrigin()}/api`;
+}
+
+export function setApiOrigin(raw) {
+  const normalized = normalizeApiOrigin(raw);
+  localStorage.setItem(API_ORIGIN_KEY, normalized);
+  return normalized;
+}
+
+export function resetApiOrigin() {
+  localStorage.removeItem(API_ORIGIN_KEY);
+  return getDefaultApiOrigin();
+}
+
+export async function testApiOrigin(raw) {
+  let normalized;
+  try {
+    normalized = normalizeApiOrigin(raw);
+  } catch (err) {
+    return { ok: false, origin: "", error: err.message || "Invalid URL" };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  const started = performance.now();
+  try {
+    const res = await fetch(`${normalized}/api/health`, {
+      method: "GET",
+      signal: controller.signal
+    });
+    const latencyMs = Math.round(performance.now() - started);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return {
+        ok: false,
+        origin: normalized,
+        latencyMs,
+        error: data.error || `Server responded HTTP ${res.status}`
+      };
+    }
+    return {
+      ok: true,
+      origin: normalized,
+      latencyMs,
+      mode: data.mode || "ONLINE",
+      version: data.version || "",
+      status: data.status || "ONLINE"
+    };
+  } catch (err) {
+    const msg = err?.name === "AbortError"
+      ? "Timed out after 5s — server unreachable."
+      : (err?.message || "Network error — check URL, Wi-Fi, or CORS.");
+    return { ok: false, origin: normalized, error: msg };
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export function resolveMediaUrl(url) {
   if (!url) return "";
-  if (url.startsWith("/api/")) return `${API_ORIGIN}${url}`;
+  if (url.startsWith("/api/")) return `${getApiOrigin()}${url}`;
   return url;
 }
 
 export function uploadMediaFile(file, onProgress) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", `${API_BASE}/media/upload`);
+    xhr.open("POST", `${getApiBase()}/media/upload`);
     const token = getToken();
     if (token) xhr.setRequestHeader("Authorization", `Bearer ${token}`);
     xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
@@ -56,7 +186,7 @@ async function request(path, options = {}) {
   };
   if (token) headers.Authorization = `Bearer ${token}`;
 
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await fetch(`${getApiBase()}${path}`, {
     ...options,
     headers
   });
@@ -162,6 +292,22 @@ export const api = {
   listGames: () => request("/games"),
   deployGame: (payload) => request("/games", { method: "POST", body: JSON.stringify(payload) }),
   recordGameWin: (gameId, payload) => request(`/games/${gameId}/win`, { method: "POST", body: JSON.stringify(payload) }),
+
+  // Celestial Live Streams
+  getActiveLiveStreams: () => request("/live/active"),
+  getLiveStream: (streamId) => request(`/live/${streamId}`),
+  startLiveStream: (payload) => request("/live/start", { method: "POST", body: JSON.stringify(payload) }),
+  endLiveStream: (streamId) => request(`/live/${streamId}/end`, { method: "POST" }),
+  getStreamKey: () => request("/live/stream-key"),
+  getLiveComments: (streamId) => request(`/live/${streamId}/comments`),
+  addLiveComment: (streamId, body) => request(`/live/${streamId}/comments`, { method: "POST", body: JSON.stringify({ body }) }),
+  interactLiveStream: (streamId, payload) => request(`/live/${streamId}/interact`, { method: "POST", body: JSON.stringify(payload) }),
+
+  // 24h Instagram-Style Stories
+  getStories: () => request("/stories"),
+  createStory: (payload) => request("/stories", { method: "POST", body: JSON.stringify(payload) }),
+  viewStory: (storyId) => request(`/stories/${storyId}/view`, { method: "POST" }),
+  deleteStory: (storyId) => request(`/stories/${storyId}`, { method: "DELETE" }),
 
   // Cosmic Vault & Daily Check-in
   getBookmarks: () => request("/vault/bookmarks"),

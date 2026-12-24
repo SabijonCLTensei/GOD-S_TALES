@@ -10,6 +10,7 @@ export default function TopUtilityBar({
   onOpenGod,
   onOpenWorld,
   onNavigate,
+  onGoLive,
   notify
 }) {
   const [query, setQuery] = useState("");
@@ -164,6 +165,16 @@ export default function TopUtilityBar({
           style={{ height: 32, flexShrink: 0 }}
         >
           <Flame size={13} /> {checkin.claimed_today ? `${checkin.streak_count}d` : "+5 DP"}
+        </button>
+
+        <button
+          type="button"
+          className="btn btn-primary btn-pill"
+          onClick={() => onGoLive && onGoLive()}
+          title="Start Live Broadcast"
+          style={{ height: 32, flexShrink: 0, background: "#fe2c55", color: "#fff", display: "flex", alignItems: "center", gap: "0.3rem" }}
+        >
+          🔴 Live
         </button>
 
         <button

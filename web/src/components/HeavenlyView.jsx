@@ -83,23 +83,55 @@ export default function HeavenlyView({
 
   const shortsItems = useMemo(() => {
     const heavenly = (fyp.heavenly_posts || []).map((p) => ({
+      id: `hp-${p.post_id}`,
       key: `hp-${p.post_id}`,
       kind: "HEAVENLY_POST",
       authorLabel: p.author_godname,
+      authorGodname: p.author_godname,
+      authorGodId: p.author_god_id,
+      worldName: "Heavenly Realm",
+      conceptTag: p.primary_concept_name || "Cosmos",
+      body: p.body || "",
+      likesCount: Number(p.likes_count || 0),
+      commentsCount: Number(p.comments_count || 0),
+      isLiked: p.my_reaction === "LIKE",
       media_type: p.post_type,
+      mediaType: p.post_type,
       file_url: p.media_url,
+      videoUrl: p.media_url,
       ...p
     }));
     const tales = (fyp.recent_tales || []).map((t) => ({
+      id: `tale-${t.tale_id}`,
       key: `tale-${t.tale_id}`,
       kind: "TALE",
       authorLabel: t.author_display_name,
+      authorGodname: t.author_display_name,
+      authorGodId: t.revealed_author_god_id || null,
+      worldId: t.world_id,
+      worldName: t.world_name,
+      conceptTag: t.primary_concept_name || "Lore",
+      body: t.excerpt || t.summary || "",
+      likesCount: Number(t.likes_count || 0),
+      commentsCount: Number(t.comments_count || 0),
+      mediaType: "TALE",
       ...t
     }));
     const media = (fyp.recent_media || []).map((m) => ({
+      id: `media-${m.media_id}`,
       key: `media-${m.media_id}`,
       kind: "MEDIA",
       authorLabel: m.uploader_label,
+      authorGodname: m.uploader_label,
+      authorGodId: m.revealed_uploader_god_id || null,
+      worldId: m.world_id,
+      worldName: m.world_name,
+      conceptTag: m.primary_concept_name || "Artifact",
+      body: m.description || "",
+      likesCount: Number(m.likes_count || 0),
+      commentsCount: Number(m.comments_count || 0),
+      mediaType: m.media_type,
+      videoUrl: m.file_url,
       ...m
     }));
     return [...heavenly, ...tales, ...media].sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
@@ -183,13 +215,42 @@ export default function HeavenlyView({
   };
 
   const handleDivineBundle = async (item) => {
-    await handleLikeToggle(item);
-    const authorId = item.authorGodId || item.author_god_id;
-    if (authorId && authorId !== activeGod.god_id) {
-      await api.sendGift10x({ recipient_god_id: authorId, spend_amount: 10, note: "Divine Bundle Blessing" });
-      await api.followAngel(authorId);
+    const outcome = { liked: false, gifted: false, followed: false, isSelf: false, errors: [] };
+    try {
+      await handleLikeToggle(item);
+      outcome.liked = true;
+    } catch (err) {
+      outcome.errors.push(`Like: ${err.message}`);
+    }
+
+    const authorId = item.authorGodId || item.author_god_id || item.revealed_author_god_id || item.revealed_uploader_god_id;
+    if (authorId && authorId === activeGod.god_id) {
+      outcome.isSelf = true;
+    } else if (authorId) {
+      try {
+        await api.sendGift10x({
+          recipient_god_id: authorId,
+          spend_amount: 10,
+          idempotency_key: `bundle-${activeGod.god_id}-${item.id || item.key}-${Date.now()}`,
+          note: "Divine Bundle Blessing"
+        });
+        outcome.gifted = true;
+      } catch (err) {
+        outcome.errors.push(`10:100 DP Gift: ${err.message}`);
+      }
+      try {
+        await api.followAngel(authorId);
+        outcome.followed = true;
+      } catch (err) {
+        if (!String(err.message || "").toLowerCase().includes("already an angel")) {
+          outcome.errors.push(`Follow: ${err.message}`);
+        } else {
+          outcome.followed = true;
+        }
+      }
     }
     await Promise.all([loadAll(), onRefreshDashboard()]);
+    return outcome;
   };
 
   const handleNeighbor = async (godId) => {
@@ -253,14 +314,24 @@ export default function HeavenlyView({
           items={shortsItems}
           savedBookmarkKeys={savedBookmarkKeys}
           onLikeToggle={(id) => {
-            const item = shortsItems.find((s) => s.id === id || s.tale_id === id || s.post_id === id || s.media_id === id);
-            if (item) handleLikeToggle(item);
+            const item = shortsItems.find((s) => s.id === id || s.key === id || s.tale_id === id || s.post_id === id || s.media_id === id);
+            if (item) return handleLikeToggle(item);
+            return Promise.resolve();
+          }}
+          onFollowAuthor={async (authorId) => {
+            const res = await api.followAngel(authorId);
+            await Promise.all([loadAll(), onRefreshDashboard()]);
+            return res;
           }}
           onDivineBundle={handleDivineBundle}
           onOpenGod={onOpenGod}
-          onOpenWorld={onOpenWorld}
+          onOpenWorld={(itemOrId) => {
+            const wId = typeof itemOrId === "string" ? itemOrId : (itemOrId?.worldId || itemOrId?.world_id);
+            if (wId) onOpenWorld(wId);
+          }}
           onRefreshFeed={() => loadAll()}
           onRefreshDashboard={onRefreshDashboard}
+          onNotify={notify}
           notify={notify}
         />
       )}

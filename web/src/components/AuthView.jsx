@@ -1,11 +1,23 @@
 import React, { useEffect, useState } from "react";
-import { Crown, Sparkles } from "lucide-react";
+import { Crown, Sparkles, Server } from "lucide-react";
 import { api } from "../api";
+import DeveloperServerCard from "./DeveloperServerCard";
 
 export default function AuthView({ onAuthSuccess, onOpenDemoSandbox, notify }) {
   const [authMode, setAuthMode] = useState("LOGIN");
   const [loading, setLoading] = useState(false);
   const [concepts, setConcepts] = useState([]);
+  const [showDevServer, setShowDevServer] = useState(false);
+
+  const loadConcepts = () => {
+    api.getConcepts()
+      .then((res) => {
+        const eligible = (res.concepts || []).filter((c) => !c.is_admin_only && c.concept_type === "BASE");
+        setConcepts(eligible);
+        if (eligible.length > 0) setRegConceptId((prev) => prev || eligible[0].concept_id);
+      })
+      .catch(() => {});
+  };
 
   const [loginName, setLoginName] = useState("Chronos Prime");
   const [loginWeakness, setLoginWeakness] = useState("dev1234");
@@ -17,13 +29,7 @@ export default function AuthView({ onAuthSuccess, onOpenDemoSandbox, notify }) {
   const [regConceptId, setRegConceptId] = useState("");
 
   useEffect(() => {
-    api.getConcepts()
-      .then((res) => {
-        const eligible = (res.concepts || []).filter((c) => !c.is_admin_only && c.concept_type === "BASE");
-        setConcepts(eligible);
-        if (eligible.length > 0) setRegConceptId(eligible[0].concept_id);
-      })
-      .catch(() => {});
+    loadConcepts();
   }, []);
 
   const handleLogin = async (e) => {
@@ -147,6 +153,19 @@ export default function AuthView({ onAuthSuccess, onOpenDemoSandbox, notify }) {
           <button className="btn" type="button" onClick={onOpenDemoSandbox} style={{ width: "100%" }}>
             <Sparkles size={15} /> Open Separate Offline Demo Sandbox
           </button>
+          <button
+            className="btn btn-ghost"
+            type="button"
+            onClick={() => setShowDevServer((v) => !v)}
+            style={{ width: "100%", marginTop: "0.55rem", fontSize: "0.8rem", color: "var(--cyan)" }}
+          >
+            <Server size={14} /> {showDevServer ? "Hide Developer Server Link" : "Developer: Change Server Link"}
+          </button>
+          {showDevServer && (
+            <div style={{ marginTop: "0.65rem", textAlign: "left" }}>
+              <DeveloperServerCard compact notify={notify} onApplied={() => loadConcepts()} />
+            </div>
+          )}
         </div>
       </div>
     </div>

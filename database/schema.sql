@@ -565,3 +565,55 @@ CREATE TABLE god_checkin (
 
 CREATE INDEX idx_heavenly_post_created ON heavenly_post(created_at DESC);
 CREATE INDEX idx_paas_game_status ON paas_game(status, created_at DESC);
+
+-- 21. CELESTIAL LIVE STREAMS
+CREATE TABLE IF NOT EXISTS live_stream (
+    stream_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    host_god_id UUID NOT NULL REFERENCES god(god_id) ON DELETE CASCADE,
+    title VARCHAR(180) NOT NULL,
+    status VARCHAR(24) NOT NULL DEFAULT 'LIVE' CHECK (status IN ('LIVE', 'ENDED')),
+    viewer_count INT NOT NULL DEFAULT 1,
+    likes_count INT NOT NULL DEFAULT 0,
+    stream_key VARCHAR(64) NULL,
+    started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    ended_at TIMESTAMPTZ NULL
+);
+
+CREATE TABLE IF NOT EXISTS live_stream_comment (
+    comment_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    stream_id UUID NOT NULL REFERENCES live_stream(stream_id) ON DELETE CASCADE,
+    author_god_id UUID NOT NULL REFERENCES god(god_id) ON DELETE CASCADE,
+    body TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_live_stream_active ON live_stream(status, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_live_comment_stream ON live_stream_comment(stream_id, created_at ASC);
+
+ALTER TABLE heavenly_post ADD COLUMN IF NOT EXISTS carousel_urls JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE live_stream ADD COLUMN IF NOT EXISTS playback_mode VARCHAR(24) NOT NULL DEFAULT 'WEBRTC_WS';
+ALTER TABLE live_stream ADD COLUMN IF NOT EXISTS thumbnail_url TEXT NOT NULL DEFAULT '';
+
+-- 22. INSTAGRAM-STYLE 24H STORIES
+CREATE TABLE IF NOT EXISTS god_story (
+    story_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    god_id UUID NOT NULL REFERENCES god(god_id) ON DELETE CASCADE,
+    media_type VARCHAR(16) NOT NULL DEFAULT 'IMAGE' CHECK (media_type IN ('IMAGE', 'VIDEO', 'TEXT')),
+    media_url TEXT NOT NULL DEFAULT '',
+    caption TEXT NOT NULL DEFAULT '',
+    concept_id UUID NULL REFERENCES concept(concept_id) ON DELETE SET NULL,
+    bg_gradient VARCHAR(64) NOT NULL DEFAULT 'CELESTIAL_GOLD',
+    view_count INT NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    expires_at TIMESTAMPTZ NOT NULL DEFAULT (NOW() + INTERVAL '24 hours')
+);
+
+CREATE TABLE IF NOT EXISTS god_story_view (
+    story_id UUID NOT NULL REFERENCES god_story(story_id) ON DELETE CASCADE,
+    viewer_god_id UUID NOT NULL REFERENCES god(god_id) ON DELETE CASCADE,
+    viewed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (story_id, viewer_god_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_god_story_active ON god_story(expires_at DESC, created_at DESC);
+

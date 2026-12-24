@@ -1,8 +1,16 @@
 package com.godstales.app.network
 
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.compose.runtime.mutableStateOf
 import com.godstales.app.model.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import okhttp3.RequestBody
+import org.json.JSONObject
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 import retrofit2.http.*
@@ -209,6 +217,35 @@ interface GodsTalesApi {
     @GET("admin/overview")
     suspend fun getAdminOverview(): AdminOverviewResponse
 
+    // Live Streaming (Web <-> Android <-> Web)
+    @GET("live/active")
+    suspend fun getActiveLiveStreams(): Map<String, @JvmSuppressWildcards Any>
+
+    @POST("live/start")
+    suspend fun startLiveStream(@Body body: Map<String, String>): Map<String, @JvmSuppressWildcards Any>
+
+    @POST("live/{streamId}/end")
+    suspend fun endLiveStream(@Path("streamId") streamId: String): Map<String, @JvmSuppressWildcards Any>
+
+    @GET("live/{streamId}/comments")
+    suspend fun getLiveComments(@Path("streamId") streamId: String): Map<String, @JvmSuppressWildcards Any>
+
+    @POST("live/{streamId}/comments")
+    suspend fun addLiveComment(@Path("streamId") streamId: String, @Body body: Map<String, String>): Map<String, @JvmSuppressWildcards Any>
+
+    @POST("live/{streamId}/interact")
+    suspend fun interactLiveStream(@Path("streamId") streamId: String, @Body body: Map<String, @JvmSuppressWildcards Any>): Map<String, @JvmSuppressWildcards Any>
+
+    // 24h Instagram-style Stories
+    @GET("stories")
+    suspend fun getStories(): Map<String, @JvmSuppressWildcards Any>
+
+    @POST("stories")
+    suspend fun createStory(@Body body: Map<String, String>): Map<String, @JvmSuppressWildcards Any>
+
+    @POST("stories/{storyId}/view")
+    suspend fun viewStory(@Path("storyId") storyId: String): Map<String, @JvmSuppressWildcards Any>
+
     @POST("admin/dp/adjust")
     suspend fun adjustDp(@Body body: Map<String, @JvmSuppressWildcards Any>): Map<String, @JvmSuppressWildcards Any>
 
@@ -225,34 +262,34 @@ interface GodsTalesApi {
     suspend fun setGodStatus(@Path("godId") godId: String, @Body body: Map<String, String>): Map<String, @JvmSuppressWildcards Any>
 }
 
+data class ServerHealthResult(
+    val ok: Boolean,
+    val origin: String,
+    val latencyMs: Long = 0L,
+    val mode: String = "",
+    val version: String = "",
+    val error: String = ""
+)
+
 object ApiClient {
-    // 10.0.2.2 routes Android Emulator traffic to host machine localhost:4000
-    const val API_ORIGIN = "http://192.168.1.107:4000"
-    private const val BASE_URL = "$API_ORIGIN/api/"
+    const val DEFAULT_API_ORIGIN = "http://192.168.1.107:4000"
+    const val EMULATOR_API_ORIGIN = "http://10.0.2.2:4000"
+    private const val PREFS_NAME = "gods_tales_dev_prefs"
+    private const val KEY_API_ORIGIN = "api_origin"
+
+    @Volatile
+    private var prefs: SharedPreferences? = null
+
+    @Volatile
+    private var currentOrigin: String = DEFAULT_API_ORIGIN
+
+    val apiOriginState = mutableStateOf(DEFAULT_API_ORIGIN)
+
+    val API_ORIGIN: String
+        get() = currentOrigin
 
     @Volatile
     var authToken: String? = null
-
-//    @Volatile
-//    var service: GodsTalesApi = createService(apiOrigin)
-//        private set
-//
-//    fun updateBaseUrl(newUrl: String) {
-//        var cleaned = newUrl.trim().removeSuffix("/")
-//        if (cleaned.isNotBlank()) {
-//            if (!cleaned.startsWith("http://") && !cleaned.startsWith("https://")) {
-//                cleaned = "https://$cleaned"
-//            }
-//            apiOrigin = cleaned
-//            service = createService(apiOrigin)
-//        }
-//    }
-
-    fun resolveMediaUrl(url: String?): String {
-        val raw = url?.trim().orEmpty()
-        if (raw.isEmpty()) return ""
-        return if (raw.startsWith("/api/")) "$API_ORIGIN$raw" else raw
-    }
 
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -269,12 +306,150 @@ object ApiClient {
             .build()
     }
 
-    val service: GodsTalesApi by lazy {
-        Retrofit.Builder()
-            .baseUrl(BASE_URL)
+    private val healthClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
+            .build()
+    }
+
+    @Volatile
+    private var serviceInstance: GodsTalesApi? = null
+
+    val service: GodsTalesApi
+        get() = serviceInstance ?: synchronized(this) {
+            serviceInstance ?: buildService(currentOrigin).also { serviceInstance = it }
+        }
+
+    fun init(context: Context) {
+        val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs = sp
+        val saved = sp.getString(KEY_API_ORIGIN, null)
+        if (!saved.isNullOrBlank()) {
+            normalizeOrigin(saved).onSuccess { valid ->
+                applyOriginInternal(valid)
+            }
+        }
+    }
+
+    fun isUsingCustomOrigin(): Boolean {
+        val saved = prefs?.getString(KEY_API_ORIGIN, null)
+        return !saved.isNullOrBlank()
+    }
+
+    private fun isPrivateOrLocalHost(host: String): Boolean {
+        val h = host.lowercase()
+        if (h == "localhost" || h == "127.0.0.1" || h == "10.0.2.2" || h == "::1") return true
+        if (Regex("^192\\.168\\.\\d{1,3}\\.\\d{1,3}$").matches(h)) return true
+        if (Regex("^10\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}$").matches(h)) return true
+        if (Regex("^172\\.(1[6-9]|2\\d|3[0-1])\\.\\d{1,3}\\.\\d{1,3}$").matches(h)) return true
+        return false
+    }
+
+    fun normalizeOrigin(raw: String): Result<String> {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Enter a server URL (e.g. https://your-tunnel.trycloudflare.com or http://192.168.1.107:4000)."))
+        }
+        if (trimmed.any { it.isWhitespace() }) {
+            return Result.failure(IllegalArgumentException("Server URL cannot contain spaces."))
+        }
+        val candidate = if (Regex("^[a-zA-Z][a-zA-Z0-9+.-]*://").containsMatchIn(trimmed)) {
+            trimmed
+        } else {
+            val bareHost = trimmed.substringBefore("/").substringBefore(":")
+            val scheme = if (isPrivateOrLocalHost(bareHost)) "http://" else "https://"
+            "$scheme$trimmed"
+        }
+        val parsed = candidate.toHttpUrlOrNull()
+            ?: return Result.failure(IllegalArgumentException("Invalid server URL format."))
+        if (parsed.scheme != "http" && parsed.scheme != "https") {
+            return Result.failure(IllegalArgumentException("Only http:// and https:// URLs are supported."))
+        }
+        val basePath = parsed.encodedPath.trimEnd('/').removeSuffix("/api").trimEnd('/')
+        val portPart = when {
+            (parsed.scheme == "http" && parsed.port == 80) || (parsed.scheme == "https" && parsed.port == 443) -> ""
+            else -> ":${parsed.port}"
+        }
+        val hostPart = if (parsed.host.contains(":")) "[${parsed.host}]" else parsed.host
+        return Result.success("${parsed.scheme}://$hostPart$portPart$basePath")
+    }
+
+    private fun buildService(origin: String): GodsTalesApi {
+        val baseUrl = "${origin.trimEnd('/')}/api/"
+        return Retrofit.Builder()
+            .baseUrl(baseUrl)
             .client(client)
             .addConverterFactory(GsonConverterFactory.create())
             .build()
             .create(GodsTalesApi::class.java)
+    }
+
+    @Synchronized
+    private fun applyOriginInternal(validOrigin: String) {
+        val rebuilt = buildService(validOrigin)
+        currentOrigin = validOrigin
+        serviceInstance = rebuilt
+        apiOriginState.value = validOrigin
+    }
+
+    fun updateBaseUrl(raw: String): Result<String> {
+        return normalizeOrigin(raw).mapCatching { normalized ->
+            applyOriginInternal(normalized)
+            prefs?.edit()?.putString(KEY_API_ORIGIN, normalized)?.apply()
+            normalized
+        }
+    }
+
+    fun resetBaseUrl(): String {
+        applyOriginInternal(DEFAULT_API_ORIGIN)
+        prefs?.edit()?.remove(KEY_API_ORIGIN)?.apply()
+        return DEFAULT_API_ORIGIN
+    }
+
+    suspend fun testConnection(raw: String): ServerHealthResult {
+        val normalized = normalizeOrigin(raw).getOrElse { err ->
+            return ServerHealthResult(ok = false, origin = "", error = err.message ?: "Invalid URL")
+        }
+        return withContext(Dispatchers.IO) {
+            val started = System.currentTimeMillis()
+            try {
+                val req = Request.Builder().url("$normalized/api/health").get().build()
+                healthClient.newCall(req).execute().use { resp ->
+                    val latency = System.currentTimeMillis() - started
+                    val text = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        val msg = runCatching { JSONObject(text).optString("error") }.getOrNull()
+                        ServerHealthResult(
+                            ok = false,
+                            origin = normalized,
+                            latencyMs = latency,
+                            error = if (!msg.isNullOrBlank()) msg else "HTTP ${resp.code}"
+                        )
+                    } else {
+                        val json = runCatching { JSONObject(text) }.getOrNull()
+                        ServerHealthResult(
+                            ok = true,
+                            origin = normalized,
+                            latencyMs = latency,
+                            mode = json?.optString("mode", "ONLINE") ?: "ONLINE",
+                            version = json?.optString("version", "") ?: ""
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                ServerHealthResult(
+                    ok = false,
+                    origin = normalized,
+                    error = e.message ?: "Unreachable server"
+                )
+            }
+        }
+    }
+
+    fun resolveMediaUrl(url: String?): String {
+        val raw = url?.trim().orEmpty()
+        if (raw.isEmpty()) return ""
+        return if (raw.startsWith("/api/")) "$currentOrigin$raw" else raw
     }
 }

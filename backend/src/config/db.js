@@ -15,7 +15,15 @@ async function ensureSchemaUpgrades(executor) {
     "ALTER TABLE heavenly_post ADD COLUMN IF NOT EXISTS echo_target_id UUID NULL",
     "ALTER TABLE heavenly_post ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()",
     "ALTER TABLE notification ADD COLUMN IF NOT EXISTS target_tab VARCHAR(32) NOT NULL DEFAULT ''",
-    "ALTER TABLE notification ADD COLUMN IF NOT EXISTS target_id UUID NULL"
+    "ALTER TABLE notification ADD COLUMN IF NOT EXISTS target_id UUID NULL",
+    "CREATE TABLE IF NOT EXISTS live_stream (stream_id UUID PRIMARY KEY DEFAULT gen_random_uuid(), host_god_id UUID NOT NULL, title VARCHAR(180) NOT NULL, status VARCHAR(24) NOT NULL DEFAULT 'LIVE', viewer_count INT NOT NULL DEFAULT 1, likes_count INT NOT NULL DEFAULT 0, stream_key VARCHAR(64) NULL, playback_mode VARCHAR(24) NOT NULL DEFAULT 'WEBRTC_WS', thumbnail_url TEXT NOT NULL DEFAULT '', started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), ended_at TIMESTAMPTZ NULL)",
+    "ALTER TABLE live_stream ADD COLUMN IF NOT EXISTS stream_key VARCHAR(64) NULL",
+    "ALTER TABLE live_stream ADD COLUMN IF NOT EXISTS playback_mode VARCHAR(24) NOT NULL DEFAULT 'WEBRTC_WS'",
+    "ALTER TABLE live_stream ADD COLUMN IF NOT EXISTS thumbnail_url TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE heavenly_post ADD COLUMN IF NOT EXISTS carousel_urls JSONB NOT NULL DEFAULT '[]'::jsonb",
+    "CREATE TABLE IF NOT EXISTS live_stream_comment (comment_id UUID PRIMARY KEY DEFAULT gen_random_uuid(), stream_id UUID NOT NULL, author_god_id UUID NOT NULL, body TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())",
+    "CREATE TABLE IF NOT EXISTS god_story (story_id UUID PRIMARY KEY DEFAULT gen_random_uuid(), god_id UUID NOT NULL, media_type VARCHAR(16) NOT NULL DEFAULT 'IMAGE', media_url TEXT NOT NULL DEFAULT '', caption TEXT NOT NULL DEFAULT '', concept_id UUID NULL, bg_gradient VARCHAR(64) NOT NULL DEFAULT 'CELESTIAL_GOLD', view_count INT NOT NULL DEFAULT 0, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), expires_at TIMESTAMPTZ NOT NULL DEFAULT (NOW() + INTERVAL '24 hours'))",
+    "CREATE TABLE IF NOT EXISTS god_story_view (story_id UUID NOT NULL, viewer_god_id UUID NOT NULL, viewed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY (story_id, viewer_god_id))"
   ];
   for (const sql of statements) {
     await executor.query(sql);

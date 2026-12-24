@@ -15,13 +15,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 
 @OptIn(UnstableApi::class)
@@ -31,9 +35,11 @@ fun TikTokVideoStage(
     isCurrentPage: Boolean,
     fallbackTitle: String,
     fallbackBody: String,
+    muted: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     if (videoUrl.isNullOrBlank()) {
         Box(
@@ -68,6 +74,27 @@ fun TikTokVideoStage(
 
     LaunchedEffect(isCurrentPage, exoPlayer) {
         exoPlayer.playWhenReady = isCurrentPage
+        if (!isCurrentPage && exoPlayer.isPlaying) {
+            exoPlayer.pause()
+        }
+    }
+
+    LaunchedEffect(muted, exoPlayer) {
+        exoPlayer.volume = if (muted) 0f else 1f
+    }
+
+    DisposableEffect(lifecycleOwner, exoPlayer, isCurrentPage) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> exoPlayer.pause()
+                Lifecycle.Event.ON_RESUME -> if (isCurrentPage) exoPlayer.playWhenReady = true
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
     }
 
     DisposableEffect(exoPlayer) {
@@ -82,6 +109,7 @@ fun TikTokVideoStage(
             PlayerView(ctx).apply {
                 player = exoPlayer
                 useController = false
+                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                 layoutParams = FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT

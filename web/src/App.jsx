@@ -15,6 +15,8 @@ import DivinePowerView from "./components/DivinePowerView";
 import AdminView from "./components/AdminView";
 import GameArcadeView from "./components/GameArcadeView";
 import YouTubeMusicPlayer from "./components/YouTubeMusicPlayer";
+import LiveStreamModal from "./components/LiveStreamModal";
+import InstagramView from "./components/InstagramView";
 import DemoSandbox from "./DemoSandbox";
 
 const VALID_TABS = new Set(["DOMAIN", "HEAVENLY", "WORLDS", "GAMES", "SOCIAL", "CONCEPTS", "DP", "ADMIN"]);
@@ -48,6 +50,42 @@ export default function App() {
   const [bookmarks, setBookmarks] = useState([]);
   const [booting, setBooting] = useState(Boolean(getToken()));
   const [toast, setToast] = useState(null);
+  const [liveSession, setLiveSession] = useState(null); // { streamId, mode: 'HOST'|'VIEWER', title, hostGod }
+  const [instagramMode, setInstagramMode] = useState(() => localStorage.getItem("gods_tales_instagram_mode") === "true");
+
+  const toggleInstagramMode = () => {
+    setInstagramMode((prev) => {
+      const next = !prev;
+      localStorage.setItem("gods_tales_instagram_mode", String(next));
+      notify(next ? "Instagram-style Gram Mode turned ON!" : "Switched back to Classic GOD'S TALES layout.");
+      return next;
+    });
+  };
+
+  const handleGoLive = async () => {
+    const me = dashboard?.god;
+    if (!me) return;
+    try {
+      const res = await api.startLiveStream({ title: `${me.godname}'s Live Broadcast` });
+      setLiveSession({
+        streamId: res.stream.stream_id,
+        mode: "HOST",
+        title: res.stream.title,
+        hostGod: me
+      });
+    } catch (err) {
+      notify(err.message || "Failed to start live stream.");
+    }
+  };
+
+  const handleWatchLive = (stream) => {
+    setLiveSession({
+      streamId: stream.stream_id,
+      mode: "VIEWER",
+      title: stream.title,
+      hostGod: { god_id: stream.host_god_id, godname: stream.host_godname }
+    });
+  };
 
   const notify = (msg) => {
     setToast(msg);
@@ -208,6 +246,10 @@ export default function App() {
           </button>
         )}
 
+        <button className="nav-btn" onClick={toggleInstagramMode}>
+          <Sparkles size={18} /> Gram Mode: {instagramMode ? "ON" : "OFF"}
+        </button>
+
         <div style={{ marginTop: "auto" }}>
           <button className="nav-btn" onClick={handleLogout}>
             <LogOut size={18} /> Leave Domain
@@ -223,6 +265,7 @@ export default function App() {
           onOpenGod={(godId) => setProfileModalGodId(godId)}
           onOpenWorld={(worldId) => navigateTo("WORLDS", { worldId })}
           onNavigate={navigateTo}
+          onGoLive={handleGoLive}
           notify={notify}
         />
 
@@ -230,6 +273,8 @@ export default function App() {
           <DomainView
             dashboard={dashboard}
             bookmarks={bookmarks}
+            instagramMode={instagramMode}
+            onToggleInstagramMode={toggleInstagramMode}
             onRefresh={refreshAll}
             onOpenWorld={(wId) => navigateTo("WORLDS", { worldId: wId })}
             onOpenGames={() => navigateTo("GAMES")}
@@ -237,7 +282,24 @@ export default function App() {
           />
         )}
 
-        {activeTab === "HEAVENLY" && (
+        {activeTab === "HEAVENLY" && instagramMode && (
+          <InstagramView
+            activeGod={activeGod}
+            dashboard={dashboard}
+            savedBookmarkKeys={savedBookmarkKeys}
+            onOpenGod={(gId) => setProfileModalGodId(gId)}
+            onOpenWorld={(wId) => navigateTo("WORLDS", { worldId: wId })}
+            onGoLive={handleGoLive}
+            onWatchLive={handleWatchLive}
+            onOpenWhispers={() => { toggleInstagramMode(); navigateTo("HEAVENLY", { heavenlySubMode: "WHISPERS" }); }}
+            onOpenShorts={() => { toggleInstagramMode(); navigateTo("HEAVENLY", { heavenlySubMode: "SHORTS" }); }}
+            onToggleInstagramMode={toggleInstagramMode}
+            onRefreshDashboard={refreshAll}
+            notify={notify}
+          />
+        )}
+
+        {activeTab === "HEAVENLY" && !instagramMode && (
           <HeavenlyView
             activeGod={activeGod}
             dashboard={dashboard}
@@ -297,6 +359,7 @@ export default function App() {
           setProfileModalGodId(null);
           navigateTo("WORLDS", { worldId: wId });
         }}
+        onWatchLive={handleWatchLive}
         onRefreshDashboard={refreshAll}
         notify={notify}
       />
@@ -320,6 +383,17 @@ export default function App() {
       </nav>
 
       <YouTubeMusicPlayer notify={notify} />
+      {liveSession && (
+        <LiveStreamModal
+          streamId={liveSession.streamId}
+          mode={liveSession.mode}
+          streamTitle={liveSession.title}
+          hostGod={liveSession.hostGod}
+          currentGod={activeGod}
+          onClose={() => setLiveSession(null)}
+          notify={notify}
+        />
+      )}
       {toast && <div className="toast">{toast}</div>}
     </div>
   );

@@ -281,13 +281,23 @@ fun WorldsEnhancedScreen(repo: UniverseRepository, onNotify: (String) -> Unit) {
                                 Text("By ${m.uploaderLabel}", style = MaterialTheme.typography.labelSmall, color = TuxColors.TextTertiary)
                                 Spacer(Modifier.height(8.dp))
                                 if (m.mediaType == "VIDEO" && m.fileUrl.isNotBlank()) {
-                                    ExoVideoPlayer(url = m.fileUrl, title = m.title, modifier = Modifier.fillMaxWidth().height(200.dp))
+                                    ExoVideoPlayer(
+                                        url = m.fileUrl,
+                                        title = m.title,
+                                        preserveAspectRatio = true,
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 520.dp)
+                                    )
                                 } else if (m.mediaType == "IMAGE" && m.fileUrl.isNotBlank()) {
                                     AsyncImage(
                                         model = ApiClient.resolveMediaUrl(m.fileUrl),
                                         contentDescription = m.title,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxWidth().height(190.dp).clip(RoundedCornerShape(TuxRadius.sm))
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .wrapContentHeight()
+                                            .heightIn(max = 520.dp)
+                                            .clip(RoundedCornerShape(TuxRadius.sm))
+                                            .background(TuxColors.CanvasBlack)
                                     )
                                 }
                                 if (m.description.isNotBlank()) {

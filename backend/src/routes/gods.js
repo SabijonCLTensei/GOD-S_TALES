@@ -1,6 +1,6 @@
 const express = require("express");
 const { pool } = require("../config/db");
-const { optionalAuth } = require("../middleware/auth");
+const { optionalAuth, isGodOnline, getGodLastSeenAt } = require("../middleware/auth");
 
 const router = express.Router();
 
@@ -122,6 +122,25 @@ router.get("/gods/:godId", optionalAuth, async (req, res) => {
       )
     ).rows;
 
+    const liveRes = await pool.query(
+      `SELECT stream_id, title, status, viewer_count, likes_count, started_at
+       FROM live_stream
+       WHERE host_god_id = $1 AND status = 'LIVE'
+       ORDER BY started_at DESC
+       LIMIT 1`,
+      [godId]
+    ).catch(() => ({ rows: [] }));
+
+    const activeLiveStream = liveRes.rows[0]
+      ? {
+          ...liveRes.rows[0],
+          host_god_id: god.god_id,
+          host_godname: god.godname
+        }
+      : null;
+    const isOnline = Boolean(activeLiveStream) || isGodOnline(godId);
+    const lastSeenAt = getGodLastSeenAt(godId);
+
     return res.json({
       god: {
         god_id: god.god_id,
@@ -136,8 +155,11 @@ router.get("/gods/:godId", optionalAuth, async (req, res) => {
         angel_count: canSee(god.follower_visibility) ? god.angel_count : null,
         neighbor_count: god.neighbor_count,
         allow_pm_from: god.allow_pm_from,
-        created_at: god.created_at
+        created_at: god.created_at,
+        is_online: isOnline,
+        last_seen_at: lastSeenAt
       },
+      active_live_stream: activeLiveStream,
       concepts,
       angel_contributed_concepts: angelConcepts,
       worlds,

@@ -520,21 +520,25 @@ router.patch("/notifications/read", requireAuth, async (req, res) => {
 // POST /api/heavenly/posts — Any God posts text, image, video, or Echo directly to Heavenly Realm (no World required)
 router.post("/posts", requireAuth, async (req, res) => {
   try {
-    const { title, body, post_type, media_url, concept_id, visibility, echo_target_type, echo_target_id } = req.body || {};
-    const type = (post_type || (media_url ? "VIDEO" : "TEXT")).toUpperCase();
+    const { title, body, post_type, media_url, carousel_urls, concept_id, visibility, echo_target_type, echo_target_id } = req.body || {};
+    const type = (post_type || (media_url || (Array.isArray(carousel_urls) && carousel_urls.length > 0) ? "IMAGE" : "TEXT")).toUpperCase();
     if (!["TEXT", "VIDEO", "IMAGE", "DOCUMENT"].includes(type)) {
       return res.status(400).json({ error: "Invalid post_type." });
     }
+    const cleanCarousel = Array.isArray(carousel_urls)
+      ? carousel_urls.map((u) => String(u || "").trim()).filter(Boolean).slice(0, 10)
+      : [];
+    const primaryMediaUrl = String(media_url || cleanCarousel[0] || "").trim();
     const echoType = echo_target_type ? String(echo_target_type).toUpperCase() : null;
     if (echoType && !["HEAVENLY_POST", "TALE", "MEDIA"].includes(echoType)) {
       return res.status(400).json({ error: "Invalid echo_target_type." });
     }
     const hasEcho = Boolean(echoType && echo_target_id);
-    if (!title?.trim() && !body?.trim() && !media_url?.trim() && !hasEcho) {
+    if (!title?.trim() && !body?.trim() && !primaryMediaUrl && !hasEcho) {
       return res.status(400).json({ error: "Provide a title, message body, media/video, or Echo target." });
     }
 
-    const isPureEcho = hasEcho && !title?.trim() && !body?.trim() && !media_url?.trim();
+    const isPureEcho = hasEcho && !title?.trim() && !body?.trim() && !primaryMediaUrl;
 
     const created = await withTransaction(async (client) => {
       let resolvedConceptId = concept_id || null;
@@ -547,15 +551,16 @@ router.post("/posts", requireAuth, async (req, res) => {
       }
 
       const ins = await client.query(
-        `INSERT INTO heavenly_post (author_god_id, concept_id, title, body, post_type, media_url, visibility, echo_target_type, echo_target_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+        `INSERT INTO heavenly_post (author_god_id, concept_id, title, body, post_type, media_url, carousel_urls, visibility, echo_target_type, echo_target_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10) RETURNING *`,
         [
           req.god.god_id,
           resolvedConceptId,
           (title || "").trim().slice(0, 180),
           (body || "").trim(),
           type,
-          (media_url || "").trim(),
+          primaryMediaUrl,
+          JSON.stringify(cleanCarousel),
           visibility === "NEIGHBORS" ? "NEIGHBORS" : "PUBLIC",
           hasEcho ? echoType : null,
           hasEcho ? echo_target_id : null
@@ -672,16 +677,27 @@ router.post("/posts/:postId/react", requireAuth, async (req, res) => {
       const upd = await client.query("UPDATE heavenly_post SET likes_count = likes_count + 1 WHERE post_id = $1 RETURNING likes_count", [postId]);
       let dpRewarded = 0;
       if (pRes.rows[0].author_god_id !== req.god.god_id) {
-        dpRewarded = 0.1;
-        await client.query(
-          "UPDATE dp_account SET balance = balance + 0.1, total_earned = total_earned + 0.1, updated_at = NOW() WHERE god_id = $1",
+        const policy = await getPolicy("OD-04_POST_REWARD", client);
+        const reward = Number(policy.text_dp ?? 0.1);
+        const dailyCap = Number(policy.daily_cap_dp ?? 25);
+        const todayRes = await client.query(
+          `SELECT COALESCE(SUM(recipient_credit), 0)::numeric AS earned_today
+           FROM dp_transaction
+           WHERE recipient_god_id = $1 AND tx_type = 'LIKE_REWARD' AND created_at >= NOW() - INTERVAL '24 hours'`,
           [pRes.rows[0].author_god_id]
         );
-        await client.query(
-          `INSERT INTO dp_transaction (tx_type, recipient_god_id, recipient_credit, newly_issued_amount, note)
-           VALUES ('LIKE_REWARD', $1, 0.1, 0.1, 'Received reaction on Heavenly post')`,
-          [pRes.rows[0].author_god_id]
-        );
+        if (Number(todayRes.rows[0].earned_today) + reward <= dailyCap) {
+          dpRewarded = reward;
+          await client.query(
+            "UPDATE dp_account SET balance = balance + $1, total_earned = total_earned + $1, updated_at = NOW() WHERE god_id = $2",
+            [dpRewarded, pRes.rows[0].author_god_id]
+          );
+          await client.query(
+            `INSERT INTO dp_transaction (tx_type, recipient_god_id, recipient_credit, newly_issued_amount, note)
+             VALUES ('LIKE_REWARD', $1, $2, $2, 'Received reaction on Heavenly post')`,
+            [pRes.rows[0].author_god_id, dpRewarded]
+          );
+        }
       }
       return { removed: false, already_liked: false, reaction_type: reactionType, likes_count: upd.rows[0].likes_count, dp_rewarded: dpRewarded };
     });

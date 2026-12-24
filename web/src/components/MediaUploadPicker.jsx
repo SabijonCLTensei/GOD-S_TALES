@@ -115,7 +115,7 @@ export default function MediaUploadPicker({
             <img
               src={effectiveUrl}
               alt="Upload preview"
-              style={{ width: "100%", maxHeight: 200, objectFit: "cover", borderRadius: 12, border: "1px solid var(--border-subtle)" }}
+              style={{ width: "100%", maxHeight: 240, objectFit: "contain", background: "#000", borderRadius: 12, border: "1px solid var(--border-subtle)" }}
             />
           )}
         </div>

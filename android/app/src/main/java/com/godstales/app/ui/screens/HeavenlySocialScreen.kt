@@ -64,6 +64,7 @@ fun HeavenlySocialScreen(
     initialSubMode: String = "FEED",
     onOpenGod: (String) -> Unit,
     onOpenWorld: (String) -> Unit,
+    onOpenLive: (Map<String, Any>) -> Unit = {},
     onNotify: (String) -> Unit
 ) {
     var subMode by remember(initialSubMode) { mutableStateOf(initialSubMode) }
@@ -136,6 +137,38 @@ fun HeavenlySocialScreen(
         (hp + tales + media).sortedByDescending { it.createdAt }
     }
 
+    val scopeOuter = rememberCoroutineScope()
+
+    if (repo.instagramMode.value) {
+        InstagramModeScreen(
+            repo = repo,
+            onOpenGod = onOpenGod,
+            onOpenWorld = onOpenWorld,
+            onGoLive = {
+                scopeOuter.launch {
+                    val created = repo.startLiveStream("${repo.currentGod.value?.godname ?: "God"}'s Live")
+                    if (created != null) {
+                        onOpenLive(
+                            created + mapOf(
+                                "mode" to "HOST",
+                                "host_god_id" to (repo.currentGod.value?.id ?: ""),
+                                "host_godname" to (repo.currentGod.value?.godname ?: "Host")
+                            )
+                        )
+                    } else onNotify("Could not start live stream. Sign in live first.")
+                }
+            },
+            onWatchLive = { ls -> onOpenLive(ls + mapOf("mode" to "VIEWER")) },
+            onOpenReels = {
+                repo.instagramMode.value = false
+                subMode = "SHORTS"
+            },
+            onExitGramMode = { repo.instagramMode.value = false },
+            onNotify = onNotify
+        )
+        return
+    }
+
     val isShorts = subMode == "SHORTS"
     val tabLabels = listOf("Feed", "Shorts", "Discover", "Whispers")
 
@@ -166,7 +199,7 @@ fun HeavenlySocialScreen(
                 )
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     when (subMode) {
-                        "FEED" -> PantheonFeedTab(repo, unifiedItems, onOpenGod, onOpenWorld, { subMode = "SHORTS" }, onNotify)
+                        "FEED" -> PantheonFeedTab(repo, unifiedItems, onOpenGod, onOpenWorld, { subMode = "SHORTS" }, onOpenLive, onNotify)
                         "DISCOVER" -> DiscoverAndRanksTab(repo, onOpenGod, onOpenWorld, onNotify)
                         "WHISPERS" -> WhispersMessengerTab(repo, onOpenGod, onNotify)
                     }
@@ -184,6 +217,7 @@ private fun PantheonFeedTab(
     onOpenGod: (String) -> Unit,
     onOpenWorld: (String) -> Unit,
     onOpenShorts: () -> Unit,
+    onOpenLive: (Map<String, Any>) -> Unit,
     onNotify: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -252,6 +286,94 @@ private fun PantheonFeedTab(
         contentPadding = PaddingValues(horizontal = TuxSpacing.md, vertical = TuxSpacing.sm),
         verticalArrangement = Arrangement.spacedBy(TuxSpacing.md)
     ) {
+        item {
+            Column {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("🔴 Celestial Live Streams", style = MaterialTheme.typography.titleSmall, color = TuxColors.TextPrimary, fontWeight = FontWeight.Bold)
+                    Text("Watch & Join", style = MaterialTheme.typography.labelSmall, color = TuxColors.AccentCrimson)
+                }
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(vertical = 4.dp)
+                ) {
+                    item {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .width(72.dp)
+                                .clickable {
+                                    scope.launch {
+                                        val created = repo.startLiveStream("${me.godname}'s Live Broadcast")
+                                        if (created != null) {
+                                            onOpenLive(
+                                                created + mapOf(
+                                                    "mode" to "HOST",
+                                                    "host_god_id" to me.id,
+                                                    "host_godname" to me.godname
+                                                )
+                                            )
+                                        } else onNotify("Could not start live stream. Sign in live first.")
+                                    }
+                                }
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(60.dp)
+                                    .border(2.5.dp, TuxColors.AccentCrimson, CircleShape)
+                                    .padding(3.dp)
+                                    .clip(CircleShape)
+                                    .background(TuxColors.ElevatedCard),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.Videocam, contentDescription = "Go Live", tint = TuxColors.AccentCrimson)
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "Go Live",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TuxColors.AccentCrimson,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    items(repo.activeLiveStreams.toList()) { ls ->
+                        val liveHost = ls["host_godname"]?.toString() ?: "Host"
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .width(72.dp)
+                                .clickable { onOpenLive(ls + mapOf("mode" to "VIEWER")) }
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(60.dp)
+                                    .border(2.5.dp, Brush.linearGradient(listOf(TuxColors.AccentCrimson, TuxColors.AccentGold)), CircleShape)
+                                    .padding(3.dp)
+                                    .clip(CircleShape)
+                                    .background(TuxColors.ElevatedCard),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(liveHost.take(1), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = liveHost,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TuxColors.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Compact 1-Row Composer Trigger (keeps feed immediately above the fold)
         item {
             TuxCard(
@@ -512,14 +634,20 @@ private fun PantheonFeedTab(
                             title = item.title,
                             autoPlay = false,
                             muted = false,
-                            modifier = Modifier.fillMaxWidth().height(210.dp)
+                            preserveAspectRatio = true,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 520.dp)
                         )
                     } else if (item.mediaType == "IMAGE" && item.mediaUrl.isNotBlank()) {
                         AsyncImage(
                             model = ApiClient.resolveMediaUrl(item.mediaUrl),
                             contentDescription = item.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxWidth().height(210.dp).clip(RoundedCornerShape(TuxRadius.sm))
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .wrapContentHeight()
+                                .heightIn(max = 520.dp)
+                                .clip(RoundedCornerShape(TuxRadius.sm))
+                                .background(TuxColors.CanvasBlack)
                         )
                     }
                     if (item.body.isNotBlank()) {
@@ -982,6 +1110,7 @@ private fun PantheonFeedTab(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ShortsVerticalPagerTab(
     repo: UniverseRepository,
@@ -992,23 +1121,55 @@ private fun ShortsVerticalPagerTab(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val me = repo.currentGod.value
     val animationsEnabled = repo.animationsEnabled.value
-    var videosOnly by remember { mutableStateOf(false) }
+    var shortsMode by remember { mutableStateOf("PANTHEON") } // FOLLOWING | PANTHEON | WORLDS | VIDEOS
     var muted by remember { mutableStateOf(false) }
     var burstMap by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
+    var expandedKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var bundleInFlightKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var commentsItem by remember { mutableStateOf<UnifiedFeedItem?>(null) }
+    var commentsList by remember { mutableStateOf<List<PostCommentItem>>(emptyList()) }
+    var commentDraft by remember { mutableStateOf("") }
 
-    val visible = remember(allItems, videosOnly) {
-        if (!videosOnly) allItems else allItems.filter { it.mediaType == "VIDEO" }
+    val visible = remember(allItems, shortsMode, repo.followingGodIds.toList(), me?.id) {
+        when (shortsMode) {
+            "VIDEOS" -> allItems.filter { it.mediaType == "VIDEO" }
+            "WORLDS" -> allItems.filter { it.worldId != null }
+            "FOLLOWING" -> allItems.filter { it.revealedGodId != null && (repo.followingGodIds.contains(it.revealedGodId) || it.revealedGodId == me?.id) }
+            else -> allItems
+        }
+    }
+
+    val pagerState = rememberPagerState(pageCount = { visible.size.coerceAtLeast(1) })
+    LaunchedEffect(shortsMode) {
+        pagerState.scrollToPage(0)
     }
 
     if (visible.isEmpty()) {
-        Box(Modifier.fillMaxSize().background(TuxColors.CanvasBlack), contentAlignment = Alignment.Center) {
-            Text("No Celestial Shorts yet.", color = TuxColors.TextTertiary)
+        Box(Modifier.fillMaxSize().background(TuxColors.CanvasBlack)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = TuxSpacing.md, vertical = 52.dp)
+                    .align(Alignment.TopCenter),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf("FOLLOWING" to "Following", "PANTHEON" to "Pantheon", "WORLDS" to "Worlds", "VIDEOS" to "Videos").forEach { (key, label) ->
+                    Surface(
+                        shape = RoundedCornerShape(TuxRadius.pill),
+                        color = if (shortsMode == key) TuxColors.TextPrimary.copy(alpha = 0.92f) else TuxColors.ScrimMid,
+                        modifier = Modifier.clickable { shortsMode = key }
+                    ) {
+                        Text(label, style = MaterialTheme.typography.labelSmall, color = if (shortsMode == key) TuxColors.CanvasBlack else TuxColors.TextPrimary, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+                    }
+                }
+            }
+            Text("No Celestial Shorts in this view yet.", color = TuxColors.TextTertiary, modifier = Modifier.align(Alignment.Center))
         }
         return
     }
 
-    val pagerState = rememberPagerState(pageCount = { visible.size })
     Box(modifier = Modifier.fillMaxSize().background(TuxColors.CanvasBlack)) {
         VerticalPager(
             state = pagerState,
@@ -1018,7 +1179,10 @@ private fun ShortsVerticalPagerTab(
             val isActive = pagerState.currentPage == page
             val accent = conceptAccentColor(item.conceptName)
             val burstKey = burstMap[item.key] ?: 0L
+            val isSelf = me != null && item.revealedGodId == me.id
             val isFollowing = item.revealedGodId != null && repo.followingGodIds.contains(item.revealedGodId)
+            val isExpanded = expandedKeys.contains(item.key)
+            val isBundleInFlight = bundleInFlightKeys.contains(item.key)
 
             Box(
                 modifier = Modifier
@@ -1052,8 +1216,8 @@ private fun ShortsVerticalPagerTab(
                     AsyncImage(
                         model = ApiClient.resolveMediaUrl(item.mediaUrl),
                         contentDescription = item.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize().background(TuxColors.CanvasBlack)
                     )
                 }
 
@@ -1083,19 +1247,14 @@ private fun ShortsVerticalPagerTab(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Surface(
-                            shape = RoundedCornerShape(TuxRadius.pill),
-                            color = if (!videosOnly) TuxColors.TextPrimary.copy(alpha = 0.92f) else TuxColors.ScrimMid,
-                            modifier = Modifier.clickable { videosOnly = false }
-                        ) {
-                            Text("All", style = MaterialTheme.typography.labelSmall, color = if (!videosOnly) TuxColors.CanvasBlack else TuxColors.TextPrimary, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(TuxRadius.pill),
-                            color = if (videosOnly) TuxColors.TextPrimary.copy(alpha = 0.92f) else TuxColors.ScrimMid,
-                            modifier = Modifier.clickable { videosOnly = true }
-                        ) {
-                            Text("Videos", style = MaterialTheme.typography.labelSmall, color = if (videosOnly) TuxColors.CanvasBlack else TuxColors.TextPrimary, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+                        listOf("FOLLOWING" to "Following", "PANTHEON" to "Pantheon", "WORLDS" to "Worlds", "VIDEOS" to "Videos").forEach { (key, label) ->
+                            Surface(
+                                shape = RoundedCornerShape(TuxRadius.pill),
+                                color = if (shortsMode == key) TuxColors.TextPrimary.copy(alpha = 0.92f) else TuxColors.ScrimMid,
+                                modifier = Modifier.clickable { shortsMode = key }
+                            ) {
+                                Text(label, style = MaterialTheme.typography.labelSmall, color = if (shortsMode == key) TuxColors.CanvasBlack else TuxColors.TextPrimary, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+                            }
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1136,14 +1295,19 @@ private fun ShortsVerticalPagerTab(
                             size = 46.dp,
                             onClick = item.revealedGodId?.let { gid -> { onOpenGod(gid) } }
                         )
-                        if (!isFollowing && item.revealedGodId != null) {
+                        if (!isSelf && !isFollowing && item.revealedGodId != null) {
                             Box(
                                 modifier = Modifier
                                     .offset(y = 8.dp)
                                     .size(20.dp)
                                     .clip(CircleShape)
                                     .background(TuxColors.AccentCrimson)
-                                    .clickable { onOpenGod(item.revealedGodId) },
+                                    .clickable {
+                                        scope.launch {
+                                            val target = com.godstales.app.model.GodAccount(id = item.revealedGodId, godname = item.authorLabel)
+                                            onNotify(repo.followAsAngel(target))
+                                        }
+                                    },
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(Icons.Default.Add, contentDescription = "Follow", tint = Color.White, modifier = Modifier.size(14.dp))
@@ -1165,6 +1329,52 @@ private fun ShortsVerticalPagerTab(
                                     else -> repo.likeMedia(item.worldId!!, item.targetId)
                                 }
                                 onNotify(msg)
+                            }
+                        }
+                    )
+
+                    TuxActionRailButton(
+                        icon = Icons.Default.Star,
+                        label = if (isBundleInFlight) "…" else "10:100",
+                        tint = TuxColors.CanvasBlack,
+                        containerColor = TuxColors.AccentGold,
+                        labelColor = TuxColors.AccentGold,
+                        animationsEnabled = animationsEnabled,
+                        onClick = {
+                            if (isBundleInFlight) return@TuxActionRailButton
+                            bundleInFlightKeys = bundleInFlightKeys + item.key
+                            scope.launch {
+                                try {
+                                    val msg = repo.executeDivineBundle(
+                                        feedType = item.feedType,
+                                        targetId = item.targetId,
+                                        worldId = item.worldId,
+                                        authorGodId = item.revealedGodId,
+                                        authorLabel = item.authorLabel
+                                    )
+                                    onNotify(msg)
+                                } finally {
+                                    bundleInFlightKeys = bundleInFlightKeys - item.key
+                                }
+                            }
+                        }
+                    )
+
+                    TuxActionRailButton(
+                        icon = Icons.Default.ChatBubbleOutline,
+                        label = "${item.commentsCount}",
+                        animationsEnabled = animationsEnabled,
+                        onClick = {
+                            commentsItem = item
+                            commentsList = emptyList()
+                            scope.launch {
+                                runCatching {
+                                    commentsList = when (item.feedType) {
+                                        "HEAVENLY_POST" -> ApiClient.service.getHeavenlyPostComments(item.targetId).comments
+                                        "TALE" -> ApiClient.service.getTaleComments(item.worldId!!, item.targetId).comments
+                                        else -> ApiClient.service.getMediaComments(item.worldId!!, item.targetId).comments
+                                    }
+                                }.onFailure { onNotify(it.message ?: "Failed to load comments") }
                             }
                         }
                     )
@@ -1249,8 +1459,11 @@ private fun ShortsVerticalPagerTab(
                             text = item.body,
                             style = MaterialTheme.typography.bodyMedium,
                             color = TuxColors.TextHigh,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis
+                            maxLines = if (isExpanded) Int.MAX_VALUE else 3,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.clickable {
+                                expandedKeys = if (isExpanded) expandedKeys - item.key else expandedKeys + item.key
+                            }
                         )
                     }
                     if (item.worldName != null) {
@@ -1261,6 +1474,73 @@ private fun ShortsVerticalPagerTab(
                             modifier = Modifier.clickable { item.worldId?.let(onOpenWorld) }
                         )
                     }
+                }
+            }
+        }
+
+        // Interactive Comments ModalBottomSheet (preserves VerticalPager page position)
+        commentsItem?.let { target ->
+            ModalBottomSheet(
+                onDismissRequest = { commentsItem = null },
+                containerColor = TuxColors.ElevatedCard,
+                scrimColor = TuxColors.SheetBackdrop,
+                shape = RoundedCornerShape(topStart = TuxRadius.lg, topEnd = TuxRadius.lg),
+                dragHandle = null
+            ) {
+                TuxSheetHeader(title = "${commentsList.size} Comments", onClose = { commentsItem = null })
+                Column(Modifier.padding(TuxSpacing.lg), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    LazyColumn(modifier = Modifier.heightIn(max = 280.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (commentsList.isEmpty()) {
+                            item { Text("No comments yet. Start the thread!", color = TuxColors.TextTertiary) }
+                        } else {
+                            items(commentsList) { cm ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
+                                    CosmicAvatar(name = cm.authorLabel, size = 30.dp)
+                                    Column {
+                                        Text(cm.authorLabel, style = MaterialTheme.typography.labelMedium, color = TuxColors.TextSecondary)
+                                        Text(cm.body, style = MaterialTheme.typography.bodyMedium, color = TuxColors.TextPrimary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = commentDraft,
+                            onValueChange = { commentDraft = it },
+                            placeholder = { Text("Add comment…") },
+                            shape = RoundedCornerShape(TuxRadius.pill),
+                            colors = tuxTextFieldColors(),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = {
+                                val txt = commentDraft.trim()
+                                if (txt.isBlank()) return@IconButton
+                                scope.launch {
+                                    runCatching {
+                                        when (target.feedType) {
+                                            "HEAVENLY_POST" -> ApiClient.service.addHeavenlyPostComment(target.targetId, mapOf("body" to txt))
+                                            "TALE" -> ApiClient.service.addTaleComment(target.worldId!!, target.targetId, mapOf("body" to txt))
+                                            else -> ApiClient.service.addMediaComment(target.worldId!!, target.targetId, mapOf("body" to txt))
+                                        }
+                                        commentsList = when (target.feedType) {
+                                            "HEAVENLY_POST" -> ApiClient.service.getHeavenlyPostComments(target.targetId).comments
+                                            "TALE" -> ApiClient.service.getTaleComments(target.worldId!!, target.targetId).comments
+                                            else -> ApiClient.service.getMediaComments(target.worldId!!, target.targetId).comments
+                                        }
+                                        commentDraft = ""
+                                        repo.refreshFypLive()
+                                    }.onFailure { onNotify(it.message ?: "Failed to post comment") }
+                                }
+                            },
+                            modifier = Modifier.size(44.dp).clip(CircleShape).background(TuxColors.AccentGold)
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Post", tint = TuxColors.CanvasBlack)
+                        }
+                    }
+                    Spacer(Modifier.height(TuxSpacing.sm))
                 }
             }
         }

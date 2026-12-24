@@ -57,6 +57,9 @@ fun LoginOrRegisterScreen(repo: UniverseRepository) {
     var weakness by remember { mutableStateOf("dev1234") }
     var domainName by remember { mutableStateOf("") }
     var selectedConcept by remember { mutableStateOf("Time") }
+    var showServerDialog by remember { mutableStateOf(false) }
+    var serverNotice by remember { mutableStateOf<String?>(null) }
+    val activeOrigin = ApiClient.apiOriginState.value
 
     Box(
         modifier = Modifier
@@ -150,7 +153,40 @@ fun LoginOrRegisterScreen(repo: UniverseRepository) {
             TextButton(onClick = { repo.enterOfflineSandbox(godname) }) {
                 Text("Open Offline Demo Sandbox", color = TuxColors.TextSecondary, style = MaterialTheme.typography.labelLarge)
             }
+            TextButton(onClick = { showServerDialog = true }) {
+                Icon(Icons.Default.Dns, contentDescription = null, tint = TuxColors.AccentCyan, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "Server: ${activeOrigin.removePrefix("https://").removePrefix("http://")}",
+                    color = TuxColors.AccentCyan,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            serverNotice?.let { msg ->
+                Text(msg, color = TuxColors.AccentGold, style = MaterialTheme.typography.labelSmall)
+            }
         }
+    }
+
+    if (showServerDialog) {
+        AlertDialog(
+            onDismissRequest = { showServerDialog = false },
+            containerColor = TuxColors.ElevatedCard,
+            title = { Text("Developer • Server Link") },
+            text = {
+                DeveloperServerCard(
+                    onNotify = { serverNotice = it },
+                    onApplied = { _, _ -> repo.errorMessage.value = null }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showServerDialog = false }) {
+                    Text("Done", color = TuxColors.AccentGold)
+                }
+            }
+        )
     }
 }
 
@@ -167,6 +203,7 @@ fun UniverseHomeScaffold(repo: UniverseRepository) {
     var showNotifications by remember { mutableStateOf(false) }
     var showOverflow by remember { mutableStateOf(false) }
     var profileGodId by remember { mutableStateOf<String?>(null) }
+    var activeLiveSession by remember { mutableStateOf<Map<String, Any>?>(null) }
 
     val me = repo.currentGod.value ?: return
     val unreadNotifs = repo.notifications.count { !it.isRead }
@@ -184,6 +221,21 @@ fun UniverseHomeScaffold(repo: UniverseRepository) {
             delay(3800)
             statusMessage = null
         }
+    }
+
+    // Full-screen edge-to-edge Live Room (no app topBar, tabs, or bottomBar)
+    if (activeLiveSession != null) {
+        val sess = activeLiveSession!!
+        LiveStreamScreen(
+            repo = repo,
+            streamId = sess["stream_id"]?.toString() ?: "",
+            mode = sess["mode"]?.toString() ?: "VIEWER",
+            hostGodId = sess["host_god_id"]?.toString(),
+            hostGodName = sess["host_godname"]?.toString() ?: "Host",
+            onClose = { activeLiveSession = null },
+            onNotify = { statusMessage = it }
+        )
+        return
     }
 
     Scaffold(
@@ -358,6 +410,7 @@ fun UniverseHomeScaffold(repo: UniverseRepository) {
                         scope.launch { repo.loadWorldLive(wId) }
                         tabIndex = 1
                     },
+                    onOpenLive = { session -> activeLiveSession = session },
                     onNotify = { statusMessage = it }
                 )
                 1 -> WorldsEnhancedScreen(repo) { statusMessage = it }
@@ -447,6 +500,10 @@ fun UniverseHomeScaffold(repo: UniverseRepository) {
                 profileGodId = null
                 scope.launch { repo.loadWorldLive(wId) }
                 tabIndex = 1
+            },
+            onWatchLive = { sess ->
+                profileGodId = null
+                activeLiveSession = sess
             },
             onNotify = { statusMessage = it }
         )
@@ -892,6 +949,7 @@ fun GodProfileDialog(
     godId: String,
     onDismiss: () -> Unit,
     onOpenWorld: (String) -> Unit,
+    onWatchLive: (Map<String, Any>) -> Unit = {},
     onNotify: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -902,16 +960,95 @@ fun GodProfileDialog(
         profile = runCatching { ApiClient.service.getGodProfile(godId) }.getOrNull()
     }
 
+    val liveStream = profile?.activeLiveStream
+    val enterLive: () -> Unit = {
+        val data = profile
+        val ls = liveStream
+        if (data != null && ls != null) {
+            onWatchLive(
+                mapOf(
+                    "stream_id" to ls.streamId,
+                    "title" to ls.title,
+                    "mode" to "VIEWER",
+                    "host_god_id" to (ls.hostGodId.ifBlank { data.god.id }),
+                    "host_godname" to (ls.hostGodname.ifBlank { data.god.godname })
+                )
+            )
+        }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = TuxColors.ElevatedCard,
-        title = { Text(profile?.god?.godname ?: "God Profile") },
+        title = {
+            val data = profile
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(data?.god?.godname ?: "God Profile", maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                if (data != null) {
+                    when {
+                        liveStream != null -> TuxBadge(
+                            text = "● LIVE",
+                            textColor = Color.White,
+                            containerColor = TuxColors.AccentCrimson
+                        )
+                        data.god.isOnline -> TuxBadge(
+                            text = "● Online",
+                            textColor = Color(0xFF6EE7B7),
+                            containerColor = Color(0x3310B981)
+                        )
+                        else -> TuxBadge(
+                            text = "● Offline",
+                            textColor = TuxColors.TextTertiary,
+                            containerColor = TuxColors.FillSubtle
+                        )
+                    }
+                }
+            }
+        },
         text = {
             val data = profile
             if (data == null) {
                 Text("Loading celestial profile…", color = TuxColors.TextSecondary)
             } else {
-                LazyColumn(modifier = Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyColumn(modifier = Modifier.heightIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (liveStream != null) {
+                        item {
+                            Surface(
+                                color = TuxColors.AccentCrimson.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(TuxRadius.md),
+                                border = BorderStroke(1.dp, TuxColors.AccentCrimson),
+                                modifier = Modifier.fillMaxWidth().clickable { enterLive() }
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("Streaming Live Now!", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                        Text(
+                                            "${liveStream.title.ifBlank { "Live Broadcast" }} • ${liveStream.viewerCount} watching",
+                                            color = TuxColors.TextSecondary,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    Button(
+                                        onClick = { enterLive() },
+                                        colors = ButtonDefaults.buttonColors(containerColor = TuxColors.AccentCrimson),
+                                        shape = RoundedCornerShape(TuxRadius.pill),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                        modifier = Modifier.height(32.dp)
+                                    ) {
+                                        Text("Watch Live", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     item {
                         if (data.god.coverUrl.isNotBlank()) {
                             AsyncImage(
@@ -923,7 +1060,13 @@ fun GodProfileDialog(
                         }
                         Spacer(Modifier.height(6.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            CosmicAvatar(name = data.god.godname, avatarUrl = data.god.avatarUrl, size = 48.dp)
+                            CosmicAvatar(
+                                name = data.god.godname,
+                                avatarUrl = data.god.avatarUrl,
+                                size = 48.dp,
+                                showStoryRing = liveStream != null,
+                                onClick = if (liveStream != null) enterLive else null
+                            )
                             Spacer(Modifier.width(10.dp))
                             Column {
                                 Text(data.god.domainName, color = TuxColors.AccentGold, fontWeight = FontWeight.Bold)
@@ -1012,6 +1155,7 @@ fun AdvancedSettingsTab(repo: UniverseRepository, onNotify: (String) -> Unit) {
     val hapticEnabled = repo.hapticFeedbackEnabled.value
     val particleEnabled = repo.particleEffectsEnabled.value
     val highContrast = repo.highContrastMode.value
+    val instagramMode = repo.instagramMode.value
     val immersive = repo.immersiveMode.value
     val diagnostics = repo.developerDiagnostics.value
 
@@ -1023,6 +1167,20 @@ fun AdvancedSettingsTab(repo: UniverseRepository, onNotify: (String) -> Unit) {
         item {
             Text("Appearance & Controls", style = MaterialTheme.typography.displaySmall, color = TuxColors.TextPrimary)
             Text("Typography scale, high contrast, motion, and release updates.", style = MaterialTheme.typography.bodySmall, color = TuxColors.TextSecondary)
+        }
+
+        item {
+            DeveloperServerCard(
+                onNotify = onNotify,
+                onApplied = { _, ok ->
+                    if (ok && repo.isLiveMode.value) {
+                        scope.launch {
+                            runCatching { repo.refreshAllLive() }
+                                .onFailure { onNotify("Connected — sign in again if your token belongs to another server.") }
+                        }
+                    }
+                }
+            )
         }
 
         item {
@@ -1101,6 +1259,10 @@ fun AdvancedSettingsTab(repo: UniverseRepository, onNotify: (String) -> Unit) {
             TuxCard(modifier = Modifier.fillMaxWidth()) {
                 Text("Accessibility & Diagnostics", style = MaterialTheme.typography.titleSmall, color = TuxColors.TextPrimary)
                 Spacer(Modifier.height(4.dp))
+                SettingsToggleRow("Instagram-Style Mode (Gram View)", instagramMode) {
+                    repo.instagramMode.value = it
+                    onNotify(if (it) "Instagram-style Gram Mode ON!" else "Switched back to Classic layout.")
+                }
                 SettingsToggleRow("High Contrast Text Mode", highContrast) { repo.highContrastMode.value = it }
                 SettingsToggleRow("Immersive Fullscreen Mode", immersive) { repo.immersiveMode.value = it }
                 SettingsToggleRow("Developer Diagnostics Overlay", diagnostics) { repo.developerDiagnostics.value = it }
@@ -1139,6 +1301,158 @@ fun AdvancedSettingsTab(repo: UniverseRepository, onNotify: (String) -> Unit) {
             },
             dismissButton = { TextButton(onClick = { showUpdateDialog = false }) { Text("Later") } }
         )
+    }
+}
+
+@Composable
+fun DeveloperServerCard(
+    onNotify: (String) -> Unit = {},
+    onApplied: (origin: String, online: Boolean) -> Unit = { _, _ -> }
+) {
+    val scope = rememberCoroutineScope()
+    val activeOrigin = ApiClient.apiOriginState.value
+    var isCustom by remember(activeOrigin) { mutableStateOf(ApiClient.isUsingCustomOrigin()) }
+    var draftUrl by remember(activeOrigin) { mutableStateOf(activeOrigin) }
+    var checking by remember { mutableStateOf(false) }
+    var statusOk by remember { mutableStateOf<Boolean?>(null) }
+    var statusText by remember { mutableStateOf<String?>(null) }
+
+    TuxCard(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Default.Dns, contentDescription = null, tint = TuxColors.AccentCyan, modifier = Modifier.size(18.dp))
+                Text("Developer • Server Link", style = MaterialTheme.typography.titleSmall, color = TuxColors.TextPrimary)
+            }
+            TuxBadge(
+                text = if (isCustom) "Custom" else "Default",
+                textColor = if (isCustom) TuxColors.AccentGold else TuxColors.AccentCyan,
+                containerColor = if (isCustom) TuxColors.AccentGoldDim else TuxColors.AccentCyanDim
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "Active: $activeOrigin",
+            style = MaterialTheme.typography.labelSmall,
+            color = TuxColors.TextTertiary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = draftUrl,
+            onValueChange = { draftUrl = it },
+            label = { Text("API / Tunnel URL") },
+            placeholder = { Text("https://your-tunnel.trycloudflare.com") },
+            singleLine = true,
+            colors = tuxTextFieldColors(),
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+            AssistChip(
+                onClick = { draftUrl = ApiClient.DEFAULT_API_ORIGIN; statusText = null },
+                label = { Text("LAN Default", fontSize = 11.sp) }
+            )
+            AssistChip(
+                onClick = { draftUrl = ApiClient.EMULATOR_API_ORIGIN; statusText = null },
+                label = { Text("Emulator", fontSize = 11.sp) }
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedButton(
+                onClick = {
+                    scope.launch {
+                        checking = true
+                        statusText = null
+                        val res = ApiClient.testConnection(draftUrl)
+                        checking = false
+                        statusOk = res.ok
+                        if (res.ok) {
+                            draftUrl = res.origin
+                            statusText = "ONLINE • ${res.latencyMs}ms • ${res.mode}" + (if (res.version.isNotBlank()) " • v${res.version}" else "")
+                        } else {
+                            statusText = res.error.ifBlank { "Server unreachable" }
+                        }
+                    }
+                },
+                enabled = !checking,
+                shape = RoundedCornerShape(TuxRadius.pill),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(if (checking) "…" else "Test", fontSize = 12.sp)
+            }
+            Button(
+                onClick = {
+                    scope.launch {
+                        checking = true
+                        statusText = null
+                        val normRes = ApiClient.normalizeOrigin(draftUrl)
+                        if (normRes.isFailure) {
+                            checking = false
+                            statusOk = false
+                            statusText = normRes.exceptionOrNull()?.message ?: "Invalid server URL"
+                            return@launch
+                        }
+                        val normalized = normRes.getOrThrow()
+                        val check = ApiClient.testConnection(normalized)
+                        val saveRes = ApiClient.updateBaseUrl(normalized)
+                        checking = false
+                        if (saveRes.isFailure) {
+                            statusOk = false
+                            statusText = saveRes.exceptionOrNull()?.message ?: "Failed to save URL"
+                            return@launch
+                        }
+                        isCustom = true
+                        draftUrl = normalized
+                        statusOk = check.ok
+                        if (check.ok) {
+                            statusText = "Saved & connected • ${check.latencyMs}ms • ${check.mode}"
+                            onNotify("Server switched to $normalized")
+                        } else {
+                            statusText = "Saved, but unreachable: ${check.error}"
+                            onNotify("Saved $normalized (currently unreachable)")
+                        }
+                        onApplied(normalized, check.ok)
+                    }
+                },
+                enabled = !checking,
+                shape = RoundedCornerShape(TuxRadius.pill),
+                colors = ButtonDefaults.buttonColors(containerColor = TuxColors.AccentGold, contentColor = Color.Black),
+                modifier = Modifier.weight(1.3f)
+            ) {
+                Text("Save", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            }
+            TextButton(
+                onClick = {
+                    val def = ApiClient.resetBaseUrl()
+                    isCustom = false
+                    draftUrl = def
+                    statusOk = true
+                    statusText = "Reset to default: $def"
+                    onNotify("Server reset to $def")
+                    onApplied(def, true)
+                },
+                enabled = !checking
+            ) {
+                Text("Reset", color = TuxColors.TextSecondary, fontSize = 12.sp)
+            }
+        }
+        statusText?.let { msg ->
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = msg,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (statusOk == true) Color(0xFF6EE7B7) else TuxColors.WarningCoral
+            )
+        }
     }
 }
 

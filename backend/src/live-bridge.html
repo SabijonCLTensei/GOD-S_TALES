@@ -1,0 +1,683 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <title>GOD'S TALES Live Bridge</title>
+  <style>
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: transparent; overflow: hidden; font-family: system-ui, sans-serif; color: #fff; }
+    video { position: fixed; inset: 0; width: 100vw; height: 100vh; object-fit: cover; background: transparent; z-index: 1; }
+    canvas#cv { position: fixed; inset: 0; width: 100vw; height: 100vh; display: none; pointer-events: none; z-index: 2; }
+    img#frameImg { position: fixed; inset: 0; width: 100vw; height: 100vh; object-fit: cover; display: none; pointer-events: none; z-index: 3; background: #000; }
+    #status {
+      position: fixed; top: 12px; left: 12px; z-index: 20;
+      background: rgba(0,0,0,0.62); padding: 4px 10px; border-radius: 999px;
+      font-size: 11px; font-weight: 700; color: #face15; border: 1px solid rgba(255,255,255,0.18);
+    }
+    #unmute {
+      position: fixed; top: 58px; right: 12px; z-index: 20; display: none;
+      background: #fe2c55; color: #fff; border: none; border-radius: 999px;
+      padding: 6px 12px; font-size: 12px; font-weight: 700;
+    }
+    #overlay {
+      position: fixed; inset: 0; z-index: 15; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 10px; padding: 20px; text-align: center;
+      pointer-events: auto;
+    }
+    #overlayMsg {
+      background: rgba(0,0,0,0.74); color: #fff; font-size: 13px; font-weight: 600;
+      padding: 8px 14px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.2); max-width: 320px;
+    }
+    #overlayBtns { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+    .ov-btn {
+      border: none; border-radius: 999px; padding: 7px 14px; font-size: 12px; font-weight: 700;
+      background: #fe2c55; color: #fff;
+    }
+    .ov-btn.alt { background: rgba(0,0,0,0.78); color: #20d5ec; border: 1px solid rgba(32,213,236,0.55); }
+  </style>
+</head>
+<body>
+  <video id="video" autoplay playsinline webkit-playsinline muted></video>
+  <canvas id="cv"></canvas>
+  <img id="frameImg" alt="" />
+  <div id="status">Connecting…</div>
+  <div id="overlay" style="display:none;">
+    <div id="overlayMsg">Connecting to host…</div>
+    <div id="overlayBtns">
+      <button id="playBtn" class="ov-btn">Tap to Play / Unmute</button>
+      <button id="switchCodecBtn" class="ov-btn alt">Compat Mode</button>
+    </div>
+  </div>
+  <button id="unmute">Tap to Unmute</button>
+  <script>
+    (function () {
+      const qs = new URLSearchParams(location.search);
+      const streamId = qs.get("streamId") || "";
+      const role = (qs.get("role") || "VIEWER").toUpperCase();
+      const godname = qs.get("godname") || (role === "HOST" ? "Host" : "Viewer");
+      let codecMode = (qs.get("codec") || "vp9").toLowerCase();
+      if (!["vp8", "h264", "vp9", "auto"].includes(codecMode)) codecMode = "vp9";
+
+      const videoEl = document.getElementById("video");
+      const canvasEl = document.getElementById("cv");
+      const frameImgEl = document.getElementById("frameImg");
+      const statusEl = document.getElementById("status");
+      const isNativeAndroid = Boolean(window.AndroidLiveBridge);
+      if (isNativeAndroid) {
+        statusEl.style.display = "none";
+      }
+
+      let renderMode = "video"; // "video" | "canvas" | "frame"
+      let canvasRaf = null;
+      let fitMode = "cover";
+      let frameRxCount = 0;
+      let blackTickCount = 0;
+      let triedVp9 = codecMode === "vp9";
+      let frameDemandTimer = null;
+      let lastLuma = null;
+      let probeCanvas = null;
+      let hostSendCanvas = null;
+
+      function applyRenderMode(mode) {
+        renderMode = mode;
+        if (mode === "frame") {
+          canvasEl.style.display = "none";
+          if (canvasRaf) { cancelAnimationFrame(canvasRaf); canvasRaf = null; }
+          videoEl.style.opacity = "0.01";
+          frameImgEl.style.display = "block";
+          frameImgEl.style.objectFit = fitMode;
+          setOverlay("");
+        } else if (mode === "canvas") {
+          frameImgEl.style.display = "none";
+          videoEl.style.opacity = "0.01";
+          canvasEl.style.display = "block";
+          if (!canvasRaf) renderCanvasFrame();
+        } else {
+          frameImgEl.style.display = "none";
+          canvasEl.style.display = "none";
+          if (canvasRaf) { cancelAnimationFrame(canvasRaf); canvasRaf = null; }
+          videoEl.style.opacity = "1";
+          videoEl.style.objectFit = fitMode;
+        }
+        postNative({ type: "RENDER_MODE", mode: renderMode });
+      }
+
+      function setFrameMode(on) {
+        const enabled = Boolean(on);
+        if (ws && ws.readyState === WebSocket.OPEN && role === "VIEWER") {
+          ws.send(JSON.stringify({ type: "SET_FRAME_MODE", streamId, enabled }));
+        }
+        if (enabled) {
+          applyRenderMode("frame");
+        } else if (renderMode === "frame") {
+          applyRenderMode("video");
+        }
+      }
+
+      function renderCanvasFrame() {
+        if (renderMode !== "canvas") return;
+        const ctx = canvasEl.getContext("2d");
+        const vw = videoEl.videoWidth || 0;
+        const vh = videoEl.videoHeight || 0;
+        if (ctx && vw > 0 && vh > 0) {
+          const cw = window.innerWidth;
+          const ch = window.innerHeight;
+          if (canvasEl.width !== cw || canvasEl.height !== ch) {
+            canvasEl.width = cw;
+            canvasEl.height = ch;
+          }
+          ctx.fillStyle = "#000";
+          ctx.fillRect(0, 0, cw, ch);
+          const scale = fitMode === "cover" ? Math.max(cw / vw, ch / vh) : Math.min(cw / vw, ch / vh);
+          const dw = vw * scale;
+          const dh = vh * scale;
+          try {
+            ctx.drawImage(videoEl, (cw - dw) / 2, (ch - dh) / 2, dw, dh);
+          } catch (_) {}
+        }
+        canvasRaf = requestAnimationFrame(renderCanvasFrame);
+      }
+
+      function sampleLuma() {
+        const vw = videoEl.videoWidth || 0;
+        const vh = videoEl.videoHeight || 0;
+        if (vw === 0 || vh === 0 || videoEl.readyState < 2) return null;
+        try {
+          if (!probeCanvas) {
+            probeCanvas = document.createElement("canvas");
+            probeCanvas.width = 16;
+            probeCanvas.height = 16;
+          }
+          const ctx = probeCanvas.getContext("2d", { willReadFrequently: true });
+          if (!ctx) return null;
+          ctx.clearRect(0, 0, 16, 16);
+          ctx.drawImage(videoEl, 0, 0, 16, 16);
+          const data = ctx.getImageData(0, 0, 16, 16).data;
+          let sum = 0;
+          let nonBlack = 0;
+          const pixels = 16 * 16;
+          for (let i = 0; i < data.length; i += 4) {
+            const y = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+            sum += y;
+            if (y > 8) nonBlack += 1;
+          }
+          return {
+            avgLuma: Math.round(sum / pixels),
+            nonBlackPct: Math.round((nonBlack / pixels) * 100)
+          };
+        } catch (_) {
+          return null;
+        }
+      }
+
+      function stopHostFramePump() {
+        if (frameDemandTimer) {
+          clearInterval(frameDemandTimer);
+          frameDemandTimer = null;
+        }
+      }
+
+      function startHostFramePump() {
+        if (role !== "HOST" || frameDemandTimer) return;
+        frameDemandTimer = setInterval(() => {
+          if (!ws || ws.readyState !== WebSocket.OPEN) return;
+          if (ws.bufferedAmount > 256000) return;
+          const vw = videoEl.videoWidth || 0;
+          const vh = videoEl.videoHeight || 0;
+          if (vw === 0 || vh === 0 || videoEl.readyState < 2) return;
+          try {
+            const targetW = Math.min(640, vw);
+            const targetH = Math.max(1, Math.round((vh * targetW) / vw));
+            if (!hostSendCanvas) hostSendCanvas = document.createElement("canvas");
+            if (hostSendCanvas.width !== targetW || hostSendCanvas.height !== targetH) {
+              hostSendCanvas.width = targetW;
+              hostSendCanvas.height = targetH;
+            }
+            const ctx = hostSendCanvas.getContext("2d");
+            if (!ctx) return;
+            ctx.drawImage(videoEl, 0, 0, targetW, targetH);
+            let dataUrl = hostSendCanvas.toDataURL("image/webp", 0.62);
+            if (!dataUrl.startsWith("data:image/webp;base64,")) {
+              dataUrl = hostSendCanvas.toDataURL("image/jpeg", 0.62);
+            }
+            if (dataUrl.length <= 220000) {
+              ws.send(JSON.stringify({ type: "LIVE_FRAME", streamId, dataUrl }));
+            }
+          } catch (_) {}
+        }, 85);
+      }
+
+      const unmuteBtn = document.getElementById("unmute");
+      const overlayEl = document.getElementById("overlay");
+      const overlayMsgEl = document.getElementById("overlayMsg");
+      const playBtn = document.getElementById("playBtn");
+      const switchCodecBtn = document.getElementById("switchCodecBtn");
+      const proto = location.protocol === "https:" ? "wss:" : "ws:";
+      const wsUrl = proto + "//" + location.host + "/ws/live";
+      let rtcCfg = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }, { urls: "stun:stun1.l.google.com:19302" }] };
+      let lastErr = "";
+
+      let ws = null;
+      let myClientId = null;
+      let hostClientId = null;
+      let localStream = null;
+      let remoteStream = new MediaStream();
+      const peers = new Map();
+      const pendingIce = new Map();
+
+      function setOverlay(msg) {
+        if (role === "HOST" || renderMode === "frame") { overlayEl.style.display = "none"; return; }
+        if (!msg) { overlayEl.style.display = "none"; return; }
+        overlayMsgEl.textContent = msg;
+        switchCodecBtn.textContent = renderMode === "frame" ? "Use WebRTC" : "Compat Video (WebP)";
+        overlayEl.style.display = "flex";
+      }
+
+      playBtn.onclick = () => {
+        videoEl.muted = false;
+        videoEl.play().then(() => {
+          unmuteBtn.style.display = "none";
+          if (videoEl.videoWidth > 0 || renderMode === "frame") setOverlay("");
+        }).catch(() => {
+          videoEl.muted = true;
+          videoEl.play().catch(() => {});
+        });
+      };
+
+      switchCodecBtn.onclick = () => {
+        setFrameMode(renderMode !== "frame");
+      };
+
+      function sendTelemetry(payload) {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          try { ws.send(JSON.stringify({ type: "TELEMETRY", streamId, payload })); } catch (_) {}
+        }
+      }
+
+      function setStatus(txt) {
+        statusEl.textContent = txt;
+        postNative({ type: "STATUS", text: txt });
+      }
+      function postNative(payload) {
+        if (window.AndroidLiveBridge && typeof window.AndroidLiveBridge.onEvent === "function") {
+          try { window.AndroidLiveBridge.onEvent(JSON.stringify(payload)); } catch (_) {}
+        }
+        try { window.parent.postMessage(payload, "*"); } catch (_) {}
+      }
+
+      async function flushIce(peerId, pc) {
+        const queue = pendingIce.get(peerId);
+        if (!queue || !queue.length) return;
+        pendingIce.delete(peerId);
+        for (const cand of queue) {
+          try {
+            await pc.addIceCandidate(new RTCIceCandidate(cand));
+          } catch (err) {
+            console.warn("addIceCandidate failed:", err);
+          }
+        }
+      }
+
+      function tryPlay() {
+        videoEl.play().then(() => {
+          if (role === "VIEWER" && videoEl.muted) {
+            unmuteBtn.style.display = "block";
+          }
+        }).catch(() => {
+          videoEl.muted = true;
+          videoEl.play().catch(() => {});
+          if (role === "VIEWER") unmuteBtn.style.display = "block";
+        });
+      }
+
+      unmuteBtn.onclick = () => {
+        videoEl.muted = false;
+        videoEl.play().catch(() => {});
+        unmuteBtn.style.display = "none";
+      };
+
+      function preferCompatibleVideoCodecs(pc, isHost, mode) {
+        try {
+          const capSource = isHost
+            ? (typeof RTCRtpSender !== "undefined" && RTCRtpSender.getCapabilities ? RTCRtpSender : RTCRtpReceiver)
+            : (typeof RTCRtpReceiver !== "undefined" && RTCRtpReceiver.getCapabilities ? RTCRtpReceiver : RTCRtpSender);
+          if (!capSource || typeof capSource.getCapabilities !== "function") return;
+          const caps = capSource.getCapabilities("video");
+          if (!caps || !caps.codecs) return;
+          const vp9 = caps.codecs.filter((c) => c.mimeType.toLowerCase() === "video/vp9");
+          const h264 = caps.codecs.filter((c) => c.mimeType.toLowerCase() === "video/h264");
+          const vp8 = caps.codecs.filter((c) => c.mimeType.toLowerCase() === "video/vp8");
+          const rest = caps.codecs.filter((c) => !["video/h264", "video/vp8", "video/vp9", "video/av1"].includes(c.mimeType.toLowerCase()));
+          let preferred;
+          if (mode === "vp9") preferred = vp9.concat(h264, vp8, rest);
+          else if (mode === "h264") preferred = h264.concat(vp9, vp8, rest);
+          else if (mode === "vp8") preferred = vp8.concat(vp9, h264, rest);
+          else preferred = vp9.concat(vp8, h264, rest);
+          if (!preferred.length) return;
+          pc.getTransceivers().forEach((tr) => {
+            const kind = (tr.sender && tr.sender.track && tr.sender.track.kind) || (tr.receiver && tr.receiver.track && tr.receiver.track.kind);
+            if (kind === "video" && typeof tr.setCodecPreferences === "function") {
+              tr.setCodecPreferences(preferred);
+            }
+          });
+        } catch (err) {
+          console.warn("preferCompatibleVideoCodecs failed:", err);
+        }
+      }
+
+      setInterval(async () => {
+        const pc = peers.values().next().value;
+        const activeStream = role === "HOST" ? localStream : remoteStream;
+        const vTracks = activeStream ? activeStream.getVideoTracks() : [];
+        const aTracks = activeStream ? activeStream.getAudioTracks() : [];
+        const vc = vTracks.length;
+        const ac = aTracks.length;
+        const vTrackState = vTracks[0] ? vTracks[0].readyState : "none";
+        const videoWidth = videoEl.videoWidth || 0;
+        const videoHeight = videoEl.videoHeight || 0;
+        const paused = !!videoEl.paused;
+        const muted = !!videoEl.muted;
+        const readyState = videoEl.readyState || 0;
+        const videoError = videoEl.error ? (videoEl.error.code + ":" + (videoEl.error.message || "")) : "";
+        lastLuma = sampleLuma();
+
+        if (!pc) {
+          if (role === "VIEWER" && renderMode !== "frame") setOverlay("Waiting for host broadcast…");
+          sendTelemetry({ vTracks: vc, aTracks: ac, vTrackState, videoWidth, videoHeight, paused, muted, readyState, codecMode, renderMode, frameRx: frameRxCount, avgLuma: lastLuma ? lastLuma.avgLuma : null, nonBlackPct: lastLuma ? lastLuma.nonBlackPct : null, err: videoError || lastErr, ua: (navigator.userAgent || "").slice(0, 80) });
+          return;
+        }
+        try {
+          const stats = await pc.getStats();
+          let w = 0, h = 0, frames = 0, fps = 0, vBytes = 0, aBytes = 0, codec = "", pair = "";
+          const cm = new Map();
+          const candMap = new Map();
+          stats.forEach((s) => {
+            if (s.type === "codec" && s.mimeType) cm.set(s.id, s.mimeType.replace(/^(video|audio)\//, ""));
+            if (s.type === "local-candidate" || s.type === "remote-candidate") candMap.set(s.id, s.candidateType || "?");
+          });
+          stats.forEach((s) => {
+            if (s.type === "candidate-pair" && (s.selected || s.nominated) && s.state === "succeeded") {
+              pair = (candMap.get(s.localCandidateId) || "?") + "->" + (candMap.get(s.remoteCandidateId) || "?");
+            }
+            if ((s.type === "inbound-rtp" || s.type === "outbound-rtp") && s.kind === "video") {
+              if (role === "HOST" && s.type !== "outbound-rtp") return;
+              if (role === "VIEWER" && s.type !== "inbound-rtp") return;
+              w = s.frameWidth || w;
+              h = s.frameHeight || h;
+              fps = Math.round(s.framesPerSecond || 0);
+              frames = s.framesDecoded != null ? s.framesDecoded : (s.framesEncoded || 0);
+              vBytes = s.bytesReceived != null ? s.bytesReceived : (s.bytesSent || vBytes);
+              codec = cm.get(s.codecId) || codec;
+            }
+            if ((s.type === "inbound-rtp" || s.type === "outbound-rtp") && s.kind === "audio") {
+              if (role === "HOST" && s.type !== "outbound-rtp") return;
+              if (role === "VIEWER" && s.type !== "inbound-rtp") return;
+              aBytes = s.bytesReceived != null ? s.bytesReceived : (s.bytesSent || aBytes);
+            }
+          });
+          const vKB = Math.round(vBytes / 1024);
+          const aKB = Math.round(aBytes / 1024);
+          const iceState = pc.iceConnectionState || "";
+          const connState = pc.connectionState || "";
+          const lumaStr = lastLuma ? (" luma:" + lastLuma.nonBlackPct + "%") : "";
+          setStatus(((role === "HOST" ? "BROADCAST" : "LIVE") + " • V:" + vc + " A:" + ac + " " + w + "x" + h + " " + fps + "fps " + frames + "f " + vKB + "KB " + codec + " " + renderMode + " wf:" + frameRxCount + lumaStr + " " + iceState).replace(/\s+/g, " ").trim());
+
+          // Auto-recovery on UNISOC/broken WebView hardware decoders
+          if (role === "VIEWER" && renderMode !== "frame") {
+            const isBlackDecoded = frames >= 10 && videoWidth > 0 && lastLuma && lastLuma.nonBlackPct < 1;
+            const isStuckDecode = vKB > 150 && frames === 0;
+            if (isBlackDecoded || isStuckDecode) {
+              blackTickCount += 1;
+              if (blackTickCount === 1 && !triedVp9 && codecMode !== "vp9") {
+                triedVp9 = true;
+                codecMode = "vp9";
+                if (ws && ws.readyState === WebSocket.OPEN) {
+                  ws.send(JSON.stringify({ type: "REQUEST_OFFER", streamId, preferredCodec: "vp9" }));
+                }
+              } else if (blackTickCount >= 2) {
+                console.warn("Auto-enabling LIVE_FRAME WebP fallback (nonBlackPct=" + (lastLuma ? lastLuma.nonBlackPct : "?") + ", frames=" + frames + ")");
+                setFrameMode(true);
+              }
+            } else if (lastLuma && lastLuma.nonBlackPct >= 1) {
+              blackTickCount = 0;
+            }
+          }
+
+          if (role === "VIEWER" && renderMode !== "frame") {
+            if (iceState === "checking" || iceState === "new") setOverlay("Connecting ICE (" + iceState + ")…");
+            else if (iceState === "failed" || iceState === "disconnected") setOverlay("Connection " + iceState + " — switching to Compat mode…");
+            else if (vc === 0 && ac > 0) setOverlay("Audio only (" + aKB + "KB) — host sent 0 video tracks.");
+            else if (vKB === 0 && aKB > 0) setOverlay("Audio flowing (" + aKB + "KB), waiting for video…");
+            else if (vKB > 0 && frames === 0) setOverlay("Receiving " + (codec || "video") + " (" + vKB + "KB) — switching renderer…");
+            else if (frames > 0 && videoWidth === 0) setOverlay("Decoded " + frames + "f (" + codec + ") — waiting for paint…");
+            else if (paused && videoWidth > 0) setOverlay("Video paused — tap to play.");
+            else if (videoWidth > 0 && !paused) setOverlay("");
+          } else if (renderMode === "frame") {
+            setOverlay("");
+          }
+
+          sendTelemetry({
+            ice: iceState, conn: connState, pair, vTracks: vc, aTracks: ac, vTrackState, codec, codecMode, renderMode,
+            w, h, fps, frames, frameRx: frameRxCount, vKB, aKB, videoWidth, videoHeight, paused, muted, readyState,
+            avgLuma: lastLuma ? lastLuma.avgLuma : null,
+            nonBlackPct: lastLuma ? lastLuma.nonBlackPct : null,
+            err: videoError || lastErr,
+            ua: (navigator.userAgent || "").slice(0, 80)
+          });
+        } catch (err) {
+          lastErr = err && err.message ? err.message : String(err);
+        }
+      }, 2000);
+
+      async function createPeer(peerId, isOfferer, preferredCodec) {
+        const mode = preferredCodec || codecMode;
+        const old = peers.get(peerId);
+        if (old) old.close();
+        pendingIce.delete(peerId);
+        const pc = new RTCPeerConnection(rtcCfg);
+        peers.set(peerId, pc);
+
+        pc.onicecandidate = (evt) => {
+          if (evt.candidate && ws && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: "ICE", streamId, targetClientId: peerId, candidate: evt.candidate }));
+          }
+        };
+
+        pc.ontrack = (evt) => {
+          if (role !== "VIEWER") return;
+          remoteStream.getTracks()
+            .filter((t) => t.kind === evt.track.kind && t.id !== evt.track.id)
+            .forEach((oldTrack) => remoteStream.removeTrack(oldTrack));
+          if (!remoteStream.getTracks().some((t) => t.id === evt.track.id)) {
+            remoteStream.addTrack(evt.track);
+          }
+          evt.track.onended = () => { remoteStream.removeTrack(evt.track); };
+          if (videoEl.srcObject !== remoteStream) {
+            videoEl.srcObject = remoteStream;
+          }
+          videoEl.onloadedmetadata = tryPlay;
+          evt.track.onunmute = tryPlay;
+          tryPlay();
+          setStatus("LIVE");
+        };
+
+        pc.onconnectionstatechange = () => {
+          if (pc.connectionState === "connected") setStatus(role === "HOST" ? "BROADCASTING" : "LIVE");
+          if (pc.connectionState === "failed" || pc.connectionState === "closed") {
+            peers.delete(peerId);
+            pendingIce.delete(peerId);
+            if (role === "VIEWER" && peers.size === 0) {
+              remoteStream.getTracks().forEach((t) => {
+                if (t.readyState === "ended") remoteStream.removeTrack(t);
+              });
+            }
+          }
+        };
+
+        if (role === "HOST" && localStream) {
+          localStream.getTracks().forEach((t) => pc.addTrack(t, localStream));
+          preferCompatibleVideoCodecs(pc, true, mode);
+        }
+
+        if (isOfferer) {
+          const offer = await pc.createOffer({ offerToReceiveAudio: false, offerToReceiveVideo: false });
+          await pc.setLocalDescription(offer);
+          ws.send(JSON.stringify({ type: "OFFER", streamId, targetClientId: peerId, sdp: pc.localDescription }));
+        }
+        return pc;
+      }
+
+      async function acquireHostMedia() {
+        const attempts = [
+          { video: { facingMode: "user" }, audio: true },
+          { video: true, audio: true },
+          { audio: true }
+        ];
+        let errOut = null;
+        for (const constraints of attempts) {
+          try {
+            return await navigator.mediaDevices.getUserMedia(constraints);
+          } catch (err) {
+            errOut = err;
+          }
+        }
+        throw errOut || new Error("Camera/Mic unavailable");
+      }
+
+      async function init() {
+        if (!streamId) { setStatus("Missing streamId"); return; }
+
+        try {
+          const r = await fetch("/api/live/ice-config");
+          if (r.ok) {
+            const j = await r.json();
+            if (Array.isArray(j.iceServers) && j.iceServers.length) rtcCfg = { iceServers: j.iceServers };
+          }
+        } catch (_) {}
+
+        if (role === "HOST") {
+          try {
+            localStream = await acquireHostMedia();
+            videoEl.srcObject = localStream;
+            videoEl.muted = true;
+            videoEl.style.transform = "scaleX(-1)";
+            tryPlay();
+            if (localStream.getVideoTracks().length === 0) {
+              setStatus("Audio only (no camera)");
+              postNative({ type: "ERROR", message: "Camera unavailable — broadcasting audio only." });
+            } else {
+              setStatus("BROADCASTING");
+            }
+          } catch (err) {
+            setStatus("Camera/Mic blocked: " + err.message);
+            postNative({ type: "ERROR", message: err.message });
+          }
+        } else {
+          setStatus("Waiting for Host…");
+        }
+
+        ws = new WebSocket(wsUrl);
+        ws.onopen = () => {
+          ws.send(JSON.stringify({ type: "JOIN_STREAM", streamId, role, godname, preferredCodec: codecMode }));
+          if (renderMode === "frame" && role === "VIEWER") {
+            ws.send(JSON.stringify({ type: "SET_FRAME_MODE", streamId, enabled: true }));
+          }
+        };
+        ws.onmessage = async (evt) => {
+          let data;
+          try { data = JSON.parse(evt.data); } catch (_) { return; }
+
+          try {
+            if (data.type === "LIVE_FRAME" && role === "VIEWER") {
+              if (renderMode !== "frame") applyRenderMode("frame");
+              frameRxCount += 1;
+              frameImgEl.src = data.dataUrl;
+              return;
+            }
+            if (data.type === "FRAME_MODE_DEMAND" && role === "HOST") {
+              if (data.active) startHostFramePump();
+              else stopHostFramePump();
+              return;
+            }
+            if (data.type === "ROOM_STATE") {
+              myClientId = data.clientId;
+              hostClientId = data.hostClientId;
+              postNative({ type: "VIEWER_COUNT", viewerCount: data.viewerCount });
+              if (role === "HOST" && Array.isArray(data.viewerIds)) {
+                const vcMap = data.viewerCodecs || {};
+                for (const vid of data.viewerIds) await createPeer(vid, true, vcMap[vid] || codecMode);
+              }
+            } else if (data.type === "VIEWER_JOINED" && role === "HOST") {
+              postNative({ type: "VIEWER_COUNT", viewerCount: data.viewerCount });
+              const pref = ["vp8", "h264", "vp9", "auto"].includes(data.preferredCodec) ? data.preferredCodec : codecMode;
+              await createPeer(data.clientId, true, pref);
+            } else if (data.type === "VIEWER_LEFT") {
+              const pc = peers.get(data.clientId);
+              if (pc) { pc.close(); peers.delete(data.clientId); }
+              pendingIce.delete(data.clientId);
+              postNative({ type: "VIEWER_COUNT", viewerCount: data.viewerCount });
+            } else if (data.type === "VIEWER_COUNT") {
+              postNative({ type: "VIEWER_COUNT", viewerCount: data.viewerCount });
+            } else if (data.type === "OFFER" && role === "VIEWER") {
+              hostClientId = data.fromClientId;
+              const pc = await createPeer(data.fromClientId, false, codecMode);
+              await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
+              preferCompatibleVideoCodecs(pc, false, codecMode);
+              await flushIce(data.fromClientId, pc);
+              const answer = await pc.createAnswer();
+              await pc.setLocalDescription(answer);
+              ws.send(JSON.stringify({ type: "ANSWER", streamId, targetClientId: data.fromClientId, sdp: pc.localDescription }));
+            } else if (data.type === "REQUEST_OFFER" && role === "HOST" && data.fromClientId) {
+              const pref = ["vp8", "h264", "vp9", "auto"].includes(data.preferredCodec) ? data.preferredCodec : codecMode;
+              await createPeer(data.fromClientId, true, pref);
+            } else if (data.type === "ANSWER" && role === "HOST") {
+              const pc = peers.get(data.fromClientId);
+              if (pc) {
+                await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
+                await flushIce(data.fromClientId, pc);
+              }
+            } else if (data.type === "ICE") {
+              const pc = peers.get(data.fromClientId);
+              if (pc && data.candidate) {
+                if (!pc.remoteDescription) {
+                  const list = pendingIce.get(data.fromClientId) || [];
+                  list.push(data.candidate);
+                  pendingIce.set(data.fromClientId, list);
+                } else {
+                  try { await pc.addIceCandidate(new RTCIceCandidate(data.candidate)); } catch (err) { console.warn("ICE error:", err); }
+                }
+              } else if (!pc && data.candidate && data.fromClientId) {
+                const list = pendingIce.get(data.fromClientId) || [];
+                list.push(data.candidate);
+                pendingIce.set(data.fromClientId, list);
+              }
+            } else if (data.type === "STREAM_ENDED") {
+              stopHostFramePump();
+              setStatus("Stream Ended");
+              postNative({ type: "STREAM_ENDED" });
+              pendingIce.clear();
+              peers.forEach((pc) => pc.close());
+              peers.clear();
+              remoteStream.getTracks().forEach((t) => remoteStream.removeTrack(t));
+            } else if (["CHAT", "INTERACT"].includes(data.type)) {
+              postNative(data);
+            }
+          } catch (err) {
+            const msg = err && err.message ? err.message : String(err);
+            console.warn("Live bridge signaling error:", err);
+            setStatus("Signal error: " + msg);
+            postNative({ type: "ERROR", message: msg });
+          }
+        };
+        ws.onclose = () => { stopHostFramePump(); setStatus("Disconnected"); };
+      }
+
+      window.__liveSend = function (obj) {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify(Object.assign({ streamId }, obj)));
+        }
+      };
+      window.__toggleMic = function (on) {
+        if (localStream) localStream.getAudioTracks().forEach((t) => t.enabled = on);
+      };
+      window.__toggleCam = function (on) {
+        if (localStream) localStream.getVideoTracks().forEach((t) => t.enabled = on);
+      };
+      window.__setFitMode = function (mode) {
+        fitMode = mode === "contain" ? "contain" : "cover";
+        videoEl.style.objectFit = fitMode;
+        frameImgEl.style.objectFit = fitMode;
+      };
+      window.__switchCodec = function (mode) {
+        codecMode = ["vp8", "h264", "vp9", "auto"].includes(mode) ? mode : "vp9";
+        blackTickCount = 0;
+        if (renderMode === "frame") setFrameMode(false);
+        if (ws && ws.readyState === WebSocket.OPEN && role === "VIEWER") {
+          ws.send(JSON.stringify({ type: "REQUEST_OFFER", streamId, preferredCodec: codecMode }));
+        }
+      };
+      window.__toggleCanvasFallback = function (on) {
+        applyRenderMode(on ? "canvas" : "video");
+      };
+      window.__setFrameMode = function (on) {
+        setFrameMode(on);
+      };
+      window.__setRenderMode = function (mode) {
+        if (mode === "frame") setFrameMode(true);
+        else {
+          if (renderMode === "frame") setFrameMode(false);
+          applyRenderMode(mode === "canvas" ? "canvas" : "video");
+        }
+      };
+      window.__probeCodecs = function () {
+        try {
+          const caps = RTCRtpReceiver.getCapabilities && RTCRtpReceiver.getCapabilities("video");
+          return caps && caps.codecs ? Array.from(new Set(caps.codecs.map((c) => c.mimeType))) : [];
+        } catch (_) { return []; }
+      };
+
+      init();
+    })();
+  </script>
+</body>
+</html>

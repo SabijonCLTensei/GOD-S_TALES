@@ -56,8 +56,15 @@ router.post("/gift", requireAuth, async (req, res) => {
 
       const policy = await getPolicy("OD-06_GIFT_10X_LIMITS", client);
       const multiplier = Number(policy.multiplier ?? 10);
+      const minSpend = Number(policy.min_spend ?? 1);
       const maxPerTx = Number(policy.max_per_tx ?? 100);
       const dailyCap = Number(policy.daily_spend_cap ?? 500);
+
+      if (spend < minSpend) {
+        const err = new Error(`Minimum single gift spend is ${minSpend} DP.`);
+        err.status = 400;
+        throw err;
+      }
 
       if (spend > maxPerTx) {
         const err = new Error(`Maximum single gift spend is ${maxPerTx} DP (delivers ${maxPerTx * multiplier} DP).`);
@@ -138,6 +145,20 @@ router.post("/gift", requireAuth, async (req, res) => {
       transaction: txRecord
     });
   } catch (err) {
+    if (err.code === "23505" && req.body?.idempotency_key) {
+      const existing = await pool.query(
+        "SELECT * FROM dp_transaction WHERE idempotency_key = $1",
+        [req.body.idempotency_key]
+      );
+      if (existing.rows.length > 0) {
+        const txRecord = existing.rows[0];
+        return res.status(200).json({
+          message: `Gift already processed: -${txRecord.sender_debit} DP from your balance, +${txRecord.recipient_credit} DP to recipient (${txRecord.newly_issued_amount} DP newly issued).`,
+          transaction: txRecord,
+          idempotent_replay: true
+        });
+      }
+    }
     return res.status(err.status || 500).json({ error: err.message || "Failed to send DP gift." });
   }
 });

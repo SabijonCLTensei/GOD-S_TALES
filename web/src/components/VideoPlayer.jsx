@@ -133,8 +133,9 @@ export default function VideoPlayer({
       src={resolvedUrl}
       style={{
         width: "100%",
-        maxHeight: variant === "feed" ? 400 : "100%",
-        height: variant === "theater" ? "100%" : undefined,
+        maxHeight: variant === "feed" ? "75vh" : "100%",
+        height: variant === "theater" ? "100%" : "auto",
+        objectFit: "contain",
         borderRadius: 12,
         background: "#000",
         display: "block"

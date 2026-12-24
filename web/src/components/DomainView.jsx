@@ -2,9 +2,19 @@ import React, { useState } from "react";
 import { Bookmark, ExternalLink, Image as ImageIcon, X } from "lucide-react";
 import { api, resolveMediaUrl } from "../api";
 import MediaUploadPicker from "./MediaUploadPicker";
+import DeveloperServerCard from "./DeveloperServerCard";
 import { getAuraBannerStyle, getConceptGradient, getInitials } from "../utils/cosmicArt";
 
-export default function DomainView({ dashboard, bookmarks = [], onRefresh, onOpenWorld, onOpenGames, notify }) {
+export default function DomainView({
+  dashboard,
+  bookmarks = [],
+  instagramMode = false,
+  onToggleInstagramMode = null,
+  onRefresh,
+  onOpenWorld,
+  onOpenGames,
+  notify
+}) {
   const god = dashboard.god;
   const policies = dashboard.policies || {};
   const renamePolicy = policies["OD-05_DOMAIN_RENAME"] || { free_edits: 1, dp_cost: 500, alt_angel_threshold: 50 };
@@ -271,6 +281,36 @@ export default function DomainView({ dashboard, bookmarks = [], onRefresh, onOpe
           </div>
         )}
       </div>
+
+      {/* DISPLAY MODE SETTINGS */}
+      {onToggleInstagramMode && (
+        <div className="card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "1rem" }}>
+          <div>
+            <h3 style={{ margin: "0 0 0.2rem" }}>Instagram-Style Mode (Gram View)</h3>
+            <div style={{ fontSize: "0.84rem", color: "var(--text-muted)" }}>
+              Toggle ON for 24h Stories, 4:5 carousel feed, 3-column Explore grid, and Instagram layout across GOD'S TALES.
+            </div>
+          </div>
+          <button
+            type="button"
+            className={`btn btn-pill ${instagramMode ? "btn-primary" : ""}`}
+            onClick={onToggleInstagramMode}
+            style={{ minWidth: 88, fontWeight: 700 }}
+          >
+            {instagramMode ? "ON" : "OFF"}
+          </button>
+        </div>
+      )}
+
+      {/* DEVELOPER SERVER LINK SETTINGS */}
+      <DeveloperServerCard
+        notify={notify}
+        onApplied={(_url, ok) => {
+          if (ok && onRefresh) {
+            Promise.resolve(onRefresh()).catch(() => {});
+          }
+        }}
+      />
 
       {/* PRIVACY, AVATAR & COVER SETTINGS */}
       <form onSubmit={handleSaveProfile} className="card">

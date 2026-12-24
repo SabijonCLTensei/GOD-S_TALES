@@ -21,7 +21,9 @@ data class GodAccount(
     val status: String = "ACTIVE",
     @SerializedName("allow_pm_from") val allowPmFrom: String = "EVERYONE",
     @SerializedName("profile_visibility") val profileVisibility: String = "PUBLIC",
-    @SerializedName("recommendation_reason") val recommendationReason: String = ""
+    @SerializedName("recommendation_reason") val recommendationReason: String = "",
+    @SerializedName("is_online") val isOnline: Boolean = false,
+    @SerializedName("last_seen_at") val lastSeenAt: String? = null
 ) {
     val resolvedConcept: String get() = primaryConceptName.ifBlank { primaryConcept }
 }
@@ -186,7 +188,8 @@ data class HeavenlyPostItem(
     @SerializedName("reaction_counts") val reactionCounts: Map<String, Int> = emptyMap(),
     @SerializedName("echo_preview") val echoPreview: EchoPreviewItem? = null,
     @SerializedName("recommendation_reason") val recommendationReason: String = "",
-    @SerializedName("created_at") val createdAt: String = ""
+    @SerializedName("created_at") val createdAt: String = "",
+    @SerializedName("carousel_urls") val carouselUrls: List<String> = emptyList()
 )
 
 data class FypTaleItem(
@@ -348,8 +351,20 @@ data class GodProfileRelationship(
     @SerializedName("is_blocked") val isBlocked: Boolean = false
 )
 
+data class ActiveLiveStreamInfo(
+    @SerializedName("stream_id") val streamId: String = "",
+    val title: String = "",
+    val status: String = "LIVE",
+    @SerializedName("viewer_count") val viewerCount: Int = 0,
+    @SerializedName("likes_count") val likesCount: Int = 0,
+    @SerializedName("started_at") val startedAt: String = "",
+    @SerializedName("host_god_id") val hostGodId: String = "",
+    @SerializedName("host_godname") val hostGodname: String = ""
+)
+
 data class GodProfileResponse(
     val god: GodAccount,
+    @SerializedName("active_live_stream") val activeLiveStream: ActiveLiveStreamInfo? = null,
     val concepts: List<ConceptItem> = emptyList(),
     @SerializedName("angel_contributed_concepts") val angelContributedConcepts: List<Map<String, Any>> = emptyList(),
     val worlds: List<WorldItem> = emptyList(),

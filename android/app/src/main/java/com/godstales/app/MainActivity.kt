@@ -12,6 +12,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import com.godstales.app.data.UniverseRepository
+import com.godstales.app.network.ApiClient
 import com.godstales.app.ui.screens.LoginOrRegisterScreen
 import com.godstales.app.ui.screens.UniverseHomeScaffold
 import com.godstales.app.ui.theme.GodsTalesTheme
@@ -19,6 +20,7 @@ import com.godstales.app.ui.theme.GodsTalesTheme
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ApiClient.init(applicationContext)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.BLACK),
             navigationBarStyle = SystemBarStyle.dark(Color.BLACK)

@@ -1,0 +1,17 @@
+services:
+  mediamtx:
+    image: bluenviron/mediamtx:latest
+    container_name: gods_tales_mediamtx
+    restart: unless-stopped
+    ports:
+      - "1935:1935"   # RTMP ingest (OBS Studio)
+      - "8888:8888"   # HLS playback
+      - "8889:8889"   # WebRTC WHIP / WHEP
+      - "8189:8189/udp"
+    environment:
+      MTX_PROTOCOLS: tcp,udp
+      MTX_WEBRTC: "yes"
+      MTX_WEBRTCALLOWORIGIN: "*"
+      MTX_HLS: "yes"
+      MTX_HLSALLOWORIGIN: "*"
+      MTX_RTMP: "yes"

@@ -31,13 +31,19 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.godstales.app.data.UniverseRepository
@@ -171,6 +177,7 @@ fun CosmicAvatar(
     }
 }
 
+@androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 fun ExoVideoPlayer(
     url: String,
@@ -178,9 +185,11 @@ fun ExoVideoPlayer(
     autoPlay: Boolean = false,
     muted: Boolean = false,
     useController: Boolean = true,
+    preserveAspectRatio: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val resolved = remember(url) { ApiClient.resolveMediaUrl(url) }
 
     if (!isPlayableVideoUrl(resolved)) {
@@ -208,11 +217,28 @@ fun ExoVideoPlayer(
         return
     }
 
+    var videoAspect by remember(resolved) { mutableStateOf<Float?>(null) }
+
     val player = remember(resolved) {
         ExoPlayer.Builder(context).build().apply {
             setMediaItem(MediaItem.fromUri(resolved))
             repeatMode = Player.REPEAT_MODE_ONE
             prepare()
+        }
+    }
+
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    val par = if (videoSize.pixelWidthHeightRatio > 0f) videoSize.pixelWidthHeightRatio else 1f
+                    videoAspect = (videoSize.width * par) / videoSize.height
+                }
+            }
+        }
+        player.addListener(listener)
+        onDispose {
+            player.removeListener(listener)
         }
     }
 
@@ -225,10 +251,30 @@ fun ExoVideoPlayer(
         player.volume = if (muted) 0f else 1f
     }
 
+    DisposableEffect(lifecycleOwner, player, autoPlay) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> player.pause()
+                Lifecycle.Event.ON_RESUME -> if (autoPlay) player.playWhenReady = true
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
     DisposableEffect(player) {
         onDispose {
             player.release()
         }
+    }
+
+    val sizedModifier = if (preserveAspectRatio && videoAspect != null) {
+        modifier.aspectRatio(videoAspect!!.coerceIn(0.45f, 2.4f))
+    } else {
+        modifier
     }
 
     AndroidView(
@@ -236,6 +282,7 @@ fun ExoVideoPlayer(
             PlayerView(ctx).apply {
                 this.player = player
                 this.useController = useController
+                this.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                 layoutParams = FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
@@ -245,8 +292,9 @@ fun ExoVideoPlayer(
         update = { view ->
             view.player = player
             view.useController = useController
+            view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
         },
-        modifier = modifier.clip(RoundedCornerShape(TuxRadius.md)).background(TuxColors.CanvasBlack)
+        modifier = sizedModifier.clip(RoundedCornerShape(TuxRadius.md)).background(TuxColors.CanvasBlack)
     )
 }
 

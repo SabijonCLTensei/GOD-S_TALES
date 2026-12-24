@@ -25,6 +25,9 @@ class UniverseRepository {
     val highContrastMode = mutableStateOf(false)
     val immersiveMode = mutableStateOf(false)
     val developerDiagnostics = mutableStateOf(false)
+    val instagramMode = mutableStateOf(false)
+    val activeLiveStreams = mutableStateListOf<Map<String, Any>>()
+    val storyTrays = mutableStateListOf<Map<String, Any>>()
 
     val currentGod = mutableStateOf<GodAccount?>(null)
     val ownedConcepts = mutableStateListOf<String>()
@@ -208,6 +211,46 @@ class UniverseRepository {
             messages.clear()
             messages.addAll(it.messages)
         }
+        runCatching { ApiClient.service.getActiveLiveStreams() }.onSuccess { res ->
+            @Suppress("UNCHECKED_CAST")
+            val list = res["streams"] as? List<Map<String, Any>> ?: emptyList()
+            activeLiveStreams.clear()
+            activeLiveStreams.addAll(list)
+        }
+        runCatching { ApiClient.service.getStories() }.onSuccess { res ->
+            @Suppress("UNCHECKED_CAST")
+            val list = res["trays"] as? List<Map<String, Any>> ?: emptyList()
+            storyTrays.clear()
+            storyTrays.addAll(list)
+        }
+    }
+
+    suspend fun startLiveStream(title: String): Map<String, Any>? {
+        if (!isLiveMode.value) return null
+        return runCatching {
+            val res = ApiClient.service.startLiveStream(mapOf("title" to title))
+            @Suppress("UNCHECKED_CAST")
+            res["stream"] as? Map<String, Any>
+        }.getOrNull()
+    }
+
+    suspend fun endLiveStream(streamId: String) {
+        if (!isLiveMode.value) return
+        runCatching { ApiClient.service.endLiveStream(streamId) }
+        runCatching { refreshFypLive() }
+    }
+
+    suspend fun createStory(mediaType: String, mediaUrl: String, caption: String): String {
+        if (!isLiveMode.value) return "Story posted in Sandbox!"
+        return try {
+            val res = ApiClient.service.createStory(
+                mapOf("media_type" to mediaType, "media_url" to mediaUrl, "caption" to caption)
+            )
+            refreshFypLive()
+            res["message"]?.toString() ?: "Story posted for 24h!"
+        } catch (e: Exception) {
+            e.message ?: "Failed to post story"
+        }
     }
 
     suspend fun loadWorldLive(worldId: String) {
@@ -309,6 +352,83 @@ class UniverseRepository {
             "Liked Media (+0.1 DP to creator)!"
         } catch (e: Exception) {
             e.message ?: "Failed to like Media"
+        }
+    }
+
+    suspend fun executeDivineBundle(
+        feedType: String,
+        targetId: String,
+        worldId: String?,
+        authorGodId: String?,
+        authorLabel: String,
+        giftSpendDp: Double = 10.0
+    ): String {
+        if (!isLiveMode.value) return "Sandbox: Divine Bundle applied to $authorLabel."
+        val me = currentGod.value ?: return "Sign in required."
+        val completed = mutableListOf<String>()
+        val errors = mutableListOf<String>()
+
+        // 1. Like / React
+        try {
+            when (feedType) {
+                "HEAVENLY_POST" -> ApiClient.service.reactHeavenlyPost(targetId, mapOf("reaction_type" to "LIKE"))
+                "TALE" -> ApiClient.service.likeTale(worldId ?: error("Missing worldId"), targetId)
+                else -> ApiClient.service.likeMedia(worldId ?: error("Missing worldId"), targetId)
+            }
+            completed.add("Liked")
+        } catch (e: Exception) {
+            errors.add("Like failed: ${e.message}")
+        }
+
+        // 2. Self-author guard
+        val isSelf = authorGodId != null && authorGodId == me.id
+        if (isSelf) {
+            runCatching { refreshAllLive() }
+            return if (errors.isEmpty()) "Liked your own lore (self-gift & self-follow skipped)."
+            else errors.joinToString("; ")
+        }
+
+        // 3. 10:100 DP Blessing Gift (with idempotency key)
+        if (!authorGodId.isNullOrBlank()) {
+            try {
+                ApiClient.service.sendGift10x(
+                    mapOf(
+                        "recipient_god_id" to authorGodId,
+                        "spend_amount" to giftSpendDp,
+                        "idempotency_key" to "bundle-${me.id}-$targetId-${System.currentTimeMillis() / 5000}",
+                        "note" to "Android Divine Bundle Blessing"
+                    )
+                )
+                completed.add("10:100 DP sent")
+            } catch (e: Exception) {
+                errors.add("Gift failed: ${e.message}")
+            }
+
+            // 4. Follow as Angel (skip if already following)
+            if (!followingGodIds.contains(authorGodId)) {
+                try {
+                    ApiClient.service.followAngel(mapOf("target_god_id" to authorGodId))
+                    followingGodIds.add(authorGodId)
+                    completed.add("Followed")
+                } catch (e: Exception) {
+                    val msg = e.message.orEmpty()
+                    if (msg.contains("409") || msg.contains("already", ignoreCase = true)) {
+                        followingGodIds.add(authorGodId)
+                        completed.add("Already following")
+                    } else {
+                        errors.add("Follow failed: $msg")
+                    }
+                }
+            } else {
+                completed.add("Following")
+            }
+        }
+
+        runCatching { refreshAllLive() }
+        return if (errors.isEmpty()) {
+            "Divine Bundle → @$authorLabel: ${completed.joinToString(" · ")}"
+        } else {
+            "Partial Bundle (${completed.joinToString(" · ").ifBlank { "none" }}) — ${errors.joinToString("; ")}"
         }
     }
 

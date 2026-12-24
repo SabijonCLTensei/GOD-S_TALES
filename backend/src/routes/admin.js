@@ -108,6 +108,31 @@ router.post("/concepts/relations", requireAuth, requireAdmin, async (req, res) =
     if (!source_concept_id || !target_concept_id || source_concept_id === target_concept_id || secondary_input_id === target_concept_id) {
       return res.status(400).json({ error: "Valid distinct source and target concepts are required." });
     }
+    // Multi-hop cycle guard: ensure target cannot already reach source or secondary_input
+    const edgesRes = await pool.query("SELECT source_concept_id, secondary_input_id, target_concept_id FROM concept_relation");
+    const adj = new Map();
+    for (const e of edgesRes.rows) {
+      if (!adj.has(e.source_concept_id)) adj.set(e.source_concept_id, []);
+      adj.get(e.source_concept_id).push(e.target_concept_id);
+      if (e.secondary_input_id) {
+        if (!adj.has(e.secondary_input_id)) adj.set(e.secondary_input_id, []);
+        adj.get(e.secondary_input_id).push(e.target_concept_id);
+      }
+    }
+    const sources = new Set([source_concept_id, secondary_input_id].filter(Boolean));
+    const visited = new Set();
+    const stack = [target_concept_id];
+    while (stack.length > 0) {
+      const node = stack.pop();
+      if (sources.has(node)) {
+        return res.status(400).json({ error: "Cycle detected in concept lineage. Relation rejected." });
+      }
+      if (visited.has(node)) continue;
+      visited.add(node);
+      for (const next of adj.get(node) || []) {
+        stack.push(next);
+      }
+    }
     const ins = await pool.query(
       `INSERT INTO concept_relation (source_concept_id, target_concept_id, relation_type, secondary_input_id)
        VALUES ($1, $2, $3, $4) RETURNING *`,

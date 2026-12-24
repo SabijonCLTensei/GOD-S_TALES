@@ -3,21 +3,41 @@ import { X, Users, Heart, Send, ShieldAlert, Ban, Globe, Sparkles } from "lucide
 import { api, resolveMediaUrl } from "../api";
 import { formatRelativeTime, getAuraBannerStyle, getConceptGradient, getInitials } from "../utils/cosmicArt";
 
-export default function GodProfileModal({ godId, onClose, onOpenWorld, onRefreshDashboard, notify }) {
+export default function GodProfileModal({ godId, onClose, onOpenWorld, onWatchLive, onRefreshDashboard, notify }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [pmText, setPmText] = useState("");
   const [reportReason, setReportReason] = useState("");
   const [showReport, setShowReport] = useState(false);
 
+  const [activeStream, setActiveStream] = useState(null);
+
   const load = async () => {
     try {
       setError(null);
       const res = await api.getGodProfile(godId);
       setData(res);
+      if (res.active_live_stream) {
+        setActiveStream(res.active_live_stream);
+      } else {
+        const streamsRes = await api.getActiveLiveStreams().catch(() => ({ streams: [] }));
+        const found = (streamsRes.streams || []).find((s) => s.host_god_id === godId);
+        setActiveStream(found || null);
+      }
     } catch (err) {
       setError(err.message);
     }
+  };
+
+  const handleEnterLive = () => {
+    if (!activeStream || !data?.god) return;
+    const streamObj = {
+      ...activeStream,
+      host_god_id: activeStream.host_god_id || data.god.god_id,
+      host_godname: activeStream.host_godname || data.god.godname
+    };
+    onClose();
+    onWatchLive?.(streamObj);
   };
 
   useEffect(() => {
@@ -107,16 +127,67 @@ export default function GodProfileModal({ godId, onClose, onOpenWorld, onRefresh
         {error && <p style={{ color: "var(--rose)" }}>{error}</p>}
         {!data && !error && <p style={{ color: "var(--text-muted)" }}>Loading celestial profile...</p>}
 
+        {activeStream && (
+          <div className="card" style={{ background: "rgba(254, 44, 85, 0.15)", border: "1px solid var(--crimson)", padding: "0.85rem 1rem", marginBottom: "0.85rem", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
+              <div style={{ width: 12, height: 12, borderRadius: "999px", background: "var(--crimson)", boxShadow: "0 0 10px var(--crimson)" }} className="animate-icon-pulse" />
+              <div>
+                <strong>Streaming Live Right Now!</strong>
+                <div style={{ fontSize: "0.78rem", color: "var(--text-secondary)" }}>{activeStream.title} • {activeStream.viewer_count} watching</div>
+              </div>
+            </div>
+            <button
+              className="btn btn-primary btn-pill"
+              style={{ background: "var(--crimson)" }}
+              onClick={handleEnterLive}
+            >
+              🔴 Watch Live
+            </button>
+          </div>
+        )}
+
         {data && (
           <div>
             <div className="card" style={{ ...getAuraBannerStyle(data.god.aura_theme), padding: "1rem", marginBottom: "0.85rem" }}>
               {coverSrc && <img src={coverSrc} alt="Domain cover" className="domain-cover-banner" style={{ height: 120 }} />}
               <div style={{ display: "flex", gap: "0.85rem", alignItems: "center" }}>
-                <div className="avatar-orb" style={{ width: 58, height: 58, border: "2px solid var(--gold)", background: getConceptGradient(primaryConcept).background }}>
+                <div
+                  className="avatar-orb"
+                  onClick={activeStream ? handleEnterLive : undefined}
+                  title={activeStream ? "Tap to Watch Live" : undefined}
+                  style={{
+                    width: 58,
+                    height: 58,
+                    border: activeStream ? "2.5px solid #fe2c55" : "2px solid var(--gold)",
+                    boxShadow: activeStream ? "0 0 12px rgba(254,44,85,0.65)" : undefined,
+                    cursor: activeStream ? "pointer" : "default",
+                    background: getConceptGradient(primaryConcept).background,
+                    position: "relative"
+                  }}
+                >
                   {avatarSrc ? <img src={avatarSrc} alt={data.god.godname} className="avatar-img" /> : getInitials(data.god.godname)}
                 </div>
                 <div>
-                  <span className="badge badge-gold">DOMAIN: {data.god.domain_name}</span>
+                  <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap", alignItems: "center" }}>
+                    <span className="badge badge-gold">DOMAIN: {data.god.domain_name}</span>
+                    {activeStream ? (
+                      <span
+                        onClick={handleEnterLive}
+                        className="badge"
+                        style={{ background: "#fe2c55", color: "#fff", cursor: "pointer", fontWeight: 800 }}
+                      >
+                        ● LIVE
+                      </span>
+                    ) : data.god.is_online ? (
+                      <span className="badge" style={{ background: "rgba(16,185,129,0.22)", color: "#6ee7b7", border: "1px solid rgba(16,185,129,0.45)" }}>
+                        ● Online
+                      </span>
+                    ) : (
+                      <span className="badge" style={{ background: "rgba(148,163,184,0.16)", color: "#94a3b8" }}>
+                        ● Offline{data.god.last_seen_at ? ` • ${formatRelativeTime(data.god.last_seen_at)}` : ""}
+                      </span>
+                    )}
+                  </div>
                   <h2 style={{ margin: "0.3rem 0 0.15rem" }}>{data.god.godname}</h2>
                   <p style={{ color: "#cbd5e1", fontSize: "0.88rem", margin: 0 }}>{data.god.bio}</p>
                 </div>

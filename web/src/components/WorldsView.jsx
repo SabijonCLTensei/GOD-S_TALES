@@ -635,9 +635,9 @@ export default function WorldsView({ activeGod, dashboard, selectedWorldId, setS
                         >
                           <div className="media-thumb-box">
                             {isDirectVid ? (
-                              <video src={resolvedUrl} muted preload="metadata" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                              <video src={resolvedUrl} muted preload="metadata" style={{ width: "100%", height: "100%", objectFit: "contain", background: "#000" }} />
                             ) : (
-                              <img src={thumb} alt={m.title} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                              <img src={thumb} alt={m.title} style={{ width: "100%", height: "100%", objectFit: "contain", background: "#000" }} />
                             )}
                             <span className="badge badge-gold" style={{ position: "absolute", top: 8, left: 8 }}>{m.media_type}</span>
                           </div>

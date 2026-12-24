@@ -1,6 +1,28 @@
 const jwt = require("jsonwebtoken");
 
 const JWT_SECRET = process.env.JWT_SECRET || "change_this_divine_jwt_secret_in_production";
+const lastSeenByGodId = new Map(); // godId -> epoch ms
+
+function touchGodPresence(godId) {
+  if (!godId) return;
+  lastSeenByGodId.set(String(godId), Date.now());
+  if (lastSeenByGodId.size > 5000) {
+    const oldestKey = lastSeenByGodId.keys().next().value;
+    if (oldestKey) lastSeenByGodId.delete(oldestKey);
+  }
+}
+
+function isGodOnline(godId, windowMs = 120_000) {
+  if (!godId) return false;
+  const ts = lastSeenByGodId.get(String(godId));
+  return Boolean(ts && Date.now() - ts <= windowMs);
+}
+
+function getGodLastSeenAt(godId) {
+  if (!godId) return null;
+  const ts = lastSeenByGodId.get(String(godId));
+  return ts ? new Date(ts).toISOString() : null;
+}
 
 function signGodToken(god) {
   return jwt.sign(
@@ -23,6 +45,7 @@ function requireAuth(req, res, next) {
   }
   try {
     req.god = jwt.verify(token, JWT_SECRET);
+    touchGodPresence(req.god.god_id);
     return next();
   } catch (err) {
     return res.status(401).json({ error: "Invalid or expired divine session token." });
@@ -35,6 +58,7 @@ function optionalAuth(req, _res, next) {
   if (token) {
     try {
       req.god = jwt.verify(token, JWT_SECRET);
+      touchGodPresence(req.god.god_id);
     } catch (_) {}
   }
   return next();
@@ -78,4 +102,13 @@ function sanitizeAvatarDTO(row, requesterGodId = null) {
   };
 }
 
-module.exports = { signGodToken, requireAuth, optionalAuth, requireAdmin, sanitizeAvatarDTO };
+module.exports = {
+  signGodToken,
+  requireAuth,
+  optionalAuth,
+  requireAdmin,
+  sanitizeAvatarDTO,
+  touchGodPresence,
+  isGodOnline,
+  getGodLastSeenAt
+};

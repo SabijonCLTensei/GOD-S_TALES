@@ -120,6 +120,7 @@ router.get("/uploads/:filename", (req, res) => {
 
     res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
     res.setHeader("Accept-Ranges", "bytes");
+    res.setHeader("Cache-Control", "public, max-age=3600");
     res.setHeader("Content-Type", contentType);
 
     const range = req.headers.range;

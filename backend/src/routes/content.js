@@ -661,7 +661,7 @@ router.patch("/:worldId/convo/:messageId/idea", requireAuth, async (req, res) =>
     }
 
     const outcome = await withTransaction(async (client) => {
-      const actor = await resolveWorldActor(client, worldId, req.god.god_id, "can_publish_canon", true);
+      const actor = await resolveWorldActor(client, worldId, req.god.god_id, null, true);
       if (!actor.isCreator && !actor.canPublishCanon && !actor.isModerator) {
         const err = new Error("Only the World Creator or authorized Moderators can review Story Ideas.");
         err.status = 403;
