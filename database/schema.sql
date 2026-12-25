@@ -697,3 +697,61 @@ ALTER TABLE private_message ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN NOT NULL
 ALTER TABLE private_message ADD COLUMN IF NOT EXISTS reactions JSONB NOT NULL DEFAULT '{}'::jsonb;
 CREATE INDEX IF NOT EXISTS idx_private_message_pair ON private_message(sender_god_id, recipient_god_id, created_at DESC);
 
+-- 25. LIVE STREAM HEARTBEAT & LIFECYCLE STATES
+ALTER TABLE live_stream ADD COLUMN IF NOT EXISTS last_heartbeat_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+ALTER TABLE live_stream DROP CONSTRAINT IF EXISTS live_stream_status_check;
+ALTER TABLE live_stream ADD CONSTRAINT live_stream_status_check CHECK (status IN ('LIVE', 'CONNECTING', 'RECONNECTING', 'ENDED', 'FAILED'));
+
+-- 26. WHISPER 1-TO-1 VIDEO & AUDIO CALL SESSIONS (METADATA ONLY — NO MEDIA STORED)
+CREATE TABLE IF NOT EXISTS whisper_call (
+    call_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    caller_god_id UUID NOT NULL REFERENCES god(god_id) ON DELETE CASCADE,
+    recipient_god_id UUID NOT NULL REFERENCES god(god_id) ON DELETE CASCADE,
+    call_type VARCHAR(16) NOT NULL DEFAULT 'VIDEO' CHECK (call_type IN ('VIDEO', 'AUDIO')),
+    status VARCHAR(24) NOT NULL DEFAULT 'RINGING' CHECK (status IN ('RINGING', 'CONNECTING', 'ACTIVE', 'RECONNECTING', 'ENDED', 'MISSED', 'DECLINED', 'BUSY', 'FAILED')),
+    started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    answered_at TIMESTAMPTZ NULL,
+    ended_at TIMESTAMPTZ NULL,
+    duration_sec INT NOT NULL DEFAULT 0,
+    end_reason VARCHAR(40) NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_whisper_call_caller ON whisper_call(caller_god_id, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_whisper_call_recipient ON whisper_call(recipient_god_id, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_whisper_call_status ON whisper_call(status, started_at DESC);
+
+-- 27. REVOCABLE USER SESSIONS (FOR WEB HTTPONLY COOKIES & ANDROID KEYSTORE RESTORE)
+CREATE TABLE IF NOT EXISTS user_session (
+    session_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    god_id UUID NOT NULL REFERENCES god(god_id) ON DELETE CASCADE,
+    token_hash VARCHAR(64) NOT NULL UNIQUE,
+    platform VARCHAR(16) NOT NULL DEFAULT 'WEB' CHECK (platform IN ('WEB', 'ANDROID', 'API')),
+    device_label VARCHAR(120) NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_used_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    expires_at TIMESTAMPTZ NOT NULL,
+    revoked_at TIMESTAMPTZ NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_session_god ON user_session(god_id, revoked_at);
+
+-- 28. WORLDS FACEBOOK-GROUPS ENHANCEMENTS (CATEGORIES, ENTRY QUESTIONS, PINNED POSTS, BANS)
+ALTER TABLE world ADD COLUMN IF NOT EXISTS category VARCHAR(48) NOT NULL DEFAULT 'GENERAL';
+ALTER TABLE world ADD COLUMN IF NOT EXISTS entry_questions JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE convo_message ADD COLUMN IF NOT EXISTS is_pinned BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE convo_message ADD COLUMN IF NOT EXISTS is_announcement BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE convo_message ADD COLUMN IF NOT EXISTS media_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE convo_message ADD COLUMN IF NOT EXISTS media_type VARCHAR(16) NOT NULL DEFAULT '';
+ALTER TABLE tale ADD COLUMN IF NOT EXISTS is_pinned BOOLEAN NOT NULL DEFAULT FALSE;
+
+CREATE TABLE IF NOT EXISTS world_ban (
+    ban_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    world_id UUID NOT NULL REFERENCES world(world_id) ON DELETE CASCADE,
+    god_id UUID NOT NULL REFERENCES god(god_id) ON DELETE CASCADE,
+    banned_by_god_id UUID NULL REFERENCES god(god_id) ON DELETE SET NULL,
+    reason TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (world_id, god_id)
+);
+
+

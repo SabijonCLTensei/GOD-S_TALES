@@ -23,7 +23,15 @@ const MIME_MAP = {
   ".svg": "image/svg+xml",
   ".pdf": "application/pdf",
   ".txt": "text/plain; charset=utf-8",
-  ".html": "text/html; charset=utf-8"
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".wasm": "application/wasm",
+  ".data": "application/octet-stream",
+  ".pck": "application/octet-stream",
+  ".unityweb": "application/octet-stream"
 };
 
 const EXT_FROM_MIME = {
@@ -36,7 +44,12 @@ const EXT_FROM_MIME = {
   "image/webp": ".webp",
   "image/gif": ".gif",
   "application/pdf": ".pdf",
-  "text/html": ".html"
+  "text/html": ".html",
+  "text/css": ".css",
+  "text/javascript": ".js",
+  "application/javascript": ".js",
+  "application/json": ".json",
+  "application/wasm": ".wasm"
 };
 
 function inferMediaType(ext, mime) {
@@ -51,7 +64,11 @@ router.post(
   "/media/upload",
   requireAuth,
   express.raw({
-    type: ["video/*", "image/*", "application/pdf", "text/html", "text/plain", "application/octet-stream"],
+    type: [
+      "video/*", "image/*", "application/pdf", "text/html", "text/plain",
+      "text/css", "text/javascript", "application/javascript", "application/json",
+      "application/wasm", "application/octet-stream"
+    ],
     limit: "110mb"
   }),
   async (req, res) => {
@@ -122,6 +139,10 @@ router.get("/uploads/:filename", (req, res) => {
     res.setHeader("Accept-Ranges", "bytes");
     res.setHeader("Cache-Control", "public, max-age=3600");
     res.setHeader("Content-Type", contentType);
+    if ([".wasm", ".data", ".pck", ".unityweb"].includes(ext)) {
+      res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+      res.setHeader("Cross-Origin-Embedder-Policy", "credentialless");
+    }
 
     const range = req.headers.range;
     if (range) {

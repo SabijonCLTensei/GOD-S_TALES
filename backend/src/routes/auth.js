@@ -1,14 +1,19 @@
 const express = require("express");
 const bcrypt = require("bcryptjs");
 const { pool, withTransaction } = require("../config/db");
-const { signGodToken, requireAuth } = require("../middleware/auth");
+const {
+  createGodSession,
+  setSessionCookie,
+  clearSessionCookie,
+  requireAuth
+} = require("../middleware/auth");
 
 const router = express.Router();
 
 // POST /api/auth/register — "Register as God"
 router.post("/register", async (req, res) => {
   try {
-    const { email, godname, weakness, domain_name, concept_id, concept_name } = req.body;
+    const { email, godname, weakness, domain_name, concept_id, concept_name, platform, device_label } = req.body;
     if (!email || !godname || !weakness || (!concept_id && !concept_name)) {
       return res.status(400).json({ error: "Email, Godname, Weakness (password), and a valid Primary Concept are required." });
     }
@@ -17,7 +22,6 @@ router.post("/register", async (req, res) => {
     }
 
     const result = await withTransaction(async (client) => {
-      // Validate primary concept against controlled dictionary
       const conceptQuery = concept_id
         ? await client.query("SELECT * FROM concept WHERE concept_id = $1 AND status = 'APPROVED' AND is_admin_only = FALSE", [concept_id])
         : await client.query("SELECT * FROM concept WHERE LOWER(name) = LOWER($1) AND status = 'APPROVED' AND is_admin_only = FALSE", [concept_name.trim()]);
@@ -50,7 +54,6 @@ router.post("/register", async (req, res) => {
         [newGod.god_id, primaryConcept.concept_id]
       );
 
-      // Initial 200 DP genesis grant recorded on immutable ledger
       await client.query(
         `INSERT INTO dp_account (god_id, balance, total_earned) VALUES ($1, 200.00, 200.00)`,
         [newGod.god_id]
@@ -74,10 +77,12 @@ router.post("/register", async (req, res) => {
       };
     });
 
-    const token = signGodToken(result.god);
+    const { token, sessionId } = await createGodSession(result.god, req, platform || "WEB", device_label || "");
+    setSessionCookie(req, res, token);
     return res.status(201).json({
       message: "Ascension complete. Entering your Domain.",
       token,
+      session_id: sessionId,
       god: result.god,
       primary_concept: result.primaryConcept
     });
@@ -92,7 +97,7 @@ router.post("/register", async (req, res) => {
 // POST /api/auth/login — "Enter Domain"
 router.post("/login", async (req, res) => {
   try {
-    const { godname, weakness } = req.body;
+    const { godname, weakness, platform, device_label } = req.body;
     if (!godname || !weakness) {
       return res.status(400).json({ error: "Godname (or Email) and Weakness are required." });
     }
@@ -119,11 +124,76 @@ router.post("/login", async (req, res) => {
       return res.status(401).json({ error: "Unknown Godname or invalid Weakness." });
     }
 
-    const token = signGodToken(god);
+    const { token, sessionId } = await createGodSession(god, req, platform || "WEB", device_label || "");
+    setSessionCookie(req, res, token);
     delete god.weakness_hash;
-    return res.json({ message: "Welcome back to your Domain.", token, god });
+    return res.json({
+      message: "Welcome back to your Domain.",
+      token,
+      session_id: sessionId,
+      god
+    });
   } catch (err) {
+    console.error("[POST /api/auth/login]", err);
     return res.status(500).json({ error: "Failed to enter Domain." });
+  }
+});
+
+// POST /api/auth/logout — Revoke current session & clear HttpOnly cookie
+router.post("/logout", async (req, res) => {
+  try {
+    const { extractToken, verifyTokenAndSession } = require("../middleware/auth");
+    const { token } = extractToken(req);
+    if (token) {
+      const decoded = await verifyTokenAndSession(token);
+      if (decoded?.sid) {
+        await pool.query(
+          "UPDATE user_session SET revoked_at = NOW() WHERE session_id = $1 AND god_id = $2",
+          [decoded.sid, decoded.god_id]
+        ).catch(() => {});
+      }
+    }
+    clearSessionCookie(req, res);
+    return res.json({ message: "Signed out cleanly." });
+  } catch (err) {
+    clearSessionCookie(req, res);
+    return res.status(500).json({ error: "Failed to sign out." });
+  }
+});
+
+// GET /api/auth/sessions — List active sessions for caller (never exposes tokens/hashes)
+router.get("/sessions", requireAuth, async (req, res) => {
+  try {
+    const rows = await pool.query(
+      `SELECT session_id, platform, device_label, created_at, last_used_at, expires_at,
+              (session_id = $2) AS is_current
+       FROM user_session
+       WHERE god_id = $1 AND revoked_at IS NULL AND expires_at > NOW()
+       ORDER BY last_used_at DESC`,
+      [req.god.god_id, req.god.sid || null]
+    );
+    return res.json({ sessions: rows.rows });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to load active sessions." });
+  }
+});
+
+// DELETE /api/auth/sessions/:sessionId — Revoke one of caller's sessions
+router.delete("/sessions/:sessionId", requireAuth, async (req, res) => {
+  try {
+    const upd = await pool.query(
+      `UPDATE user_session SET revoked_at = NOW()
+       WHERE session_id = $1 AND god_id = $2 AND revoked_at IS NULL
+       RETURNING session_id`,
+      [req.params.sessionId, req.god.god_id]
+    );
+    if (upd.rows.length === 0) return res.status(404).json({ error: "Session not found." });
+    if (req.god.sid === req.params.sessionId) {
+      clearSessionCookie(req, res);
+    }
+    return res.json({ message: "Session revoked." });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to revoke session." });
   }
 });
 
@@ -141,7 +211,7 @@ router.get("/me", requireAuth, async (req, res) => {
       [req.god.god_id]
     );
     if (godRes.rows.length === 0) return res.status(404).json({ error: "God not found." });
-    return res.json({ god: godRes.rows[0] });
+    return res.json({ god: godRes.rows[0], session_id: req.god.sid || null });
   } catch (err) {
     return res.status(500).json({ error: "Failed to load God profile." });
   }

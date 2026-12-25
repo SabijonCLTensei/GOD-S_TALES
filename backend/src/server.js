@@ -7,6 +7,7 @@ const { WebSocketServer } = require("ws");
 require("dotenv").config();
 
 const { pool } = require("./config/db");
+const { requireAuth, verifyTokenAndSession, parseCookies, SESSION_COOKIE_NAME, touchGodPresence } = require("./middleware/auth");
 const authRoutes = require("./routes/auth");
 const domainRoutes = require("./routes/domain");
 const conceptRoutes = require("./routes/concepts");
@@ -25,6 +26,7 @@ const vaultRoutes = require("./routes/vault");
 const liveRoutes = require("./routes/live");
 const storiesRoutes = require("./routes/stories");
 const activityRoutes = require("./routes/activity");
+const callsRoutes = require("./routes/calls");
 
 function createApp() {
   const app = express();
@@ -72,7 +74,7 @@ function createApp() {
   const liveTelemetry = new Map(); // streamId -> Map<clientId, snapshot>
   app.locals.liveTelemetry = liveTelemetry;
 
-  app.get("/api/live/ice-config", (_req, res) => {
+  app.get("/api/live/ice-config", requireAuth, (_req, res) => {
     const iceServers = [
       { urls: "stun:stun.l.google.com:19302" },
       { urls: "stun:stun1.l.google.com:19302" }
@@ -83,7 +85,7 @@ function createApp() {
       if (process.env.TURN_CREDENTIAL) turn.credential = process.env.TURN_CREDENTIAL;
       iceServers.push(turn);
     }
-    return res.json({ iceServers });
+    return res.json({ iceServers, turn_configured: Boolean(process.env.TURN_URL) });
   });
 
   app.get("/api/live/debug/:streamId", (req, res) => {
@@ -111,6 +113,7 @@ function createApp() {
   app.use("/api/live", liveRoutes);
   app.use("/api/stories", storiesRoutes);
   app.use("/api/activity", activityRoutes);
+  app.use("/api/calls", callsRoutes);
   app.use("/api", uploadRoutes);
   app.use("/api", godsRoutes);
 
@@ -122,24 +125,204 @@ function createApp() {
   return app;
 }
 
-function attachLiveSignaling(server, liveTelemetry = new Map()) {
-  const wss = new WebSocketServer({ noServer: true });
+function attachSignalingServers(server, app) {
+  const liveTelemetry = app.locals.liveTelemetry || new Map();
+  const wssLive = new WebSocketServer({ noServer: true });
+  const wssCalls = new WebSocketServer({ noServer: true });
 
-  server.on("upgrade", (request, socket, head) => {
+  // godId -> Set<ws> (authenticated /ws/calls sockets for presence, Whisper push, and 1-to-1 calling)
+  const userSockets = new Map();
+  // callId -> { callerId, recipientId, lastActiveAt }
+  const activeCallPeers = new Map();
+
+  function pushToUser(godId, payload) {
+    const set = userSockets.get(String(godId));
+    if (!set || set.size === 0) return false;
+    const raw = JSON.stringify(payload);
+    let sent = false;
+    for (const sock of set) {
+      if (sock.readyState === sock.OPEN) {
+        sock.send(raw);
+        sent = true;
+      }
+    }
+    return sent;
+  }
+
+  function isUserBusyInCall(godId) {
+    const id = String(godId);
+    const now = Date.now();
+    for (const [cid, info] of activeCallPeers.entries()) {
+      if (now - info.lastActiveAt > 120_000 && !info.connected) {
+        activeCallPeers.delete(cid);
+        continue;
+      }
+      if (info.callerId === id || info.recipientId === id) return true;
+    }
+    return false;
+  }
+
+  function broadcastPresence(godId, online) {
+    const msg = JSON.stringify({ type: "PRESENCE_UPDATE", godId: String(godId), is_online: online, at: new Date().toISOString() });
+    for (const [, set] of userSockets.entries()) {
+      for (const sock of set) {
+        if (sock.readyState === sock.OPEN) sock.send(msg);
+      }
+    }
+  }
+
+  async function extractWsAuth(request) {
+    try {
+      const url = new URL(request.url, "http://localhost");
+      const queryToken = url.searchParams.get("token");
+      const header = request.headers.authorization || "";
+      const bearerToken = header.startsWith("Bearer ") ? header.slice(7).trim() : null;
+      const cookies = parseCookies(request.headers.cookie);
+      const token = bearerToken || queryToken || cookies[SESSION_COOKIE_NAME] || null;
+      if (!token) return null;
+      return await verifyTokenAndSession(token);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  app.locals.pushToUser = pushToUser;
+  app.locals.isUserBusyInCall = isUserBusyInCall;
+  app.locals.getOnlineGodIds = () => Array.from(userSockets.keys());
+
+  server.on("upgrade", async (request, socket, head) => {
     const pathname = new URL(request.url, "http://localhost").pathname;
-    if (pathname === "/ws/live" || pathname === "/") {
-      wss.handleUpgrade(request, socket, head, (ws) => {
-        wss.emit("connection", ws, request);
+    if (pathname === "/ws/calls") {
+      const decoded = await extractWsAuth(request);
+      if (!decoded?.god_id) {
+        socket.write("HTTP/1.1 401 Unauthorized\r\nContent-Type: text/plain\r\n\r\nUnauthorized\r\n");
+        socket.destroy();
+        return;
+      }
+      wssCalls.handleUpgrade(request, socket, head, (ws) => {
+        ws.god = decoded;
+        wssCalls.emit("connection", ws, request);
+      });
+    } else if (pathname === "/ws/live" || pathname === "/") {
+      const decoded = await extractWsAuth(request).catch(() => null);
+      wssLive.handleUpgrade(request, socket, head, (ws) => {
+        ws.god = decoded || null;
+        wssLive.emit("connection", ws, request);
       });
     } else {
       socket.destroy();
     }
   });
 
-  // streamId -> Map<clientId, { ws, role, godname, preferredCodec }>
+  // ---- Authenticated /ws/calls: Presence, Whisper Real-Time Push, & Private 1-to-1 WebRTC Signaling ----
+  const CALL_SIGNAL_TYPES = new Set([
+    "CALL_RINGING", "CALL_ACCEPT", "CALL_DECLINE", "CALL_BUSY",
+    "CALL_OFFER", "CALL_ANSWER", "CALL_ICE", "CALL_END",
+    "CALL_RECONNECT", "CALL_MEDIA_STATE"
+  ]);
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+  wssCalls.on("connection", (ws) => {
+    const godId = String(ws.god.god_id);
+    touchGodPresence(godId);
+    const wasOnline = userSockets.has(godId) && userSockets.get(godId).size > 0;
+    if (!userSockets.has(godId)) userSockets.set(godId, new Set());
+    userSockets.get(godId).add(ws);
+
+    ws.send(JSON.stringify({
+      type: "CALL_WS_READY",
+      godId,
+      onlineGodIds: Array.from(userSockets.keys())
+    }));
+    if (!wasOnline) broadcastPresence(godId, true);
+
+    ws.on("message", async (rawMessage) => {
+      touchGodPresence(godId);
+      let data;
+      try {
+        data = JSON.parse(rawMessage.toString());
+      } catch (_) {
+        return;
+      }
+
+      if (data.type === "PING") {
+        ws.send(JSON.stringify({ type: "PONG", ts: Date.now() }));
+        return;
+      }
+
+      if (data.type === "WHISPER_TYPING") {
+        const peerId = String(data.peerId || "").trim();
+        if (UUID_RE.test(peerId) && peerId !== godId) {
+          pushToUser(peerId, {
+            type: "WHISPER_TYPING",
+            fromGodId: godId,
+            typing: Boolean(data.typing)
+          });
+        }
+        return;
+      }
+
+      if (CALL_SIGNAL_TYPES.has(data.type)) {
+        const callId = String(data.callId || "").trim();
+        if (!UUID_RE.test(callId)) return;
+
+        let pair = activeCallPeers.get(callId);
+        if (!pair) {
+          try {
+            const r = await pool.query(
+              "SELECT caller_god_id, recipient_god_id, status FROM whisper_call WHERE call_id = $1",
+              [callId]
+            );
+            if (r.rows.length === 0) return;
+            pair = {
+              callerId: String(r.rows[0].caller_god_id),
+              recipientId: String(r.rows[0].recipient_god_id),
+              connected: r.rows[0].status === "ACTIVE",
+              lastActiveAt: Date.now()
+            };
+            activeCallPeers.set(callId, pair);
+          } catch (_) {
+            return;
+          }
+        }
+
+        // Strict authorization: only the caller or recipient of this call may exchange signals
+        if (godId !== pair.callerId && godId !== pair.recipientId) {
+          ws.send(JSON.stringify({ type: "CALL_ERROR", callId, error: "Not authorized for this private call." }));
+          return;
+        }
+        pair.lastActiveAt = Date.now();
+        if (data.type === "CALL_ACCEPT" || data.type === "CALL_ANSWER") pair.connected = true;
+
+        const targetGodId = godId === pair.callerId ? pair.recipientId : pair.callerId;
+        pushToUser(targetGodId, {
+          ...data,
+          callId,
+          fromGodId: godId
+        });
+
+        if (["CALL_END", "CALL_DECLINE", "CALL_BUSY"].includes(data.type)) {
+          activeCallPeers.delete(callId);
+        }
+      }
+    });
+
+    ws.on("close", () => {
+      const set = userSockets.get(godId);
+      if (set) {
+        set.delete(ws);
+        if (set.size === 0) {
+          userSockets.delete(godId);
+          broadcastPresence(godId, false);
+        }
+      }
+    });
+  });
+
+  // ---- /ws/live: Broadcast Streaming Signaling (kept separate from /ws/calls) ----
   const rooms = new Map();
-  // streamId -> Set<clientId> (viewers requesting LIVE_FRAME WebP fallback)
   const frameSubscribers = new Map();
+  const hostDisconnectTimers = new Map(); // streamId -> Timeout (grace window before marking ENDED)
   const VALID_CODECS = new Set(["vp8", "h264", "vp9", "auto"]);
 
   function sanitizeCodec(val) {
@@ -160,6 +343,45 @@ function attachLiveSignaling(server, liveTelemetry = new Map()) {
     }
     return { hostClientId, viewerIds, viewerCodecs, viewerCount: viewerIds.length };
   }
+
+  function isHostConnectedForStream(streamId) {
+    const room = rooms.get(String(streamId));
+    if (!room) return false;
+    for (const entry of room.values()) {
+      if (entry.role === "HOST" && entry.ws.readyState === entry.ws.OPEN) return true;
+    }
+    return false;
+  }
+
+  function broadcastLiveEnded(streamId) {
+    const key = String(streamId);
+    const pendingTimer = hostDisconnectTimers.get(key);
+    if (pendingTimer) {
+      clearTimeout(pendingTimer);
+      hostDisconnectTimers.delete(key);
+    }
+    frameSubscribers.delete(key);
+    const room = rooms.get(key);
+    if (room) {
+      broadcast(room, { type: "STREAM_ENDED", streamId: key });
+    }
+  }
+
+  async function markStreamEndedInDb(streamId) {
+    if (!UUID_RE.test(String(streamId || ""))) return;
+    try {
+      await pool.query(
+        `UPDATE live_stream
+         SET status = 'ENDED', ended_at = COALESCE(ended_at, NOW()), viewer_count = 0
+         WHERE stream_id = $1 AND status IN ('LIVE', 'CONNECTING', 'RECONNECTING')`,
+        [streamId]
+      );
+      await pool.query("DELETE FROM live_stream_participant WHERE stream_id = $1", [streamId]).catch(() => {});
+    } catch (_) {}
+  }
+
+  app.locals.isHostConnectedForStream = isHostConnectedForStream;
+  app.locals.broadcastLiveEnded = broadcastLiveEnded;
 
   function notifyHostFrameDemand(streamId, room) {
     const summary = getRoomSummary(room);
@@ -186,36 +408,65 @@ function attachLiveSignaling(server, liveTelemetry = new Map()) {
   }
 
   async function syncViewerCount(streamId, viewerCount) {
+    if (!UUID_RE.test(String(streamId || ""))) return;
     try {
       await pool.query("UPDATE live_stream SET viewer_count = $1 WHERE stream_id = $2", [viewerCount, streamId]);
-    } catch (_) {
-      // Ignore non-UUID test room IDs or transient DB issues
-    }
+    } catch (_) {}
   }
 
-  wss.on("connection", (ws) => {
+  wssLive.on("connection", (ws) => {
     const clientId = crypto.randomUUID();
     let currentStreamId = null;
     let currentRole = "VIEWER";
 
-    ws.on("message", (rawMessage) => {
+    ws.on("message", async (rawMessage) => {
       let data;
       try {
         data = JSON.parse(rawMessage.toString());
       } catch (_) {
-        // Ignore malformed non-JSON frames safely without crashing server
         return;
       }
 
       if (data.type === "JOIN_STREAM") {
         const streamId = String(data.streamId || "").trim();
         if (!streamId) return;
+        const requestedRole = String(data.role || "VIEWER").toUpperCase() === "HOST" ? "HOST" : "VIEWER";
+
+        // Verify HOST ownership against live_stream when joining a real UUID stream
+        if (requestedRole === "HOST" && UUID_RE.test(streamId)) {
+          try {
+            const sRes = await pool.query("SELECT host_god_id FROM live_stream WHERE stream_id = $1", [streamId]);
+            if (sRes.rows.length > 0) {
+              const hostGodId = String(sRes.rows[0].host_god_id);
+              const callerGodId = ws.god?.god_id ? String(ws.god.god_id) : null;
+              if (callerGodId && callerGodId !== hostGodId) {
+                ws.send(JSON.stringify({ type: "ERROR", error: "Only the stream host may join with HOST role." }));
+                return;
+              }
+            }
+          } catch (_) {}
+        }
+
         currentStreamId = streamId;
-        currentRole = String(data.role || "VIEWER").toUpperCase() === "HOST" ? "HOST" : "VIEWER";
+        currentRole = requestedRole;
         const preferredCodec = sanitizeCodec(data.preferredCodec);
         if (!rooms.has(streamId)) rooms.set(streamId, new Map());
         const room = rooms.get(streamId);
-        room.set(clientId, { ws, role: currentRole, godname: data.godname || "God", preferredCodec });
+        room.set(clientId, { ws, role: currentRole, godname: data.godname || ws.god?.godname || "God", preferredCodec });
+
+        if (currentRole === "HOST") {
+          const pendingTimer = hostDisconnectTimers.get(streamId);
+          if (pendingTimer) {
+            clearTimeout(pendingTimer);
+            hostDisconnectTimers.delete(streamId);
+          }
+          if (UUID_RE.test(streamId)) {
+            pool.query(
+              "UPDATE live_stream SET last_heartbeat_at = NOW(), status = 'LIVE' WHERE stream_id = $1 AND status IN ('LIVE', 'CONNECTING', 'RECONNECTING')",
+              [streamId]
+            ).catch(() => {});
+          }
+        }
 
         const summary = getRoomSummary(room);
         ws.send(JSON.stringify({ type: "ROOM_STATE", clientId, streamId, ...summary }));
@@ -234,7 +485,6 @@ function attachLiveSignaling(server, liveTelemetry = new Map()) {
       if (!targetStreamId || !rooms.has(targetStreamId)) return;
       const room = rooms.get(targetStreamId);
 
-      // Addressed WebRTC signaling (prevents room-wide SDP/ICE flooding)
       if (["OFFER", "ANSWER", "ICE"].includes(data.type)) {
         const target = room.get(data.targetClientId);
         if (target && target.ws.readyState === target.ws.OPEN) {
@@ -320,8 +570,8 @@ function attachLiveSignaling(server, liveTelemetry = new Map()) {
       if (["CHAT", "INTERACT"].includes(data.type)) {
         broadcast(room, { ...data, fromClientId: clientId }, clientId);
       } else if (data.type === "END_STREAM" && currentRole === "HOST") {
-        frameSubscribers.delete(targetStreamId);
-        broadcast(room, { type: "STREAM_ENDED", streamId: targetStreamId }, clientId);
+        broadcastLiveEnded(targetStreamId);
+        await markStreamEndedInDb(targetStreamId);
       }
     });
 
@@ -339,8 +589,20 @@ function attachLiveSignaling(server, liveTelemetry = new Map()) {
 
       const summary = getRoomSummary(room);
       if (entry?.role === "HOST") {
-        frameSubscribers.delete(currentStreamId);
-        broadcast(room, { type: "STREAM_ENDED", streamId: currentStreamId });
+        const sid = currentStreamId;
+        frameSubscribers.delete(sid);
+        // 15s reconnect grace window before marking ENDED in DB & broadcasting STREAM_ENDED
+        if (hostDisconnectTimers.has(sid)) clearTimeout(hostDisconnectTimers.get(sid));
+        const timer = setTimeout(async () => {
+          hostDisconnectTimers.delete(sid);
+          if (!isHostConnectedForStream(sid)) {
+            const activeRoom = rooms.get(sid);
+            if (activeRoom) broadcast(activeRoom, { type: "STREAM_ENDED", streamId: sid });
+            await markStreamEndedInDb(sid);
+          }
+        }, 15_000);
+        if (typeof timer.unref === "function") timer.unref();
+        hostDisconnectTimers.set(sid, timer);
       } else {
         broadcast(room, { type: "VIEWER_LEFT", clientId, viewerCount: summary.viewerCount });
       }
@@ -358,7 +620,23 @@ function attachLiveSignaling(server, liveTelemetry = new Map()) {
     });
   });
 
-  return wss;
+  // Return cleanup helper for graceful shutdown
+  return {
+    wssLive,
+    wssCalls,
+    cleanupAll: () => {
+      for (const timer of hostDisconnectTimers.values()) clearTimeout(timer);
+      hostDisconnectTimers.clear();
+      try { wssLive.close(); } catch (_) {}
+      try { wssCalls.close(); } catch (_) {}
+    }
+  };
+}
+
+// Backward-compatible alias for any callers importing attachLiveSignaling
+function attachLiveSignaling(server, liveTelemetry = new Map()) {
+  const fakeApp = { locals: { liveTelemetry } };
+  return attachSignalingServers(server, fakeApp).wssLive;
 }
 
 function startServer(port = process.env.PORT || 4000) {
@@ -366,13 +644,47 @@ function startServer(port = process.env.PORT || 4000) {
   const server = app.listen(port, () => {
     console.log(`GOD'S TALES API running on http://localhost:${port}`);
   });
-  attachLiveSignaling(server, app.locals.liveTelemetry);
+  const signaling = attachSignalingServers(server, app);
+
+  // Immediate startup sweep: zero host WS connections exist at boot, so any leftover LIVE row is stale (fixes Chronos Prime ghost stream)
+  setTimeout(async () => {
+    try {
+      const bootSweep = await pool.query(
+        `UPDATE live_stream SET status = 'ENDED', ended_at = COALESCE(ended_at, NOW()), viewer_count = 0
+         WHERE status IN ('LIVE', 'CONNECTING', 'RECONNECTING')
+         RETURNING stream_id`
+      );
+      if (bootSweep.rows.length > 0) {
+        await pool.query("DELETE FROM live_stream_participant WHERE stream_id = ANY($1::uuid[])", [bootSweep.rows.map((r) => r.stream_id)]).catch(() => {});
+        console.log(`[LIVE] Boot sweep ended ${bootSweep.rows.length} leftover LIVE stream(s).`);
+      }
+    } catch (_) {}
+  }, 800).unref();
+
+  const runSweep = () => {
+    if (typeof liveRoutes.sweepStaleLiveStreams === "function") {
+      liveRoutes.sweepStaleLiveStreams({ app }).then((endedCount) => {
+        if (endedCount > 0) console.log(`[LIVE] Swept ${endedCount} stale LIVE stream(s) to ENDED.`);
+      }).catch(() => {});
+    }
+  };
+  const sweepTimer = setInterval(runSweep, 30_000);
+  if (typeof sweepTimer.unref === "function") sweepTimer.unref();
 
   let shuttingDown = false;
   const shutdown = async (signal) => {
     if (shuttingDown) return;
     shuttingDown = true;
+    clearInterval(sweepTimer);
     console.log(`[SERVER] Received ${signal}, shutting down cleanly...`);
+    try {
+      await pool.query(
+        `UPDATE live_stream SET status = 'ENDED', ended_at = COALESCE(ended_at, NOW()), viewer_count = 0
+         WHERE status IN ('LIVE', 'CONNECTING', 'RECONNECTING')`
+      );
+      await pool.query("DELETE FROM live_stream_participant").catch(() => {});
+    } catch (_) {}
+    signaling.cleanupAll();
     server.close(async () => {
       try {
         await pool.end();
@@ -393,4 +705,4 @@ if (require.main === module) {
   startServer();
 }
 
-module.exports = { createApp, startServer, attachLiveSignaling };
+module.exports = { createApp, startServer, attachLiveSignaling, attachSignalingServers };

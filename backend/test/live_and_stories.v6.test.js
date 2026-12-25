@@ -52,6 +52,7 @@ describe("GOD'S TALES V6 — Cross-Platform Live Signaling, Live Bridge, Stories
   });
 
   after(async () => {
+    server.closeAllConnections?.();
     await new Promise((resolve) => server.close(resolve));
     await pool.end();
   });
@@ -116,7 +117,7 @@ describe("GOD'S TALES V6 — Cross-Platform Live Signaling, Live Bridge, Stories
     viewerWs.send(JSON.stringify({ type: "TELEMETRY", streamId, payload: { ice: "connected", vKB: 120, frames: 30, codec: "vp8" } }));
     await new Promise((r) => setTimeout(r, 40));
 
-    const iceRes = await request(app).get("/api/live/ice-config");
+    const iceRes = await request(app).get("/api/live/ice-config").set("Authorization", `Bearer ${godAToken}`);
     assert.equal(iceRes.status, 200);
     assert.ok(Array.isArray(iceRes.body.iceServers) && iceRes.body.iceServers.length >= 1);
 
@@ -125,12 +126,7 @@ describe("GOD'S TALES V6 — Cross-Platform Live Signaling, Live Bridge, Stories
     assert.equal(debugRes.body.clients.length, 1);
     assert.equal(debugRes.body.clients[0].codec, "vp8");
 
-    const viewerGotEnd = nextMsg(viewerWs, (d) => d.type === "STREAM_ENDED");
-    hostWs.close();
-    await viewerGotEnd;
-    viewerWs.close();
-
-    // Verify real MediaMTX probe endpoint & DB join/leave/end lifecycle
+    // Verify real MediaMTX probe endpoint & DB join/leave lifecycle while stream is still LIVE
     const healthRes = await request(app).get("/api/live/health");
     assert.equal(healthRes.status, 200);
     assert.equal(typeof healthRes.body.streaming_server_available, "boolean");
@@ -143,6 +139,13 @@ describe("GOD'S TALES V6 — Cross-Platform Live Signaling, Live Bridge, Stories
     const leaveRes = await request(app).post(`/api/live/${streamId}/leave`).set("Authorization", `Bearer ${godBToken}`);
     assert.equal(leaveRes.status, 200);
     assert.equal(leaveRes.body.viewer_count, 0);
+
+    // WS END_STREAM broadcasts STREAM_ENDED AND marks DB row ENDED cleanly (fixes Chronos Prime ghost stream bug)
+    const viewerGotEnd = nextMsg(viewerWs, (d) => d.type === "STREAM_ENDED");
+    hostWs.send(JSON.stringify({ type: "END_STREAM", streamId }));
+    await viewerGotEnd;
+    hostWs.close();
+    viewerWs.close();
 
     const endRes = await request(app).post(`/api/live/${streamId}/end`).set("Authorization", `Bearer ${godAToken}`);
     assert.equal(endRes.status, 200);

@@ -227,11 +227,25 @@ fun LiveStreamScreen(
     }
 
     // Properly leave viewer session on screen exit
+    // Host heartbeat every 15s keeps stream genuinely LIVE; non-cancelled app scope cleans up on exit!
+    LaunchedEffect(streamId, isHost) {
+        if (isHost && streamId.isNotBlank()) {
+            while (true) {
+                runCatching { ApiClient.heartbeatLiveStream(streamId) }
+                kotlinx.coroutines.delay(15_000)
+            }
+        }
+    }
+
     DisposableEffect(streamId, isHost) {
         onDispose {
-            if (!isHost && streamId.isNotBlank() && joinedSession) {
-                scope.launch {
-                    runCatching { ApiClient.service.leaveLiveStream(streamId) }
+            if (streamId.isNotBlank()) {
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                    if (isHost) {
+                        runCatching { ApiClient.service.endLiveStream(streamId) }
+                    } else if (joinedSession) {
+                        runCatching { ApiClient.service.leaveLiveStream(streamId) }
+                    }
                 }
             }
         }

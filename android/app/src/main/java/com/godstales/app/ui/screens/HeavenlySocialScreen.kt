@@ -1663,13 +1663,22 @@ private fun WhispersMessengerTab(
 ) {
     val scope = rememberCoroutineScope()
     val me = repo.currentGod.value ?: return
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     var peerFilter by remember { mutableStateOf("") }
     var activePeerId by remember { mutableStateOf(repo.fypGods.firstOrNull { it.id != me.id }?.id ?: "") }
     var pmBody by remember { mutableStateOf("") }
+    val onlineIds = com.godstales.app.webrtc.WhisperCallManager.onlineGodIds.value
+    val whisperEventTick = com.godstales.app.webrtc.WhisperCallManager.onWhisperEvent.value
 
+    // Instant refresh on real-time WS Whisper pushes + light fallback poll
+    LaunchedEffect(whisperEventTick) {
+        if (whisperEventTick > 0L) {
+            runCatching { repo.refreshFypLive() }
+        }
+    }
     LaunchedEffect(Unit) {
         while (true) {
-            delay(8000)
+            delay(15000)
             runCatching { repo.refreshFypLive() }
         }
     }
@@ -1693,8 +1702,23 @@ private fun WhispersMessengerTab(
             .sortedBy { it.createdAt }
     }
 
+    // Smart auto-scroll: only scroll to newest message when user is already near the bottom!
+    val lastMsgId = thread.lastOrNull()?.pmId
+    LaunchedEffect(lastMsgId, activePeerId) {
+        if (thread.isNotEmpty()) {
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            val nearBottom = listState.layoutInfo.totalItemsCount <= 2 || lastVisible >= (thread.size - 3)
+            if (nearBottom) {
+                runCatching { listState.animateScrollToItem(thread.lastIndex) }
+            }
+        }
+    }
+
     Column(
-        modifier = Modifier.fillMaxSize().padding(horizontal = TuxSpacing.lg, vertical = TuxSpacing.sm),
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding()
+            .padding(horizontal = TuxSpacing.lg, vertical = TuxSpacing.sm),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         OutlinedTextField(
@@ -1711,16 +1735,28 @@ private fun WhispersMessengerTab(
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             items(peers) { (id, name, avatar) ->
                 val selected = activePeerId == id
+                val isOnline = onlineIds.contains(id)
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.width(62.dp).clickable { activePeerId = id }
+                    modifier = Modifier.width(64.dp).clickable { activePeerId = id }
                 ) {
-                    CosmicAvatar(
-                        name = name,
-                        avatarUrl = avatar,
-                        size = 46.dp,
-                        showStoryRing = selected
-                    )
+                    Box {
+                        CosmicAvatar(
+                            name = name,
+                            avatarUrl = avatar,
+                            size = 46.dp,
+                            showStoryRing = selected
+                        )
+                        if (isOnline) {
+                            Box(
+                                modifier = Modifier
+                                    .size(12.dp)
+                                    .align(Alignment.BottomEnd)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF22C55E))
+                            )
+                        }
+                    }
                     Spacer(Modifier.height(3.dp))
                     Text(
                         name,
@@ -1733,16 +1769,82 @@ private fun WhispersMessengerTab(
             }
         }
 
-        val activePeerName = peers.firstOrNull { it.first == activePeerId }?.second
-        if (activePeerName != null) {
+        val activePeerTuple = peers.firstOrNull { it.first == activePeerId }
+        if (activePeerTuple != null) {
+            val isPeerOnline = onlineIds.contains(activePeerTuple.first)
             HorizontalDivider(color = TuxColors.FillSubtle)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(activePeerName, style = MaterialTheme.typography.titleSmall, color = TuxColors.TextPrimary)
-                TextButton(onClick = { onOpenGod(activePeerId) }) { Text("View Domain", color = TuxColors.AccentCyan) }
+                Column {
+                    Text(activePeerTuple.second, style = MaterialTheme.typography.titleSmall, color = TuxColors.TextPrimary)
+                    Text(
+                        if (isPeerOnline) "Online now" else "Offline",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isPeerOnline) Color(0xFF22C55E) else TuxColors.TextTertiary
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    IconButton(
+                        onClick = {
+                            scope.launch {
+                                runCatching {
+                                    val res = ApiClient.createCall(activePeerTuple.first, "AUDIO")
+                                    val c = res.getJSONObject("call")
+                                    com.godstales.app.webrtc.WhisperCallManager.startOutgoingCall(
+                                        com.godstales.app.webrtc.ActiveCallSession(
+                                            callId = c.getString("call_id"),
+                                            callerGodId = me.id,
+                                            callerGodname = me.godname,
+                                            callerAvatarUrl = me.avatarUrl,
+                                            recipientGodId = activePeerTuple.first,
+                                            recipientGodname = activePeerTuple.second,
+                                            recipientAvatarUrl = activePeerTuple.third,
+                                            callType = "AUDIO",
+                                            isOutgoing = true,
+                                            initialStatus = if (res.optBoolean("busy")) "BUSY" else "OUTGOING"
+                                        )
+                                    )
+                                }.onFailure { onNotify(it.message ?: "Failed to start voice call") }
+                            }
+                        }
+                    ) {
+                        Icon(Icons.Default.Call, contentDescription = "Voice Call", tint = Color(0xFF22C55E))
+                    }
+                    IconButton(
+                        onClick = {
+                            scope.launch {
+                                runCatching {
+                                    val res = ApiClient.createCall(activePeerTuple.first, "VIDEO")
+                                    val c = res.getJSONObject("call")
+                                    com.godstales.app.webrtc.WhisperCallManager.startOutgoingCall(
+                                        com.godstales.app.webrtc.ActiveCallSession(
+                                            callId = c.getString("call_id"),
+                                            callerGodId = me.id,
+                                            callerGodname = me.godname,
+                                            callerAvatarUrl = me.avatarUrl,
+                                            recipientGodId = activePeerTuple.first,
+                                            recipientGodname = activePeerTuple.second,
+                                            recipientAvatarUrl = activePeerTuple.third,
+                                            callType = "VIDEO",
+                                            isOutgoing = true,
+                                            initialStatus = if (res.optBoolean("busy")) "BUSY" else "OUTGOING"
+                                        )
+                                    )
+                                }.onFailure { onNotify(it.message ?: "Failed to start video call") }
+                            }
+                        }
+                    ) {
+                        Icon(Icons.Default.Videocam, contentDescription = "Video Call", tint = TuxColors.AccentCyan)
+                    }
+                    TextButton(onClick = { onOpenGod(activePeerId) }) { Text("Domain", color = TuxColors.AccentGold) }
+                }
             }
         }
 
-        LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
             if (thread.isEmpty()) {
                 item { Text("No whispers yet. Start the conversation below.", color = TuxColors.TextTertiary) }
             } else {

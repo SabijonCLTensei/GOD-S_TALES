@@ -187,6 +187,7 @@ async function request(path, options = {}) {
   if (token) headers.Authorization = `Bearer ${token}`;
 
   const res = await fetch(`${getApiBase()}${path}`, {
+    credentials: "include",
     ...options,
     headers
   });
@@ -202,8 +203,11 @@ export const api = {
   health: () => request("/health"),
 
   // Auth
-  register: (payload) => request("/auth/register", { method: "POST", body: JSON.stringify(payload) }),
-  login: (payload) => request("/auth/login", { method: "POST", body: JSON.stringify(payload) }),
+  register: (payload) => request("/auth/register", { method: "POST", body: JSON.stringify({ platform: "WEB", ...payload }) }),
+  login: (payload) => request("/auth/login", { method: "POST", body: JSON.stringify({ platform: "WEB", ...payload }) }),
+  logout: () => request("/auth/logout", { method: "POST" }),
+  getSessions: () => request("/auth/sessions"),
+  revokeSession: (sessionId) => request(`/auth/sessions/${sessionId}`, { method: "DELETE" }),
   me: () => request("/auth/me"),
 
   // Domain & Profile
@@ -233,10 +237,29 @@ export const api = {
   sendGift10x: (payload) => request("/dp/gift", { method: "POST", body: JSON.stringify(payload) }),
 
   // Worlds & Avatars
-  listWorlds: () => request("/worlds"),
+  listWorlds: (params = {}) => {
+    const qs = new URLSearchParams();
+    if (params.q) qs.set("q", params.q);
+    if (params.category) qs.set("category", params.category);
+    if (params.template) qs.set("template", params.template);
+    const tail = qs.toString() ? `?${qs.toString()}` : "";
+    return request(`/worlds${tail}`);
+  },
   createWorld: (payload) => request("/worlds", { method: "POST", body: JSON.stringify(payload) }),
   getWorld: (worldId) => request(`/worlds/${worldId}`),
   updateWorld: (worldId, payload) => request(`/worlds/${worldId}`, { method: "PATCH", body: JSON.stringify(payload) }),
+  leaveWorld: (worldId) => request(`/worlds/${worldId}/leave`, { method: "POST" }),
+  getWorldBans: (worldId) => request(`/worlds/${worldId}/bans`),
+  banFromWorld: (worldId, payload) => request(`/worlds/${worldId}/ban`, { method: "POST", body: JSON.stringify(payload) }),
+  unbanFromWorld: (worldId, godId) => request(`/worlds/${worldId}/ban/${godId}`, { method: "DELETE" }),
+  createWorldChannel: (worldId, payload) => request(`/worlds/${worldId}/channels`, { method: "POST", body: JSON.stringify(payload) }),
+  updateWorldRole: (worldId, roleId, payload) => request(`/worlds/${worldId}/roles/${roleId}`, { method: "PATCH", body: JSON.stringify(payload) }),
+  deleteWorldRole: (worldId, roleId) => request(`/worlds/${worldId}/roles/${roleId}`, { method: "DELETE" }),
+  pinConvoMessage: (worldId, messageId, payload) => request(`/worlds/${worldId}/convo/${messageId}/pin`, { method: "PATCH", body: JSON.stringify(payload) }),
+  deleteConvoMessage: (worldId, messageId) => request(`/worlds/${worldId}/convo/${messageId}`, { method: "DELETE" }),
+  pinTale: (worldId, taleId, is_pinned) => request(`/worlds/${worldId}/tales/${taleId}/pin`, { method: "PATCH", body: JSON.stringify({ is_pinned }) }),
+  deleteTale: (worldId, taleId) => request(`/worlds/${worldId}/tales/${taleId}`, { method: "DELETE" }),
+  deleteMedia: (worldId, mediaId) => request(`/worlds/${worldId}/media/${mediaId}`, { method: "DELETE" }),
   addWorldRule: (worldId, payload) => request(`/worlds/${worldId}/rules`, { method: "POST", body: JSON.stringify(payload) }),
   deleteWorldRule: (worldId, ruleId) => request(`/worlds/${worldId}/rules/${ruleId}`, { method: "DELETE" }),
   createWorldRole: (worldId, payload) => request(`/worlds/${worldId}/roles`, { method: "POST", body: JSON.stringify(payload) }),
@@ -339,9 +362,11 @@ export const api = {
 
   // Celestial Live Streams
   getLiveHealth: () => request("/live/health"),
+  getIceConfig: () => request("/live/ice-config"),
   getActiveLiveStreams: () => request("/live/active"),
   getLiveStream: (streamId) => request(`/live/${streamId}`),
   startLiveStream: (payload) => request("/live/start", { method: "POST", body: JSON.stringify(payload) }),
+  heartbeatLiveStream: (streamId, status = "LIVE") => request(`/live/${streamId}/heartbeat`, { method: "POST", body: JSON.stringify({ status }) }),
   endLiveStream: (streamId) => request(`/live/${streamId}/end`, { method: "POST" }),
   joinLiveStream: (streamId) => request(`/live/${streamId}/join`, { method: "POST" }),
   leaveLiveStream: (streamId) => request(`/live/${streamId}/leave`, { method: "POST" }),
@@ -349,6 +374,12 @@ export const api = {
   getLiveComments: (streamId) => request(`/live/${streamId}/comments`),
   addLiveComment: (streamId, body) => request(`/live/${streamId}/comments`, { method: "POST", body: JSON.stringify({ body }) }),
   interactLiveStream: (streamId, payload) => request(`/live/${streamId}/interact`, { method: "POST", body: JSON.stringify(payload) }),
+
+  // Whisper 1-to-1 Video/Audio Calls
+  createCall: (payload) => request("/calls", { method: "POST", body: JSON.stringify(payload) }),
+  getCallHistory: (peerId = "") => request(`/calls/history${peerId ? `?peerId=${encodeURIComponent(peerId)}` : ""}`),
+  getCall: (callId) => request(`/calls/${callId}`),
+  updateCallStatus: (callId, payload) => request(`/calls/${callId}`, { method: "PATCH", body: JSON.stringify(payload) }),
 
   // 24h Instagram-Style Stories
   getStories: () => request("/stories"),

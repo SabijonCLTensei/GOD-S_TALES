@@ -3,6 +3,8 @@ package com.godstales.app.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -317,7 +319,12 @@ fun WorldsEnhancedScreen(repo: UniverseRepository, onNotify: (String) -> Unit) {
                     }
 
                     // CONVO
-                    2 -> Column(modifier = Modifier.fillMaxSize().padding(horizontal = TuxSpacing.lg, vertical = TuxSpacing.sm)) {
+                    2 -> Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .imePadding()
+                            .padding(horizontal = TuxSpacing.lg, vertical = TuxSpacing.sm)
+                    ) {
                         LazyColumn(
                             modifier = Modifier.weight(1f).fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -457,7 +464,14 @@ fun WorldsEnhancedScreen(repo: UniverseRepository, onNotify: (String) -> Unit) {
             dragHandle = null
         ) {
             TuxSheetHeader(title = "Create New World", onClose = { showCreateWorld = false })
-            Column(Modifier.padding(TuxSpacing.lg), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                Modifier
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(TuxSpacing.lg),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 OutlinedTextField(value = nwName, onValueChange = { nwName = it }, label = { Text("World Name") }, colors = tuxTextFieldColors(), modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = nwTagline, onValueChange = { nwTagline = it }, label = { Text("Tagline") }, colors = tuxTextFieldColors(), modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = nwScenario, onValueChange = { nwScenario = it }, label = { Text("Main Scenario") }, minLines = 2, colors = tuxTextFieldColors(), modifier = Modifier.fillMaxWidth())
@@ -492,7 +506,14 @@ fun WorldsEnhancedScreen(repo: UniverseRepository, onNotify: (String) -> Unit) {
             dragHandle = null
         ) {
             TuxSheetHeader(title = "Publish Tale to ${world.name}", onClose = { showCreateTale = false })
-            Column(Modifier.padding(TuxSpacing.lg), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                Modifier
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(TuxSpacing.lg),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 OutlinedTextField(value = taleTitle, onValueChange = { taleTitle = it }, label = { Text("Tale Title") }, colors = tuxTextFieldColors(), modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = taleContent, onValueChange = { taleContent = it }, label = { Text("Chapter Content") }, minLines = 4, colors = tuxTextFieldColors(), modifier = Modifier.fillMaxWidth())
                 Button(
@@ -525,7 +546,14 @@ fun WorldsEnhancedScreen(repo: UniverseRepository, onNotify: (String) -> Unit) {
             dragHandle = null
         ) {
             TuxSheetHeader(title = "Share Media to ${world.name}", onClose = { showUploadMedia = false })
-            Column(Modifier.padding(TuxSpacing.lg), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                Modifier
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(TuxSpacing.lg),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 TuxSegmentedPillRow(
                     options = listOf("VIDEO" to "Video", "IMAGE" to "Image", "DOCUMENT" to "Doc"),
                     selectedKey = mediaType,
@@ -579,7 +607,14 @@ fun WorldsEnhancedScreen(repo: UniverseRepository, onNotify: (String) -> Unit) {
             dragHandle = null
         ) {
             TuxSheetHeader(title = "New Avatar for ${world.name}", onClose = { showNewAvatar = false })
-            Column(Modifier.padding(TuxSpacing.lg), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                Modifier
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(TuxSpacing.lg),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text("Avatars remain anonymous until you explicitly reveal them.", style = MaterialTheme.typography.bodySmall, color = TuxColors.TextSecondary)
                 OutlinedTextField(value = avatarName, onValueChange = { avatarName = it }, label = { Text("Avatar Name") }, colors = tuxTextFieldColors(), modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = avatarBio, onValueChange = { avatarBio = it }, label = { Text("Backstory") }, minLines = 3, colors = tuxTextFieldColors(), modifier = Modifier.fillMaxWidth())

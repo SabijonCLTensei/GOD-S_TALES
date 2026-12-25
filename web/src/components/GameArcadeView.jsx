@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from "react";
-import { Gamepad2, Trophy, PlusCircle, Sparkles, Play, Code2, CheckCircle2, Clock, Maximize2, Minimize2, History, Search } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import { Gamepad2, Trophy, PlusCircle, Sparkles, Play, Code2, CheckCircle2, Clock, Maximize2, Minimize2, History, Search, AlertTriangle, RefreshCw } from "lucide-react";
 import { api, resolveMediaUrl } from "../api";
 import MediaUploadPicker from "./MediaUploadPicker";
 import { getConceptGradient } from "../utils/cosmicArt";
@@ -51,6 +51,10 @@ export default function GameArcadeView({ activeGod, initialGameId = null, onRefr
   const [gameHistory, setGameHistory] = useState([]);
   const [showHistory, setShowHistory] = useState(false);
   const [dragOver, setDragOver] = useState(false);
+  const [gameLoading, setGameLoading] = useState(false);
+  const [gameLoadError, setGameLoadError] = useState("");
+  const [reloadNonce, setReloadNonce] = useState(0);
+  const iframeRef = useRef(null);
 
   // Deploy Game Form
   const [title, setTitle] = useState("");
@@ -102,21 +106,48 @@ export default function GameArcadeView({ activeGod, initialGameId = null, onRefr
     loadAll(categoryFilter, searchQuery);
   }, [categoryFilter, leaderPeriod, initialGameId]);
 
-  // Issue single-use server game session nonce when active approved game changes
+  // Issue single-use server game session nonce & reset loading state when active game changes
   useEffect(() => {
-    if (!activeGame || activeGame.status !== "APPROVED") {
+    setGameLoadError("");
+    if (!activeGame) {
+      setGameLoading(false);
       setActiveSession(null);
       return;
+    }
+    const isSandbox = activeGame.runtime_type === "SANDBOX_HTML";
+    const hasSrc = isSandbox ? Boolean(activeGame.html_bundle) : Boolean(activeGame.app_url);
+    if (!hasSrc) {
+      setGameLoading(false);
+      setGameLoadError(`This game (${activeGame.runtime_type || "UNKNOWN"}) has no playable bundle or URL configured.`);
+    } else if (activeGame.runtime_supported === false) {
+      setGameLoading(false);
+      setGameLoadError(`Runtime type "${activeGame.runtime_type}" is not supported in this Arcade.`);
+    } else {
+      setGameLoading(true);
+    }
+
+    if (activeGame.status !== "APPROVED") {
+      setActiveSession(null);
+      return undefined;
     }
     api.startGameSession(activeGame.game_id)
       .then((res) => setActiveSession(res.session || null))
       .catch(() => setActiveSession(null));
-  }, [activeGame?.game_id]);
 
-  // Listen for sandboxed iframe win messages (uses single-use session nonce against replay)
+    const timer = setTimeout(() => {
+      setGameLoading((still) => {
+        if (still) setGameLoadError("Game timed out while loading (10s). Check its URL, CORS headers, or click Retry.");
+        return false;
+      });
+    }, 10_000);
+    return () => clearTimeout(timer);
+  }, [activeGame?.game_id, reloadNonce]);
+
+  // Listen for sandboxed iframe win messages (strictly validates event.source against our iframe!)
   useEffect(() => {
     const onMessage = async (event) => {
       if (!activeGame || event.data?.type !== "GODS_TALES_GAME_WIN") return;
+      if (iframeRef.current && event.source !== iframeRef.current.contentWindow) return;
       if (activeGame.status !== "APPROVED") {
         notify("Preview win! Once GOD approves this game, wins award real DP.");
         return;
@@ -416,32 +447,68 @@ export default function GameArcadeView({ activeGod, initialGameId = null, onRefr
               )}
             </div>
 
-            {activeGame.runtime_type === "SANDBOX_HTML" ? (
-              <iframe
-                key={activeGame.game_id}
-                className="game-iframe"
-                sandbox="allow-scripts"
-                title={activeGame.title}
-                srcDoc={activeGame.html_bundle}
-                style={fullscreen ? { position: "fixed", inset: 0, width: "100vw", height: "100dvh", zIndex: 9998, borderRadius: 0 } : undefined}
-              />
-            ) : (
-              <iframe
-                key={activeGame.game_id}
-                className="game-iframe"
-                sandbox="allow-scripts allow-same-origin"
-                title={activeGame.title}
-                src={resolveMediaUrl(activeGame.app_url)}
-                style={fullscreen ? { position: "fixed", inset: 0, width: "100vw", height: "100dvh", zIndex: 9998, borderRadius: 0 } : undefined}
-              />
-            )}
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "0.5rem" }}>
+            <div style={{ position: "relative", width: "100%", minHeight: 380, borderRadius: 12, overflow: "hidden", background: "#0d1224", border: "1px solid var(--border-subtle)" }}>
+              {gameLoadError ? (
+                <div style={{ padding: "3rem 1.5rem", textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: "0.75rem" }}>
+                  <AlertTriangle size={34} color="#f59e0b" />
+                  <h4 style={{ margin: 0 }}>Unable to launch {activeGame.title}</h4>
+                  <p style={{ margin: 0, maxWidth: 440, color: "var(--text-muted)", fontSize: "0.86rem" }}>{gameLoadError}</p>
+                  <button className="btn btn-primary" onClick={() => setReloadNonce((n) => n + 1)}>
+                    <RefreshCw size={14} /> Retry Launch
+                  </button>
+                </div>
+              ) : activeGame.runtime_type === "SANDBOX_HTML" ? (
+                <iframe
+                  ref={iframeRef}
+                  key={`${activeGame.game_id}-${reloadNonce}`}
+                  className="game-iframe"
+                  sandbox="allow-scripts"
+                  title={activeGame.title}
+                  srcDoc={activeGame.html_bundle}
+                  onLoad={() => setGameLoading(false)}
+                  onError={() => { setGameLoading(false); setGameLoadError("Sandbox failed to render this HTML5 game."); }}
+                  style={{
+                    background: "#0d1224",
+                    ...(fullscreen ? { position: "fixed", inset: 0, width: "100vw", height: "100dvh", zIndex: 9998, borderRadius: 0 } : {})
+                  }}
+                />
+              ) : (
+                <iframe
+                  ref={iframeRef}
+                  key={`${activeGame.game_id}-${reloadNonce}`}
+                  className="game-iframe"
+                  sandbox="allow-scripts allow-same-origin allow-pointer-lock"
+                  allow="autoplay; fullscreen; gamepad"
+                  title={activeGame.title}
+                  src={resolveMediaUrl(activeGame.app_url)}
+                  onLoad={() => setGameLoading(false)}
+                  onError={() => { setGameLoading(false); setGameLoadError("Failed to load external game URL. Verify the host allows embedding."); }}
+                  style={{
+                    background: "#0d1224",
+                    ...(fullscreen ? { position: "fixed", inset: 0, width: "100vw", height: "100dvh", zIndex: 9998, borderRadius: 0 } : {})
+                  }}
+                />
+              )}
+
+              {gameLoading && !gameLoadError && (
+                <div style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", background: "rgba(13,18,36,0.92)", gap: "0.65rem", pointerEvents: "none" }}>
+                  <RefreshCw size={26} color="var(--gold)" />
+                  <span style={{ fontSize: "0.86rem", color: "#e2e8f0" }}>Loading {activeGame.title}…</span>
+                </div>
+              )}
+            </div>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "0.5rem", gap: "0.5rem", flexWrap: "wrap" }}>
               <span style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
-                {activeGame.category || "CASUAL"} • {activeGame.orientation || "RESPONSIVE"} • {activeSession ? "Signed Session Active" : "Preview"}
+                {activeGame.category || "CASUAL"} • {activeGame.orientation || "RESPONSIVE"} • v{activeGame.version || "1.0.0"}
+                {activeGame.controls_hint ? ` • Controls: ${activeGame.controls_hint}` : ""}
+                {activeSession ? " • Signed Session Active" : " • Preview"}
               </span>
-              <button className="btn btn-pill" onClick={() => setFullscreen((f) => !f)} style={fullscreen ? { position: "fixed", top: 14, right: 14, zIndex: 9999 } : undefined}>
-                {fullscreen ? <><Minimize2 size={14} /> Exit Fullscreen</> : <><Maximize2 size={14} /> Fullscreen</>}
-              </button>
+              <div style={{ display: "flex", gap: "0.4rem" }}>
+                <button className="btn btn-pill" onClick={() => setReloadNonce((n) => n + 1)}><RefreshCw size={13} /> Reload</button>
+                <button className="btn btn-pill" onClick={() => setFullscreen((f) => !f)} style={fullscreen ? { position: "fixed", top: 14, right: 14, zIndex: 9999 } : undefined}>
+                  {fullscreen ? <><Minimize2 size={14} /> Exit Fullscreen</> : <><Maximize2 size={14} /> Fullscreen</>}
+                </button>
+              </div>
             </div>
 
             <p style={{ fontSize: "0.86rem", color: "var(--text-muted)", margin: "0.65rem 0 0" }}>

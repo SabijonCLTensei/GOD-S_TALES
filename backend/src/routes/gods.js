@@ -169,17 +169,34 @@ router.get("/gods/:godId", optionalAuth, async (req, res) => {
     ).rows;
 
     const liveRes = await pool.query(
-      `SELECT stream_id, title, status, viewer_count, likes_count, started_at
+      `SELECT stream_id, title, status, viewer_count, likes_count, started_at, last_heartbeat_at
        FROM live_stream
-       WHERE host_god_id = $1 AND status = 'LIVE'
+       WHERE host_god_id = $1
+         AND status IN ('LIVE', 'RECONNECTING')
+         AND last_heartbeat_at >= NOW() - INTERVAL '45 seconds'
        ORDER BY started_at DESC
        LIMIT 1`,
       [godId]
     ).catch(() => ({ rows: [] }));
 
-    const activeLiveStream = liveRes.rows[0]
+    const liveRow = liveRes.rows[0] || null;
+    const isHostConnectedFn = req.app?.locals?.isHostConnectedForStream;
+    const genuinelyLive = Boolean(
+      liveRow &&
+      (
+        (typeof isHostConnectedFn === "function" && isHostConnectedFn(liveRow.stream_id)) ||
+        (Date.now() - new Date(liveRow.last_heartbeat_at).getTime() <= 45_000)
+      )
+    );
+
+    const activeLiveStream = genuinelyLive
       ? {
-          ...liveRes.rows[0],
+          stream_id: liveRow.stream_id,
+          title: liveRow.title,
+          status: liveRow.status,
+          viewer_count: liveRow.viewer_count,
+          likes_count: liveRow.likes_count,
+          started_at: liveRow.started_at,
           host_god_id: god.god_id,
           host_godname: god.godname
         }

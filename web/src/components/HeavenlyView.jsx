@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Compass, Film, Users, MessageCircle, Send, Sparkles, Trophy } from "lucide-react";
+import { Compass, Film, Users, MessageCircle, Send, Sparkles, Trophy, Video, Phone, Trash2, Edit3, CornerUpLeft } from "lucide-react";
 import { api, resolveMediaUrl } from "../api";
+import { callClient } from "../utils/callClient";
 import ShortsFeedView from "./ShortsFeedView";
 import PantheonFeedView from "./PantheonFeedView";
 import { formatRelativeTime, getConceptGradient, getInitials } from "../utils/cosmicArt";
@@ -15,6 +16,7 @@ export default function HeavenlyView({
   onOpenWorld,
   onOpenGames,
   onOpenDomain,
+  onStartCall,
   onRefreshDashboard,
   notify
 }) {
@@ -31,9 +33,14 @@ export default function HeavenlyView({
   const [leaderboard, setLeaderboard] = useState([]);
   const [sortBy, setSortBy] = useState("angels");
   const [messages, setMessages] = useState([]);
+  const [callHistory, setCallHistory] = useState([]);
   const [activePeerId, setActivePeerId] = useState("");
   const [peerSearch, setPeerSearch] = useState("");
   const [pmBody, setPmBody] = useState("");
+  const [replyTo, setReplyTo] = useState(null);
+  const [editingPmId, setEditingPmId] = useState(null);
+  const [editBody, setEditBody] = useState("");
+  const [onlineIds, setOnlineIds] = useState(new Set());
   const chatBottomRef = useRef(null);
 
   useEffect(() => {
@@ -72,14 +79,30 @@ export default function HeavenlyView({
     loadAll(sortBy);
   }, [sortBy]);
 
-  // Live refresh Whispers every 8 seconds while viewing Messenger
+  // Real-time Whisper push + online presence via authenticated /ws/calls socket
   useEffect(() => {
-    if (subMode !== "WHISPERS") return undefined;
+    setOnlineIds(new Set(callClient.onlineGodIds));
+    const unsub = callClient.subscribe((msg) => {
+      if (msg.type === "CALL_WS_READY" || msg.type === "PRESENCE_UPDATE") {
+        setOnlineIds(new Set(callClient.onlineGodIds));
+      } else if (["WHISPER_MESSAGE", "WHISPER_EDIT", "WHISPER_DELETE", "WHISPER_REACT", "WHISPER_READ"].includes(msg.type)) {
+        api.getMessages().then((res) => setMessages(res.messages || [])).catch(() => {});
+      }
+    });
+    return unsub;
+  }, []);
+
+  // Load private call history for selected peer & mark messages read
+  useEffect(() => {
+    if (subMode !== "WHISPERS" || !activePeerId) return undefined;
+    api.getCallHistory(activePeerId).then((r) => setCallHistory(r.calls || [])).catch(() => {});
+    api.markMessagesRead(activePeerId).catch(() => {});
     const id = setInterval(() => {
       api.getMessages().then((res) => setMessages(res.messages || [])).catch(() => {});
-    }, 8000);
+      api.getCallHistory(activePeerId).then((r) => setCallHistory(r.calls || [])).catch(() => {});
+    }, 15_000);
     return () => clearInterval(id);
-  }, [subMode]);
+  }, [subMode, activePeerId]);
 
   const shortsItems = useMemo(() => {
     const heavenly = (fyp.heavenly_posts || []).map((p) => ({
@@ -438,7 +461,10 @@ export default function HeavenlyView({
                       {pAvatar ? <img src={pAvatar} alt={p.godname} className="avatar-img" /> : getInitials(p.godname)}
                     </div>
                     <div style={{ minWidth: 0, flex: 1 }}>
-                      <div style={{ fontWeight: 700, fontSize: "0.86rem" }}>{p.godname}</div>
+                      <div style={{ fontWeight: 700, fontSize: "0.86rem", display: "flex", alignItems: "center", gap: 5 }}>
+                        <span style={{ width: 8, height: 8, borderRadius: "999px", background: onlineIds.has(String(p.god_id)) ? "#22c55e" : "#64748b", flexShrink: 0 }} />
+                        <span>{p.godname}</span>
+                      </div>
                       <div style={{ fontSize: "0.74rem", color: "var(--text-muted)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                         {p.lastMsg ? p.lastMsg.body : "Start a whisper..."}
                       </div>
@@ -450,12 +476,52 @@ export default function HeavenlyView({
 
             <div style={{ display: "flex", flexDirection: "column", justifyContent: "space-between", minHeight: 400 }}>
               <div>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingBottom: "0.65rem", borderBottom: "1px solid var(--border-subtle)", marginBottom: "0.75rem" }}>
-                  <strong>{activePeer ? `Whispering with ${activePeer.godname}` : "Select a God"}</strong>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingBottom: "0.65rem", borderBottom: "1px solid var(--border-subtle)", marginBottom: "0.75rem", gap: "0.5rem", flexWrap: "wrap" }}>
+                  <div>
+                    <strong>{activePeer ? `Whispering with ${activePeer.godname}` : "Select a God"}</strong>
+                    {activePeer && (
+                      <div style={{ fontSize: "0.72rem", color: onlineIds.has(String(activePeer.god_id)) ? "#22c55e" : "var(--text-muted)" }}>
+                        {onlineIds.has(String(activePeer.god_id)) ? "Online now" : "Offline"}
+                      </div>
+                    )}
+                  </div>
                   {activePeer && (
-                    <button className="btn btn-pill" onClick={() => onOpenGod(activePeer.god_id)}>View Domain</button>
+                    <div style={{ display: "flex", gap: "0.4rem", alignItems: "center" }}>
+                      {onStartCall && (
+                        <>
+                          <button
+                            className="btn btn-pill"
+                            title="Voice Call"
+                            onClick={() => onStartCall(activePeer, "AUDIO")}
+                            style={{ background: "rgba(34,197,94,0.18)", color: "#86efac", border: "1px solid rgba(34,197,94,0.4)" }}
+                          >
+                            <Phone size={14} /> Audio
+                          </button>
+                          <button
+                            className="btn btn-pill"
+                            title="Video Call"
+                            onClick={() => onStartCall(activePeer, "VIDEO")}
+                            style={{ background: "rgba(56,189,248,0.18)", color: "#7dd3fc", border: "1px solid rgba(56,189,248,0.4)" }}
+                          >
+                            <Video size={14} /> Video Call
+                          </button>
+                        </>
+                      )}
+                      <button className="btn btn-pill" onClick={() => onOpenGod(activePeer.god_id)}>View Domain</button>
+                    </div>
                   )}
                 </div>
+
+                {callHistory.length > 0 && (
+                  <div style={{ marginBottom: "0.65rem", display: "flex", gap: "0.35rem", flexWrap: "wrap" }}>
+                    {callHistory.slice(0, 3).map((ch) => (
+                      <span key={ch.call_id} className="badge" style={{ fontSize: "0.68rem" }}>
+                        {ch.call_type === "AUDIO" ? "📞" : "📹"} {ch.status}
+                        {ch.duration_sec > 0 ? ` (${ch.duration_sec}s)` : ""} • {formatRelativeTime(ch.started_at)}
+                      </span>
+                    ))}
+                  </div>
+                )}
 
                 <div style={{ display: "flex", flexDirection: "column", gap: "0.55rem", maxHeight: 300, overflowY: "auto", paddingRight: "0.3rem" }}>
                   {activeThreadMessages.length === 0 ? (
@@ -463,11 +529,38 @@ export default function HeavenlyView({
                   ) : (
                     activeThreadMessages.map((pm) => {
                       const isMe = pm.sender_god_id === activeGod.god_id;
+                      const isEditing = editingPmId === pm.pm_id;
                       return (
                         <div key={pm.pm_id} className={`chat-bubble ${isMe ? "chat-bubble-me" : "chat-bubble-them"}`}>
-                          <div>{pm.body}</div>
-                          <div style={{ fontSize: "0.68rem", color: "var(--text-muted)", marginTop: "0.25rem", textAlign: isMe ? "right" : "left" }}>
-                            {formatRelativeTime(pm.created_at)}
+                          {pm.is_deleted ? (
+                            <em style={{ opacity: 0.65 }}>Message removed</em>
+                          ) : isEditing ? (
+                            <div style={{ display: "flex", gap: "0.35rem" }}>
+                              <input className="input" style={{ marginTop: 0 }} value={editBody} onChange={(e) => setEditBody(e.target.value)} />
+                              <button className="btn btn-primary" onClick={async () => {
+                                await api.editMessage(pm.pm_id, editBody);
+                                setEditingPmId(null);
+                                const r = await api.getMessages();
+                                setMessages(r.messages || []);
+                              }}>Save</button>
+                            </div>
+                          ) : (
+                            <div>{pm.body}</div>
+                          )}
+                          <div style={{ fontSize: "0.68rem", color: "var(--text-muted)", marginTop: "0.25rem", display: "flex", justifyContent: isMe ? "flex-end" : "flex-start", alignItems: "center", gap: "0.45rem" }}>
+                            <span>{formatRelativeTime(pm.created_at)}{pm.edited_at ? " (edited)" : ""}{isMe && pm.read_at ? " · Seen" : ""}</span>
+                            {!pm.is_deleted && (
+                              <>
+                                <button type="button" onClick={() => setReplyTo(pm)} style={{ background: "none", border: "none", color: "var(--cyan)", cursor: "pointer", padding: 0 }} title="Reply"><CornerUpLeft size={11} /></button>
+                                <button type="button" onClick={async () => { await api.reactMessage(pm.pm_id, "❤️"); api.getMessages().then((r) => setMessages(r.messages || [])).catch(() => {}); }} style={{ background: "none", border: "none", cursor: "pointer", padding: 0 }} title="React">❤️</button>
+                                {isMe && (
+                                  <>
+                                    <button type="button" onClick={() => { setEditingPmId(pm.pm_id); setEditBody(pm.body); }} style={{ background: "none", border: "none", color: "var(--gold)", cursor: "pointer", padding: 0 }} title="Edit"><Edit3 size={11} /></button>
+                                    <button type="button" onClick={async () => { await api.deleteMessage(pm.pm_id); api.getMessages().then((r) => setMessages(r.messages || [])).catch(() => {}); }} style={{ background: "none", border: "none", color: "#fb7185", cursor: "pointer", padding: 0 }} title="Delete"><Trash2 size={11} /></button>
+                                  </>
+                                )}
+                              </>
+                            )}
                           </div>
                         </div>
                       );
@@ -477,7 +570,17 @@ export default function HeavenlyView({
                 </div>
               </div>
 
-              <form onSubmit={handleSendPm} style={{ display: "flex", gap: "0.5rem", marginTop: "0.85rem" }}>
+              {replyTo && (
+                <div style={{ fontSize: "0.75rem", color: "var(--cyan)", display: "flex", justifyContent: "space-between", background: "var(--bg-elevated)", padding: "0.3rem 0.6rem", borderRadius: 8, marginTop: "0.4rem" }}>
+                  <span>Replying to: {replyTo.body?.slice(0, 60)}</span>
+                  <button type="button" style={{ background: "none", border: "none", color: "#fff", cursor: "pointer" }} onClick={() => setReplyTo(null)}>✕</button>
+                </div>
+              )}
+
+              <form onSubmit={(e) => {
+                setReplyTo(null);
+                handleSendPm(e);
+              }} style={{ display: "flex", gap: "0.5rem", marginTop: "0.85rem" }}>
                 <input
                   className="input"
                   style={{ marginTop: 0 }}

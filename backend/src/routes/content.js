@@ -52,6 +52,16 @@ async function resolveWorldActor(client, worldId, godId, requiredPermission = nu
     throw err;
   }
 
+  const banRes = await client.query(
+    "SELECT 1 FROM world_ban WHERE world_id = $1 AND god_id = $2",
+    [worldId, godId]
+  ).catch(() => ({ rows: [] }));
+  if (banRes.rows.length > 0) {
+    const err = new Error("Access denied: You have been banned from this World.");
+    err.status = 403;
+    throw err;
+  }
+
   const m = mRes.rows[0];
   if (requiredPermission && !m[requiredPermission]) {
     const err = new Error(`Your World role (${m.name}) does not permit this action (${requiredPermission}).`);
@@ -106,7 +116,7 @@ router.get("/:worldId/tales", optionalAuth, async (req, res) => {
 
     const talesRes = await pool.query(
       `SELECT t.tale_id, t.world_id, t.author_avatar_id, t.author_is_creator, t.title, t.summary,
-              t.canon_status, t.likes_count, t.created_at, t.updated_at,
+              t.canon_status, t.likes_count, COALESCE(t.is_pinned, FALSE) AS is_pinned, t.created_at, t.updated_at,
               COALESCE(a.is_identity_revealed, FALSE) AS is_identity_revealed,
               CASE
                 WHEN t.author_is_creator THEN g.godname || ' (Creator)'
@@ -124,7 +134,7 @@ router.get("/:worldId/tales", optionalAuth, async (req, res) => {
        JOIN god g ON g.god_id = t.author_god_id
        LEFT JOIN avatar a ON a.avatar_id = t.author_avatar_id
        WHERE t.world_id = $1
-       ORDER BY t.created_at DESC`,
+       ORDER BY COALESCE(t.is_pinned, FALSE) DESC, t.created_at DESC`,
       [worldId, viewerGodId]
     );
 
@@ -621,12 +631,18 @@ router.get("/:worldId/convo", optionalAuth, async (req, res) => {
       pool.query("SELECT * FROM convo_channel WHERE world_id = $1 ORDER BY name ASC", [worldId]),
       pool.query(
         `SELECT message_id, channel_id, world_id, sender_avatar_id, sender_display_name,
-                sender_role_badge, is_idea_proposal, idea_status, body, created_at
+                sender_role_badge, is_idea_proposal, idea_status, body,
+                COALESCE(is_pinned, FALSE) AS is_pinned,
+                COALESCE(is_announcement, FALSE) AS is_announcement,
+                COALESCE(media_url, '') AS media_url,
+                COALESCE(media_type, '') AS media_type,
+                (sender_god_id = $2) AS is_mine,
+                created_at
          FROM convo_message
          WHERE world_id = $1
-         ORDER BY created_at ASC
+         ORDER BY COALESCE(is_pinned, FALSE) DESC, created_at ASC
          LIMIT 200`,
-        [worldId]
+        [worldId, req.god?.god_id || null]
       )
     ]);
     return res.json({ channels: channels.rows, messages: messages.rows });
@@ -635,17 +651,18 @@ router.get("/:worldId/convo", optionalAuth, async (req, res) => {
   }
 });
 
-// POST /api/worlds/:worldId/convo — Post message or scenario idea in Convo
+// POST /api/worlds/:worldId/convo — Post message, announcement, media, or scenario idea in Convo
 router.post("/:worldId/convo", requireAuth, async (req, res) => {
   try {
     const { worldId } = req.params;
-    const { channel_id, body, is_idea_proposal } = req.body;
-    if (!body || !body.trim()) {
-      return res.status(400).json({ error: "Message text is required." });
+    const { channel_id, body, is_idea_proposal, is_announcement, media_url, media_type } = req.body;
+    if ((!body || !body.trim()) && !media_url) {
+      return res.status(400).json({ error: "Message text or media attachment is required." });
     }
 
     const msg = await withTransaction(async (client) => {
       const actor = await resolveWorldActor(client, worldId, req.god.god_id, "can_post_convo", true);
+      const allowAnnouncement = Boolean(is_announcement) && (actor.isCreator || actor.isModerator);
       let targetChannelId = channel_id;
       if (!targetChannelId) {
         const ch = await client.query(
@@ -657,9 +674,11 @@ router.post("/:worldId/convo", requireAuth, async (req, res) => {
 
       const ins = await client.query(
         `INSERT INTO convo_message
-         (channel_id, world_id, sender_avatar_id, sender_god_id, sender_display_name, sender_role_badge, is_idea_proposal, idea_status, body)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-         RETURNING message_id, channel_id, world_id, sender_avatar_id, sender_display_name, sender_role_badge, is_idea_proposal, idea_status, body, created_at`,
+         (channel_id, world_id, sender_avatar_id, sender_god_id, sender_display_name, sender_role_badge,
+          is_idea_proposal, idea_status, body, is_announcement, is_pinned, media_url, media_type)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11, $12)
+         RETURNING message_id, channel_id, world_id, sender_avatar_id, sender_display_name, sender_role_badge,
+                   is_idea_proposal, idea_status, body, is_pinned, is_announcement, media_url, media_type, created_at`,
         [
           targetChannelId,
           worldId,
@@ -669,10 +688,13 @@ router.post("/:worldId/convo", requireAuth, async (req, res) => {
           actor.roleBadge,
           Boolean(is_idea_proposal),
           is_idea_proposal ? "PROPOSED" : null,
-          body.trim()
+          String(body || "").trim(),
+          allowAnnouncement,
+          String(media_url || "").trim(),
+          String(media_type || "").toUpperCase().slice(0, 16)
         ]
       );
-      return ins.rows[0];
+      return { ...ins.rows[0], is_mine: true };
     });
 
     return res.status(201).json({ message_item: msg });
@@ -741,6 +763,103 @@ router.patch("/:worldId/convo/:messageId/idea", requireAuth, async (req, res) =>
     return res.json(outcome);
   } catch (err) {
     return res.status(err.status || 500).json({ error: err.message || "Failed to review Story Idea." });
+  }
+});
+
+// PATCH /api/worlds/:worldId/convo/:messageId/pin — Toggle pin/announcement (Creator/Mod only)
+router.patch("/:worldId/convo/:messageId/pin", requireAuth, async (req, res) => {
+  try {
+    const { worldId, messageId } = req.params;
+    const actor = await resolveWorldActor(pool, worldId, req.god.god_id, null, true);
+    if (!actor.isCreator && !actor.isModerator) {
+      return res.status(403).json({ error: "Only the World Creator or Moderators can pin messages." });
+    }
+    const isPinned = req.body?.is_pinned !== undefined ? Boolean(req.body.is_pinned) : true;
+    const isAnnouncement = req.body?.is_announcement !== undefined ? Boolean(req.body.is_announcement) : isPinned;
+    const upd = await pool.query(
+      `UPDATE convo_message SET is_pinned = $1, is_announcement = $2
+       WHERE message_id = $3 AND world_id = $4
+       RETURNING message_id, is_pinned, is_announcement`,
+      [isPinned, isAnnouncement, messageId, worldId]
+    );
+    if (upd.rows.length === 0) return res.status(404).json({ error: "Message not found." });
+    return res.json({ message_item: upd.rows[0] });
+  } catch (err) {
+    return res.status(err.status || 500).json({ error: err.message || "Failed to pin message." });
+  }
+});
+
+// DELETE /api/worlds/:worldId/convo/:messageId — Delete message (author, Creator, or Mod)
+router.delete("/:worldId/convo/:messageId", requireAuth, async (req, res) => {
+  try {
+    const { worldId, messageId } = req.params;
+    const actor = await resolveWorldActor(pool, worldId, req.god.god_id, null, true);
+    const mRes = await pool.query("SELECT sender_god_id FROM convo_message WHERE message_id = $1 AND world_id = $2", [messageId, worldId]);
+    if (mRes.rows.length === 0) return res.status(404).json({ error: "Message not found." });
+    const isAuthor = mRes.rows[0].sender_god_id === req.god.god_id;
+    if (!isAuthor && !actor.isCreator && !actor.isModerator) {
+      return res.status(403).json({ error: "Permission denied to delete this message." });
+    }
+    await pool.query("DELETE FROM convo_message WHERE message_id = $1 AND world_id = $2", [messageId, worldId]);
+    return res.json({ message: "Message removed." });
+  } catch (err) {
+    return res.status(err.status || 500).json({ error: err.message || "Failed to delete message." });
+  }
+});
+
+// PATCH /api/worlds/:worldId/tales/:taleId/pin — Toggle pinned Tale (Creator/Mod only)
+router.patch("/:worldId/tales/:taleId/pin", requireAuth, async (req, res) => {
+  try {
+    const { worldId, taleId } = req.params;
+    const actor = await resolveWorldActor(pool, worldId, req.god.god_id, null, true);
+    if (!actor.isCreator && !actor.isModerator) {
+      return res.status(403).json({ error: "Only the World Creator or Moderators can pin Tales." });
+    }
+    const isPinned = req.body?.is_pinned !== undefined ? Boolean(req.body.is_pinned) : true;
+    const upd = await pool.query(
+      "UPDATE tale SET is_pinned = $1, updated_at = NOW() WHERE tale_id = $2 AND world_id = $3 RETURNING tale_id, is_pinned",
+      [isPinned, taleId, worldId]
+    );
+    if (upd.rows.length === 0) return res.status(404).json({ error: "Tale not found." });
+    return res.json({ tale: upd.rows[0] });
+  } catch (err) {
+    return res.status(err.status || 500).json({ error: err.message || "Failed to pin Tale." });
+  }
+});
+
+// DELETE /api/worlds/:worldId/tales/:taleId — Delete Tale (author, Creator, or Mod)
+router.delete("/:worldId/tales/:taleId", requireAuth, async (req, res) => {
+  try {
+    const { worldId, taleId } = req.params;
+    const actor = await resolveWorldActor(pool, worldId, req.god.god_id, null, true);
+    const tRes = await pool.query("SELECT author_god_id FROM tale WHERE tale_id = $1 AND world_id = $2", [taleId, worldId]);
+    if (tRes.rows.length === 0) return res.status(404).json({ error: "Tale not found." });
+    const isAuthor = tRes.rows[0].author_god_id === req.god.god_id;
+    if (!isAuthor && !actor.isCreator && !actor.isModerator) {
+      return res.status(403).json({ error: "Permission denied to delete this Tale." });
+    }
+    await pool.query("DELETE FROM tale WHERE tale_id = $1 AND world_id = $2", [taleId, worldId]);
+    return res.json({ message: "Tale removed." });
+  } catch (err) {
+    return res.status(err.status || 500).json({ error: err.message || "Failed to delete Tale." });
+  }
+});
+
+// DELETE /api/worlds/:worldId/media/:mediaId — Delete Media (uploader, Creator, or Mod)
+router.delete("/:worldId/media/:mediaId", requireAuth, async (req, res) => {
+  try {
+    const { worldId, mediaId } = req.params;
+    const actor = await resolveWorldActor(pool, worldId, req.god.god_id, null, true);
+    const mRes = await pool.query("SELECT uploader_god_id FROM media WHERE media_id = $1 AND world_id = $2", [mediaId, worldId]);
+    if (mRes.rows.length === 0) return res.status(404).json({ error: "Media not found." });
+    const isUploader = mRes.rows[0].uploader_god_id === req.god.god_id;
+    if (!isUploader && !actor.isCreator && !actor.isModerator) {
+      return res.status(403).json({ error: "Permission denied to delete this Media item." });
+    }
+    await pool.query("DELETE FROM media WHERE media_id = $1 AND world_id = $2", [mediaId, worldId]);
+    return res.json({ message: "Media removed." });
+  } catch (err) {
+    return res.status(err.status || 500).json({ error: err.message || "Failed to delete Media." });
   }
 });
 

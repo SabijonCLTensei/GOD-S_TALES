@@ -53,24 +53,54 @@ async function getWorldActorPermissions(client, worldId, godId) {
   };
 }
 
-// GET /api/worlds — Discoverable Worlds + Caller's own non-deleted Worlds
+// GET /api/worlds — Discoverable Worlds (searchable & filterable by category/template/concept) + Caller's own
 router.get("/", optionalAuth, async (req, res) => {
   try {
     const requesterGodId = req.god?.god_id || null;
+    const q = String(req.query.q || "").trim();
+    const category = String(req.query.category || "").trim().toUpperCase();
+    const template = String(req.query.template || "").trim().toUpperCase();
+    const conceptId = String(req.query.concept_id || "").trim();
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit || "50", 10) || 50));
+
+    const params = [requesterGodId];
+    const conds = [
+      "w.status <> 'DELETED'",
+      "((w.visibility IN ('PUBLIC', 'RESTRICTED') AND w.status IN ('PUBLISHED', 'ACTIVE', 'PAUSED', 'ARCHIVED')) OR w.creator_god_id = $1)"
+    ];
+    if (q) {
+      params.push(`%${q}%`);
+      conds.push(`(w.name ILIKE $${params.length} OR w.tagline ILIKE $${params.length} OR w.description ILIKE $${params.length} OR w.category ILIKE $${params.length})`);
+    }
+    if (category && category !== "ALL") {
+      params.push(category);
+      conds.push(`UPPER(w.category) = $${params.length}`);
+    }
+    if (template && template !== "ALL") {
+      params.push(template);
+      conds.push(`UPPER(w.template_type) = $${params.length}`);
+    }
+    if (conceptId) {
+      params.push(conceptId);
+      conds.push(`w.primary_concept_id = $${params.length}`);
+    }
+    params.push(limit);
+
     const worlds = await pool.query(
       `SELECT w.*, g.godname AS creator_godname, c.name AS primary_concept_name,
               (SELECT COUNT(*)::int FROM world_member wm WHERE wm.world_id = w.world_id AND wm.status = 'ACTIVE') AS member_count,
-              (SELECT COUNT(*)::int FROM tale t WHERE t.world_id = w.world_id) AS tale_count
+              (SELECT COUNT(*)::int FROM tale t WHERE t.world_id = w.world_id) AS tale_count,
+              EXISTS (
+                SELECT 1 FROM world_member wm JOIN avatar a ON a.avatar_id = wm.avatar_id
+                WHERE wm.world_id = w.world_id AND a.god_id = $1 AND wm.status = 'ACTIVE'
+              ) AS is_member
        FROM world w
        JOIN god g ON g.god_id = w.creator_god_id
        LEFT JOIN concept c ON c.concept_id = w.primary_concept_id
-       WHERE w.status <> 'DELETED'
-         AND (
-           (w.visibility IN ('PUBLIC', 'RESTRICTED') AND w.status IN ('PUBLISHED', 'ACTIVE', 'PAUSED', 'ARCHIVED'))
-           OR w.creator_god_id = $1
-         )
-       ORDER BY w.created_at DESC`,
-      [requesterGodId]
+       WHERE ${conds.join(" AND ")}
+       ORDER BY member_count DESC, w.created_at DESC
+       LIMIT $${params.length}`,
+      params
     );
     return res.json({ worlds: worlds.rows });
   } catch (err) {
@@ -83,7 +113,7 @@ router.post("/", requireAuth, async (req, res) => {
   try {
     const {
       name, tagline, description, main_scenario, template_type,
-      visibility, primary_concept_id, rules, roles
+      visibility, primary_concept_id, rules, roles, cover_url, category, entry_questions
     } = req.body;
 
     if (!name || !main_scenario) {
@@ -144,9 +174,12 @@ router.post("/", requireAuth, async (req, res) => {
       }
 
       const slug = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-") + "-" + Math.floor(100 + Math.random() * 900);
+      const cleanQuestions = Array.isArray(entry_questions)
+        ? entry_questions.map((q) => String(q || "").trim()).filter(Boolean).slice(0, 5)
+        : [];
       const wRes = await client.query(
-        `INSERT INTO world (creator_god_id, name, slug, tagline, description, main_scenario, template_type, visibility, status, primary_concept_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'ACTIVE', $9)
+        `INSERT INTO world (creator_god_id, name, slug, tagline, description, main_scenario, cover_url, category, entry_questions, template_type, visibility, status, primary_concept_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, 'ACTIVE', $12)
          RETURNING *`,
         [
           godId,
@@ -155,6 +188,9 @@ router.post("/", requireAuth, async (req, res) => {
           tagline || "",
           description || "",
           main_scenario.trim(),
+          String(cover_url || "").trim(),
+          String(category || "GENERAL").trim().toUpperCase().slice(0, 48),
+          JSON.stringify(cleanQuestions),
           (template_type || "CUSTOM").toUpperCase(),
           (visibility || "PUBLIC").toUpperCase(),
           primary_concept_id || null
@@ -316,15 +352,18 @@ router.get("/:worldId", optionalAuth, async (req, res) => {
   }
 });
 
-// PATCH /api/worlds/:worldId — Update World settings or lifecycle status
+// PATCH /api/worlds/:worldId — Update World settings, cover, category, entry questions, or lifecycle status
 router.patch("/:worldId", requireAuth, async (req, res) => {
   try {
     const { worldId } = req.params;
-    const { tagline, description, main_scenario, visibility, status } = req.body;
+    const { tagline, description, main_scenario, visibility, status, cover_url, category, entry_questions } = req.body;
     const wRes = await pool.query("SELECT creator_god_id FROM world WHERE world_id = $1", [worldId]);
     if (wRes.rows.length === 0 || wRes.rows[0].creator_god_id !== req.god.god_id) {
       return res.status(403).json({ error: "Only the World Creator can edit World settings." });
     }
+    const questionsJson = Array.isArray(entry_questions)
+      ? JSON.stringify(entry_questions.map((q) => String(q || "").trim()).filter(Boolean).slice(0, 5))
+      : null;
     const upd = await pool.query(
       `UPDATE world
        SET tagline = COALESCE($1, tagline),
@@ -332,10 +371,23 @@ router.patch("/:worldId", requireAuth, async (req, res) => {
            main_scenario = COALESCE($3, main_scenario),
            visibility = COALESCE($4, visibility),
            status = COALESCE($5, status),
+           cover_url = COALESCE($6, cover_url),
+           category = COALESCE($7, category),
+           entry_questions = COALESCE($8::jsonb, entry_questions),
            updated_at = NOW()
-       WHERE world_id = $6
+       WHERE world_id = $9
        RETURNING *`,
-      [tagline, description, main_scenario, visibility?.toUpperCase(), status?.toUpperCase(), worldId]
+      [
+        tagline,
+        description,
+        main_scenario,
+        visibility?.toUpperCase(),
+        status?.toUpperCase(),
+        cover_url !== undefined ? String(cover_url).trim() : null,
+        category !== undefined ? String(category).trim().toUpperCase().slice(0, 48) : null,
+        questionsJson,
+        worldId
+      ]
     );
     return res.json({ world: upd.rows[0] });
   } catch (err) {
@@ -660,6 +712,186 @@ router.post("/:worldId/invitations/:invitationId/respond", requireAuth, async (r
   } catch (err) {
     if (err.code === "23505") return res.status(409).json({ error: "Avatar name taken or you already belong to this World." });
     return res.status(err.status || 500).json({ error: err.message || "Failed to respond to invitation." });
+  }
+});
+
+// POST /api/worlds/:worldId/leave — Leave a World as a member
+router.post("/:worldId/leave", requireAuth, async (req, res) => {
+  try {
+    const { worldId } = req.params;
+    const wRes = await pool.query("SELECT creator_god_id FROM world WHERE world_id = $1", [worldId]);
+    if (wRes.rows.length === 0) return res.status(404).json({ error: "World not found." });
+    if (wRes.rows[0].creator_god_id === req.god.god_id) {
+      return res.status(400).json({ error: "World Creators cannot leave their own World. Archive it instead." });
+    }
+    const upd = await pool.query(
+      `UPDATE world_member wm SET status = 'REMOVED'
+       FROM avatar a
+       WHERE wm.avatar_id = a.avatar_id AND wm.world_id = $1 AND a.god_id = $2 AND wm.status = 'ACTIVE'
+       RETURNING wm.member_id`,
+      [worldId, req.god.god_id]
+    );
+    if (upd.rows.length === 0) return res.status(404).json({ error: "You are not an active member of this World." });
+    return res.json({ message: "Left World successfully." });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to leave World." });
+  }
+});
+
+// GET /api/worlds/:worldId/bans — List banned Gods (Creator/Mod only)
+router.get("/:worldId/bans", requireAuth, async (req, res) => {
+  try {
+    const { worldId } = req.params;
+    const actor = await getWorldActorPermissions(pool, worldId, req.god.god_id);
+    if (!actor.isCreator && !actor.permissions?.can_remove_members) {
+      return res.status(403).json({ error: "Permission denied." });
+    }
+    const rows = await pool.query(
+      `SELECT wb.*, g.godname FROM world_ban wb JOIN god g ON g.god_id = wb.god_id
+       WHERE wb.world_id = $1 ORDER BY wb.created_at DESC`,
+      [worldId]
+    );
+    return res.json({ bans: rows.rows });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to load bans." });
+  }
+});
+
+// POST /api/worlds/:worldId/ban — Ban a God from a World (Creator/Mod only)
+router.post("/:worldId/ban", requireAuth, async (req, res) => {
+  try {
+    const { worldId } = req.params;
+    const { god_id, reason } = req.body || {};
+    if (!god_id) return res.status(400).json({ error: "god_id is required." });
+    const wRes = await pool.query("SELECT creator_god_id FROM world WHERE world_id = $1", [worldId]);
+    if (wRes.rows.length === 0) return res.status(404).json({ error: "World not found." });
+    if (wRes.rows[0].creator_god_id === god_id) {
+      return res.status(400).json({ error: "Cannot ban the World Creator." });
+    }
+    const actor = await getWorldActorPermissions(pool, worldId, req.god.god_id);
+    if (!actor.isCreator && !actor.permissions?.can_remove_members) {
+      return res.status(403).json({ error: "Permission denied to ban members." });
+    }
+    await withTransaction(async (client) => {
+      await client.query(
+        `INSERT INTO world_ban (world_id, god_id, banned_by_god_id, reason)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (world_id, god_id) DO UPDATE SET reason = EXCLUDED.reason, banned_by_god_id = EXCLUDED.banned_by_god_id`,
+        [worldId, god_id, req.god.god_id, String(reason || "").slice(0, 300)]
+      );
+      await client.query(
+        `UPDATE world_member wm SET status = 'REMOVED'
+         FROM avatar a WHERE wm.avatar_id = a.avatar_id AND wm.world_id = $1 AND a.god_id = $2`,
+        [worldId, god_id]
+      );
+    });
+    return res.status(201).json({ message: "User banned from World." });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to ban user." });
+  }
+});
+
+// DELETE /api/worlds/:worldId/ban/:godId — Unban a God from a World
+router.delete("/:worldId/ban/:godId", requireAuth, async (req, res) => {
+  try {
+    const { worldId, godId } = req.params;
+    const actor = await getWorldActorPermissions(pool, worldId, req.god.god_id);
+    if (!actor.isCreator && !actor.permissions?.can_remove_members) {
+      return res.status(403).json({ error: "Permission denied." });
+    }
+    await pool.query("DELETE FROM world_ban WHERE world_id = $1 AND god_id = $2", [worldId, godId]);
+    return res.json({ message: "User unbanned." });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to unban user." });
+  }
+});
+
+// POST /api/worlds/:worldId/channels — Create a new Convo channel
+router.post("/:worldId/channels", requireAuth, async (req, res) => {
+  try {
+    const { worldId } = req.params;
+    const rawName = String(req.body?.name || "").trim().toLowerCase().replace(/[^a-z0-9-_]+/g, "-").replace(/^-+|-+$/g, "");
+    if (!rawName) return res.status(400).json({ error: "Valid channel name is required." });
+    const actor = await getWorldActorPermissions(pool, worldId, req.god.god_id);
+    if (!actor.isCreator && !actor.permissions?.can_edit_rules) {
+      return res.status(403).json({ error: "Only the World Creator or authorized Moderators can create channels." });
+    }
+    const ins = await pool.query(
+      `INSERT INTO convo_channel (world_id, name, description)
+       VALUES ($1, $2, $3) RETURNING *`,
+      [worldId, rawName.slice(0, 40), String(req.body?.description || "").slice(0, 200)]
+    );
+    return res.status(201).json({ channel: ins.rows[0] });
+  } catch (err) {
+    if (err.code === "23505") return res.status(409).json({ error: "Channel already exists." });
+    return res.status(500).json({ error: "Failed to create channel." });
+  }
+});
+
+// PATCH /api/worlds/:worldId/roles/:roleId — Update a custom role
+router.patch("/:worldId/roles/:roleId", requireAuth, async (req, res) => {
+  try {
+    const { worldId, roleId } = req.params;
+    const wRes = await pool.query("SELECT creator_god_id FROM world WHERE world_id = $1", [worldId]);
+    if (wRes.rows.length === 0 || wRes.rows[0].creator_god_id !== req.god.god_id) {
+      return res.status(403).json({ error: "Only the World Creator can edit roles." });
+    }
+    const b = req.body || {};
+    const upd = await pool.query(
+      `UPDATE world_role
+       SET name = COALESCE($1, name),
+           rank_order = COALESCE($2, rank_order),
+           is_moderator = COALESCE($3, is_moderator),
+           can_post_convo = COALESCE($4, can_post_convo),
+           can_upload_media = COALESCE($5, can_upload_media),
+           can_submit_tales = COALESCE($6, can_submit_tales),
+           can_publish_canon = COALESCE($7, can_publish_canon),
+           can_review_entry = COALESCE($8, can_review_entry),
+           can_promote_roles = COALESCE($9, can_promote_roles),
+           can_remove_members = COALESCE($10, can_remove_members),
+           can_edit_rules = COALESCE($11, can_edit_rules)
+       WHERE role_id = $12 AND world_id = $13
+       RETURNING *`,
+      [
+        b.name ? String(b.name).trim() : null,
+        b.rank_order !== undefined ? Number(b.rank_order) : null,
+        b.is_moderator !== undefined ? Boolean(b.is_moderator) : null,
+        b.can_post_convo !== undefined ? Boolean(b.can_post_convo) : null,
+        b.can_upload_media !== undefined ? Boolean(b.can_upload_media) : null,
+        b.can_submit_tales !== undefined ? Boolean(b.can_submit_tales) : null,
+        b.can_publish_canon !== undefined ? Boolean(b.can_publish_canon) : null,
+        b.can_review_entry !== undefined ? Boolean(b.can_review_entry) : null,
+        b.can_promote_roles !== undefined ? Boolean(b.can_promote_roles) : null,
+        b.can_remove_members !== undefined ? Boolean(b.can_remove_members) : null,
+        b.can_edit_rules !== undefined ? Boolean(b.can_edit_rules) : null,
+        roleId,
+        worldId
+      ]
+    );
+    if (upd.rows.length === 0) return res.status(404).json({ error: "Role not found." });
+    return res.json({ role: upd.rows[0] });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to update role." });
+  }
+});
+
+// DELETE /api/worlds/:worldId/roles/:roleId — Delete an unused custom role
+router.delete("/:worldId/roles/:roleId", requireAuth, async (req, res) => {
+  try {
+    const { worldId, roleId } = req.params;
+    const wRes = await pool.query("SELECT creator_god_id FROM world WHERE world_id = $1", [worldId]);
+    if (wRes.rows.length === 0 || wRes.rows[0].creator_god_id !== req.god.god_id) {
+      return res.status(403).json({ error: "Only the World Creator can delete roles." });
+    }
+    const rRes = await pool.query("SELECT is_default FROM world_role WHERE role_id = $1 AND world_id = $2", [roleId, worldId]);
+    if (rRes.rows.length === 0) return res.status(404).json({ error: "Role not found." });
+    if (rRes.rows[0].is_default) return res.status(400).json({ error: "Cannot delete the default role." });
+    const usage = await pool.query("SELECT COUNT(*)::int AS cnt FROM world_member WHERE role_id = $1", [roleId]);
+    if (usage.rows[0].cnt > 0) return res.status(409).json({ error: "Reassign members before deleting this role." });
+    await pool.query("DELETE FROM world_role WHERE role_id = $1 AND world_id = $2", [roleId, worldId]);
+    return res.json({ message: "Role deleted." });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to delete role." });
   }
 });
 

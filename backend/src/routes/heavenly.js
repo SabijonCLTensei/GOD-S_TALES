@@ -505,6 +505,15 @@ router.post("/messages", requireAuth, async (req, res) => {
        VALUES ($1, 'PRIVATE_MESSAGE', 'New Heavenly Whisper', $2, 'HEAVENLY', $3)`,
       [recipient_god_id, `${req.god.godname} sent you a private message.`, req.god.god_id]
     );
+    const push = req.app?.locals?.pushToUser;
+    if (typeof push === "function") {
+      const wsPayload = {
+        type: "WHISPER_MESSAGE",
+        message_item: { ...ins.rows[0], sender_godname: req.god.godname }
+      };
+      push(String(recipient_god_id), wsPayload);
+      push(String(req.god.god_id), wsPayload);
+    }
     return res.status(201).json({ message_item: ins.rows[0] });
   } catch (err) {
     return res.status(500).json({ error: "Failed to send private message." });
@@ -524,6 +533,12 @@ router.patch("/messages/:pmId", requireAuth, async (req, res) => {
       [body, req.params.pmId, req.god.god_id]
     );
     if (upd.rows.length === 0) return res.status(404).json({ error: "Message not found or not editable." });
+    const push = req.app?.locals?.pushToUser;
+    if (typeof push === "function") {
+      const m = upd.rows[0];
+      push(String(m.recipient_god_id), { type: "WHISPER_EDIT", message_item: m });
+      push(String(m.sender_god_id), { type: "WHISPER_EDIT", message_item: m });
+    }
     return res.json({ message_item: upd.rows[0] });
   } catch (err) {
     return res.status(500).json({ error: "Failed to edit private message." });
@@ -541,6 +556,12 @@ router.delete("/messages/:pmId", requireAuth, async (req, res) => {
       [req.params.pmId, req.god.god_id]
     );
     if (upd.rows.length === 0) return res.status(404).json({ error: "Message not found or unauthorized." });
+    const push = req.app?.locals?.pushToUser;
+    if (typeof push === "function") {
+      const m = upd.rows[0];
+      push(String(m.recipient_god_id), { type: "WHISPER_DELETE", message_item: m });
+      push(String(m.sender_god_id), { type: "WHISPER_DELETE", message_item: m });
+    }
     return res.json({ message: "Message deleted.", message_item: upd.rows[0] });
   } catch (err) {
     return res.status(500).json({ error: "Failed to delete private message." });
@@ -570,6 +591,12 @@ router.post("/messages/:pmId/react", requireAuth, async (req, res) => {
       "UPDATE private_message SET reactions = $1::jsonb WHERE pm_id = $2 RETURNING *",
       [JSON.stringify(reactions), req.params.pmId]
     );
+    const push = req.app?.locals?.pushToUser;
+    if (typeof push === "function") {
+      const m = upd.rows[0];
+      push(String(m.recipient_god_id), { type: "WHISPER_REACT", message_item: m });
+      push(String(m.sender_god_id), { type: "WHISPER_REACT", message_item: m });
+    }
     return res.json({ message_item: upd.rows[0] });
   } catch (err) {
     return res.status(500).json({ error: "Failed to react to message." });
@@ -593,6 +620,16 @@ router.post("/messages/read", requireAuth, async (req, res) => {
        RETURNING pm_id`,
       params
     );
+    if (partnerGodId && upd.rows.length > 0) {
+      const push = req.app?.locals?.pushToUser;
+      if (typeof push === "function") {
+        push(String(partnerGodId), {
+          type: "WHISPER_READ",
+          reader_god_id: req.god.god_id,
+          marked_read: upd.rows.length
+        });
+      }
+    }
     return res.json({ marked_read: upd.rows.length });
   } catch (err) {
     return res.status(500).json({ error: "Failed to update read receipts." });

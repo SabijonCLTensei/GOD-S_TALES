@@ -56,12 +56,9 @@ function preferCompatibleVideoCodecs(pc, isHost, codecMode = "vp8") {
 
 async function fetchIceServers() {
   try {
-    const res = await fetch(`${getApiOrigin()}/api/live/ice-config`);
-    if (res.ok) {
-      const data = await res.json();
-      if (Array.isArray(data.iceServers) && data.iceServers.length > 0) {
-        return { iceServers: data.iceServers };
-      }
+    const data = await api.getIceConfig();
+    if (Array.isArray(data?.iceServers) && data.iceServers.length > 0) {
+      return { iceServers: data.iceServers };
     }
   } catch (_) {}
   return RTC_CONFIG;
@@ -685,6 +682,29 @@ export default function LiveStreamModal({
         localStreamRef.current.getTracks().forEach((t) => t.stop());
         localStreamRef.current = null;
       }
+    };
+  }, [streamId, isHost]);
+
+  // Host heartbeat (15s) + reliable tab-close/unload cleanup so stale LIVE rows never persist
+  useEffect(() => {
+    if (!streamId || !isHost) return undefined;
+    api.heartbeatLiveStream(streamId, "LIVE").catch(() => {});
+    const hb = setInterval(() => {
+      api.heartbeatLiveStream(streamId, "LIVE").catch(() => {});
+    }, 15_000);
+    const sendEndBeacon = () => {
+      try {
+        const blob = new Blob([JSON.stringify({ reason: "PAGE_UNLOAD" })], { type: "application/json" });
+        navigator.sendBeacon?.(`${getApiOrigin()}/api/live/${streamId}/end`, blob);
+      } catch {}
+    };
+    window.addEventListener("pagehide", sendEndBeacon);
+    window.addEventListener("beforeunload", sendEndBeacon);
+    return () => {
+      clearInterval(hb);
+      window.removeEventListener("pagehide", sendEndBeacon);
+      window.removeEventListener("beforeunload", sendEndBeacon);
+      api.endLiveStream(streamId).catch(() => {});
     };
   }, [streamId, isHost]);
 

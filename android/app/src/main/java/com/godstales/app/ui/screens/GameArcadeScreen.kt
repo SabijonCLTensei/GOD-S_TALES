@@ -106,17 +106,29 @@ fun SandboxedGameWebView(
     val latestOnWin by rememberUpdatedState(onWinScore)
     val lifecycleOwner = LocalLifecycleOwner.current
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var isLoading by remember(game.gameId) { mutableStateOf(true) }
+    var loadProgress by remember(game.gameId) { mutableIntStateOf(0) }
+    var errorMessage by remember(game.gameId) { mutableStateOf<String?>(null) }
+    var retryNonce by remember(game.gameId) { mutableIntStateOf(0) }
 
     val responsiveHtml = remember(game.gameId, game.htmlBundle) {
         val raw = game.htmlBundle
-        if (raw.contains("viewport", ignoreCase = true)) {
-            raw
-        } else {
-            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\"/>" +
-                "<style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#000;}canvas,svg{max-width:100%!important;max-height:100%!important;height:auto!important;}</style>" +
-                raw
+        if (raw.isBlank()) return@remember ""
+        val viewportMeta = "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\"/>"
+        val baseStyle = "<style>html,body{margin:0;padding:0;width:100%;height:100%;background:#0d1224;overflow:auto;}canvas{max-width:100%!important;max-height:100%!important;display:block;margin:0 auto;}</style>"
+        val injection = if (raw.contains("viewport", ignoreCase = true)) baseStyle else "$viewportMeta$baseStyle"
+        val headCloseIdx = raw.indexOf("</head>", ignoreCase = true)
+        val bodyOpenIdx = raw.indexOf("<body", ignoreCase = true)
+        when {
+            headCloseIdx >= 0 -> raw.substring(0, headCloseIdx) + injection + raw.substring(headCloseIdx)
+            bodyOpenIdx >= 0 -> raw.substring(0, bodyOpenIdx) + injection + raw.substring(bodyOpenIdx)
+            raw.trimStart().startsWith("<!DOCTYPE", ignoreCase = true) -> raw + injection
+            else -> "<!DOCTYPE html><html><head>$injection</head><body>$raw</body></html>"
         }
     }
+
+    val isSandbox = game.runtimeType == "SANDBOX_HTML"
+    val hasPlayableSource = if (isSandbox) responsiveHtml.isNotBlank() else game.appUrl.isNotBlank()
 
     DisposableEffect(lifecycleOwner, webViewRef) {
         val obs = LifecycleEventObserver { _, event ->
@@ -148,81 +160,179 @@ fun SandboxedGameWebView(
         }
     }
 
-    AndroidView(
-        factory = { ctx ->
-            WebView(ctx).apply {
-                setLayerType(View.LAYER_TYPE_HARDWARE, null)
-                setBackgroundColor(android.graphics.Color.BLACK)
-                settings.apply {
-                    javaScriptEnabled = true
-                    domStorageEnabled = true
-                    allowFileAccess = false
-                    allowContentAccess = false
-                    useWideViewPort = true
-                    loadWithOverviewMode = true
-                    setSupportZoom(false)
-                    builtInZoomControls = false
-                    displayZoomControls = false
-                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                    mediaPlaybackRequiresUserGesture = false
-                }
-                webChromeClient = WebChromeClient()
-                addJavascriptInterface(
-                    PaasGameBridge { score ->
-                        post { latestOnWin(score) }
-                    },
-                    "GodsTalesAndroidBridge"
+    Box(modifier = modifier.background(Color(0xFF0D1224))) {
+        if (!hasPlayableSource) {
+            Column(
+                modifier = Modifier.align(Alignment.Center).padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("Game package unavailable", color = TuxColors.AccentGold, fontWeight = FontWeight.Bold)
+                Text(
+                    "Runtime ${game.runtimeType} has no playable HTML bundle or URL.",
+                    color = TuxColors.TextSecondary,
+                    style = MaterialTheme.typography.bodySmall
                 )
-                webViewClient = object : WebViewClient() {
-                    override fun onPageFinished(view: WebView?, url: String?) {
-                        super.onPageFinished(view, url)
-                        view?.evaluateJavascript(
-                            """
-                            (function() {
-                              if (window.__gtPatched) return;
-                              window.__gtPatched = true;
-                              var style = document.createElement('style');
-                              style.textContent = 'html,body{max-width:100vw;overflow-x:hidden;}canvas{max-width:100vw!important;max-height:100vh!important;object-fit:contain;}';
-                              document.head && document.head.appendChild(style);
-                              window.addEventListener('message', function(ev) {
-                                if (ev && ev.data && ev.data.type === 'GODS_TALES_GAME_WIN') {
-                                  GodsTalesAndroidBridge.postWin(Number(ev.data.score || 100));
+            }
+        } else if (errorMessage != null) {
+            Column(
+                modifier = Modifier.align(Alignment.Center).padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Failed to load ${game.title}", color = TuxColors.WarningCoral, fontWeight = FontWeight.Bold)
+                Text(errorMessage.orEmpty(), color = TuxColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                Button(onClick = {
+                    errorMessage = null
+                    isLoading = true
+                    retryNonce += 1
+                }) { Text("Retry") }
+            }
+        } else {
+            AndroidView(
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        setBackgroundColor(android.graphics.Color.parseColor("#0D1224"))
+                        settings.apply {
+                            javaScriptEnabled = true
+                            domStorageEnabled = true
+                            databaseEnabled = true
+                            allowFileAccess = false
+                            allowContentAccess = false
+                            useWideViewPort = true
+                            loadWithOverviewMode = true
+                            setSupportZoom(false)
+                            builtInZoomControls = false
+                            displayZoomControls = false
+                            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                            mediaPlaybackRequiresUserGesture = false
+                        }
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                loadProgress = newProgress
+                                if (newProgress >= 95) isLoading = false
+                            }
+
+                            override fun onConsoleMessage(msg: android.webkit.ConsoleMessage?): Boolean {
+                                if (msg != null && msg.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR) {
+                                    android.util.Log.e("ArcadeWebView", "${msg.message()} (${msg.sourceId()}:${msg.lineNumber()})")
                                 }
-                              });
-                              try {
-                                Object.defineProperty(window, 'parent', {
-                                  value: {
-                                    postMessage: function(msg) {
-                                      if (msg && msg.type === 'GODS_TALES_GAME_WIN') {
-                                        GodsTalesAndroidBridge.postWin(Number(msg.score || 100));
-                                      }
-                                    }
-                                  }
-                                });
-                              } catch (e) {}
-                            })();
-                            """.trimIndent(),
-                            null
-                        )
+                                return super.onConsoleMessage(msg)
+                            }
+                        }
+                        if (isSandbox || game.runtimeType != "EXTERNAL_URL") {
+                            addJavascriptInterface(
+                                PaasGameBridge { score ->
+                                    post { latestOnWin(score) }
+                                },
+                                "GodsTalesAndroidBridge"
+                            )
+                        }
+                        webViewClient = object : WebViewClient() {
+                            override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                                isLoading = true
+                                errorMessage = null
+                            }
+
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                super.onPageFinished(view, url)
+                                isLoading = false
+                                if (isSandbox || game.runtimeType != "EXTERNAL_URL") {
+                                    view?.evaluateJavascript(
+                                        """
+                                        (function() {
+                                          if (window.__gtPatched) return;
+                                          window.__gtPatched = true;
+                                          window.addEventListener('message', function(ev) {
+                                            if (ev && ev.data && ev.data.type === 'GODS_TALES_GAME_WIN') {
+                                              window.GodsTalesAndroidBridge && window.GodsTalesAndroidBridge.postWin(Number(ev.data.score || 100));
+                                            }
+                                          });
+                                          try {
+                                            Object.defineProperty(window, 'parent', {
+                                              value: {
+                                                postMessage: function(msg) {
+                                                  if (msg && msg.type === 'GODS_TALES_GAME_WIN') {
+                                                    window.GodsTalesAndroidBridge && window.GodsTalesAndroidBridge.postWin(Number(msg.score || 100));
+                                                  }
+                                                }
+                                              }
+                                            });
+                                          } catch (e) {}
+                                        })();
+                                        """.trimIndent(),
+                                        null
+                                    )
+                                }
+                            }
+
+                            override fun onReceivedError(
+                                view: WebView?,
+                                request: android.webkit.WebResourceRequest?,
+                                error: android.webkit.WebResourceError?
+                            ) {
+                                if (request?.isForMainFrame == true) {
+                                    isLoading = false
+                                    errorMessage = error?.description?.toString() ?: "Unable to load game resource."
+                                }
+                            }
+
+                            override fun onReceivedHttpError(
+                                view: WebView?,
+                                request: android.webkit.WebResourceRequest?,
+                                errorResponse: android.webkit.WebResourceResponse?
+                            ) {
+                                if (request?.isForMainFrame == true && (errorResponse?.statusCode ?: 200) >= 400) {
+                                    isLoading = false
+                                    errorMessage = "Game returned HTTP ${errorResponse?.statusCode}."
+                                }
+                            }
+
+                            override fun onRenderProcessGone(
+                                view: WebView?,
+                                detail: android.webkit.RenderProcessGoneDetail?
+                            ): Boolean {
+                                isLoading = false
+                                errorMessage = "Game renderer crashed. Tap Retry to reload."
+                                return true
+                            }
+                        }
+                        webViewRef = this
                     }
-                }
-                webViewRef = this
+                },
+                update = { webView ->
+                    val currentTag = webView.tag as? String
+                    val nextTag = "${game.gameId}:${game.runtimeType}:${game.appUrl}:${game.htmlBundle.hashCode()}:$retryNonce"
+                    if (currentTag != nextTag) {
+                        webView.tag = nextTag
+                        if (isSandbox) {
+                            webView.loadDataWithBaseURL(
+                                "${ApiClient.API_ORIGIN.trimEnd('/')}/",
+                                responsiveHtml,
+                                "text/html",
+                                "utf-8",
+                                null
+                            )
+                        } else {
+                            webView.loadUrl(ApiClient.resolveMediaUrl(game.appUrl))
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        if (isLoading && hasPlayableSource && errorMessage == null) {
+            Column(
+                modifier = Modifier.align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CircularProgressIndicator(color = TuxColors.AccentGold, strokeWidth = 2.5.dp)
+                Text("Loading ${game.title} ($loadProgress%)", color = TuxColors.TextSecondary, style = MaterialTheme.typography.labelSmall)
             }
-        },
-        update = { webView ->
-            val currentTag = webView.tag as? String
-            val nextTag = "${game.gameId}:${game.runtimeType}:${game.appUrl}"
-            if (currentTag != nextTag) {
-                webView.tag = nextTag
-                if (game.runtimeType == "SANDBOX_HTML") {
-                    webView.loadDataWithBaseURL("https://sandbox.godstales.local/", responsiveHtml, "text/html", "utf-8", null)
-                } else {
-                    webView.loadUrl(ApiClient.resolveMediaUrl(game.appUrl))
-                }
-            }
-        },
-        modifier = modifier
-    )
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

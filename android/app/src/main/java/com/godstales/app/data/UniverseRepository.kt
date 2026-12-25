@@ -37,6 +37,8 @@ class UniverseRepository {
     val immersiveMode = mutableStateOf(false)
     val developerDiagnostics = mutableStateOf(false)
     val instagramMode = mutableStateOf(false)
+    val appMode = mutableStateOf("CLASSIC") // CLASSIC | GRAM | PANTHEON
+    val isRestoringSession = mutableStateOf(false)
     val activeLiveStreams = mutableStateListOf<Map<String, Any>>()
     val storyTrays = mutableStateListOf<Map<String, Any>>()
 
@@ -84,16 +86,41 @@ class UniverseRepository {
         isLoading.value = true
         errorMessage.value = null
         return try {
-            val res = ApiClient.service.login(mapOf("godname" to godname.trim(), "weakness" to weakness))
+            val res = ApiClient.service.login(
+                mapOf("godname" to godname.trim(), "weakness" to weakness, "platform" to "ANDROID")
+            )
             ApiClient.saveAuthToken(res.token)
             isLiveMode.value = true
             refreshAllLive()
+            currentGod.value?.let { g ->
+                SecureAuthStore.saveAccountSession(g.id, g.godname, g.domainName, g.avatarUrl, res.token)
+            }
             true
         } catch (e: Exception) {
             errorMessage.value = e.message ?: "Login failed"
             false
         } finally {
             isLoading.value = false
+        }
+    }
+
+    suspend fun restoreSavedAccount(godId: String): Boolean {
+        val token = SecureAuthStore.getTokenForAccount(godId) ?: return false
+        isRestoringSession.value = true
+        errorMessage.value = null
+        return try {
+            ApiClient.saveAuthToken(token)
+            isLiveMode.value = true
+            refreshAllLive()
+            true
+        } catch (e: Exception) {
+            SecureAuthStore.clearTokenForAccount(godId)
+            ApiClient.saveAuthToken(null)
+            currentGod.value = null
+            errorMessage.value = "Saved session expired or revoked — enter your Weakness to sign in."
+            false
+        } finally {
+            isRestoringSession.value = false
         }
     }
 
@@ -107,12 +134,16 @@ class UniverseRepository {
                     "godname" to godname.trim(),
                     "weakness" to weakness,
                     "domain_name" to domainName.trim(),
-                    "concept_name" to conceptName.trim()
+                    "concept_name" to conceptName.trim(),
+                    "platform" to "ANDROID"
                 )
             )
             ApiClient.saveAuthToken(res.token)
             isLiveMode.value = true
             refreshAllLive()
+            currentGod.value?.let { g ->
+                SecureAuthStore.saveAccountSession(g.id, g.godname, g.domainName, g.avatarUrl, res.token)
+            }
             true
         } catch (e: Exception) {
             errorMessage.value = e.message ?: "Registration failed"
@@ -827,9 +858,24 @@ class UniverseRepository {
     }
 
     fun logout() {
+        com.godstales.app.webrtc.WhisperCallManager.disconnectSignaling()
+        CoroutineScope(Dispatchers.IO).launch {
+            runCatching { ApiClient.logoutServer() }
+        }
         ApiClient.saveAuthToken(null)
         currentGod.value = null
+        ownedConcepts.clear()
+        myWorlds.clear()
+        myAvatars.clear()
+        delegatedTasks.clear()
+        messages.clear()
+        notifications.clear()
+        bookmarks.clear()
+        ledger.clear()
         activeWorldDetail.value = null
+        activeTales.clear()
+        activeWorldMedia.clear()
+        activeConvo.clear()
         adminOverview.value = null
     }
 

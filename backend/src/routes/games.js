@@ -83,8 +83,13 @@ router.get("/", optionalAuth, async (req, res) => {
       )
     ]);
 
+    const games = gamesRes.rows.map((g) => ({
+      ...g,
+      runtime_supported: ALLOWED_RUNTIMES.has(String(g.runtime_type || "").toUpperCase())
+    }));
+
     return res.json({
-      games: gamesRes.rows,
+      games,
       high_scores: leadersRes.rows
     });
   } catch (err) {

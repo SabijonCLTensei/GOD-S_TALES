@@ -124,8 +124,6 @@ fun ActivityHistoryScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(TuxColors.BaseSurface)
-            .statusBarsPadding()
-            .navigationBarsPadding()
             .padding(horizontal = TuxSpacing.lg, vertical = TuxSpacing.sm)
     ) {
         Row(

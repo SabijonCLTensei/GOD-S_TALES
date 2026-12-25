@@ -38,6 +38,8 @@ export default function InstagramView({
   const [postCaption, setPostCaption] = useState("");
   const [postTitle, setPostTitle] = useState("");
   const [mediaUrls, setMediaUrls] = useState([]);
+  const [postMediaTypes, setPostMediaTypes] = useState([]);
+  const [exploreQuery, setExploreQuery] = useState("");
   const [storyType, setStoryType] = useState("TEXT");
   const [storyCaption, setStoryCaption] = useState("");
   const [storyMediaUrl, setStoryMediaUrl] = useState("");
@@ -209,17 +211,19 @@ export default function InstagramView({
 
   const handlePublishPost = async (e) => {
     e.preventDefault();
+    const hasVideo = postMediaTypes.some((t) => String(t).toUpperCase() === "VIDEO") || mediaUrls.some((u) => /\.(mp4|webm|mov|m4v)(\?|$)/i.test(u));
     try {
       await api.createHeavenlyPost({
         title: postTitle.trim(),
         body: postCaption.trim(),
-        post_type: mediaUrls.length > 0 ? "IMAGE" : "TEXT",
+        post_type: mediaUrls.length > 0 ? (hasVideo ? "VIDEO" : "IMAGE") : "TEXT",
         media_url: mediaUrls[0] || "",
         carousel_urls: mediaUrls
       });
       setPostTitle("");
       setPostCaption("");
       setMediaUrls([]);
+      setPostMediaTypes([]);
       notify("Posted to your Gram feed!");
       setSubTab("HOME");
       await Promise.all([loadAll(), onRefreshDashboard()]);
@@ -413,10 +417,29 @@ export default function InstagramView({
         </div>
       )}
 
-      {/* EXPLORE: 3-Column Mosaic Grid */}
+      {/* EXPLORE: Search + 3-Column Mosaic Grid */}
       {subTab === "EXPLORE" && (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 3 }}>
-          {feedPosts.map((item) => {
+        <div>
+          <input
+            className="input"
+            style={{ marginTop: 0, marginBottom: "0.75rem", borderRadius: 999 }}
+            placeholder="Search posts, creators, #concepts…"
+            value={exploreQuery}
+            onChange={(e) => setExploreQuery(e.target.value)}
+          />
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 3 }}>
+          {feedPosts
+            .filter((it) => {
+              const q = exploreQuery.trim().toLowerCase();
+              if (!q) return true;
+              return (
+                String(it.title || "").toLowerCase().includes(q) ||
+                String(it.caption || "").toLowerCase().includes(q) ||
+                String(it.authorName || "").toLowerCase().includes(q) ||
+                String(it.concept || "").toLowerCase().includes(q)
+              );
+            })
+            .map((item) => {
             const thumb = item.slides[0] ? resolveMediaUrl(item.slides[0]) : "";
             return (
               <div
@@ -435,6 +458,7 @@ export default function InstagramView({
               </div>
             );
           })}
+          </div>
         </div>
       )}
 
@@ -457,8 +481,15 @@ export default function InstagramView({
                 label="Add Photo / Video Slide (repeat for Carousel)"
                 valueUrl=""
                 mediaType="IMAGE"
-                onUploaded={({ file_url }) => setMediaUrls((prev) => [...prev, file_url])}
-                onUrlChange={(u) => u && setMediaUrls((prev) => [...prev, u])}
+                onUploaded={({ file_url, media_type }) => {
+                  setMediaUrls((prev) => [...prev, file_url]);
+                  setPostMediaTypes((prev) => [...prev, String(media_type || "IMAGE").toUpperCase()]);
+                }}
+                onUrlChange={(u) => {
+                  if (!u) return;
+                  setMediaUrls((prev) => [...prev, u]);
+                  setPostMediaTypes((prev) => [...prev, /\.(mp4|webm|mov|m4v)(\?|$)/i.test(u) ? "VIDEO" : "IMAGE"]);
+                }}
                 notify={notify}
               />
               {mediaUrls.length > 0 && (

@@ -40,6 +40,19 @@ export default function ShortsFeedView({
   const [mode, setMode] = useState("PANTHEON"); // PANTHEON | FOLLOWING | WORLDS
   const [likedMap, setLikedMap] = useState({});
   const [followedMap, setFollowedMap] = useState({});
+
+  useEffect(() => {
+    api.getSocialOverview()
+      .then((res) => {
+        const map = {};
+        (res.angels_following || res.following || []).forEach((g) => {
+          const id = g.followed_god_id || g.god_id;
+          if (id) map[id] = true;
+        });
+        setFollowedMap((prev) => ({ ...map, ...prev }));
+      })
+      .catch(() => {});
+  }, [activeGod?.god_id]);
   const [expandedMap, setExpandedMap] = useState({});
   const [burstMap, setBurstMap] = useState({});
   const [pausedMap, setPausedMap] = useState({});

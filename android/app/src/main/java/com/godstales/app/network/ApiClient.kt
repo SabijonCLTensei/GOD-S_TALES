@@ -7,9 +7,11 @@ import com.godstales.app.model.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
@@ -390,13 +392,15 @@ object ApiClient {
     fun init(context: Context) {
         val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs = sp
+        com.godstales.app.data.SecureAuthStore.init(context.applicationContext, sp)
+        com.godstales.app.webrtc.WhisperCallManager.init(context.applicationContext)
         val saved = sp.getString(KEY_API_ORIGIN, null)
         if (!saved.isNullOrBlank()) {
             normalizeOrigin(saved).onSuccess { valid ->
                 applyOriginInternal(valid)
             }
         }
-        val savedToken = sp.getString(KEY_AUTH_TOKEN, null)
+        val savedToken = com.godstales.app.data.SecureAuthStore.getActiveToken()
         if (!savedToken.isNullOrBlank()) {
             authToken = savedToken
         }
@@ -404,10 +408,102 @@ object ApiClient {
 
     fun saveAuthToken(token: String?) {
         authToken = token
-        prefs?.edit()?.apply {
-            if (token.isNullOrBlank()) remove(KEY_AUTH_TOKEN)
-            else putString(KEY_AUTH_TOKEN, token)
-            apply()
+        com.godstales.app.data.SecureAuthStore.saveActiveToken(token)
+    }
+
+    fun fetchIceServersBlocking(): List<org.webrtc.PeerConnection.IceServer> {
+        val tok = authToken ?: return emptyList()
+        return runCatching {
+            val req = Request.Builder()
+                .url("$currentOrigin/api/live/ice-config")
+                .addHeader("Authorization", "Bearer $tok")
+                .get()
+                .build()
+            healthClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return emptyList()
+                val json = JSONObject(resp.body?.string().orEmpty())
+                val arr = json.optJSONArray("iceServers") ?: return emptyList()
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val urls = obj.optString("urls")
+                        if (urls.isBlank()) continue
+                        val b = org.webrtc.PeerConnection.IceServer.builder(urls)
+                        val u = obj.optString("username")
+                        val c = obj.optString("credential")
+                        if (u.isNotBlank()) b.setUsername(u)
+                        if (c.isNotBlank()) b.setPassword(c)
+                        add(b.createIceServer())
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun createCall(recipientGodId: String, callType: String = "VIDEO"): JSONObject =
+        withContext(Dispatchers.IO) {
+            val tok = authToken ?: throw IllegalStateException("Not authenticated")
+            val body = JSONObject()
+                .put("recipient_god_id", recipientGodId)
+                .put("call_type", callType)
+                .toString()
+                .toRequestBody("application/json".toMediaTypeOrNull())
+            val req = Request.Builder()
+                .url("$currentOrigin/api/calls")
+                .addHeader("Authorization", "Bearer $tok")
+                .post(body)
+                .build()
+            healthClient.newCall(req).execute().use { resp ->
+                val text = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) throw IllegalStateException(JSONObject(text).optString("error", "Call failed"))
+                JSONObject(text)
+            }
+        }
+
+    suspend fun updateCallStatus(callId: String, status: String, endReason: String = ""): Boolean =
+        withContext(Dispatchers.IO) {
+            val tok = authToken ?: return@withContext false
+            runCatching {
+                val body = JSONObject()
+                    .put("status", status)
+                    .put("end_reason", endReason)
+                    .toString()
+                    .toRequestBody("application/json".toMediaTypeOrNull())
+                val req = Request.Builder()
+                    .url("$currentOrigin/api/calls/$callId")
+                    .addHeader("Authorization", "Bearer $tok")
+                    .patch(body)
+                    .build()
+                healthClient.newCall(req).execute().use { it.isSuccessful }
+            }.getOrDefault(false)
+        }
+
+    suspend fun heartbeatLiveStream(streamId: String): Boolean =
+        withContext(Dispatchers.IO) {
+            val tok = authToken ?: return@withContext false
+            runCatching {
+                val body = JSONObject()
+                    .put("status", "LIVE")
+                    .toString()
+                    .toRequestBody("application/json".toMediaTypeOrNull())
+                val req = Request.Builder()
+                    .url("$currentOrigin/api/live/$streamId/heartbeat")
+                    .addHeader("Authorization", "Bearer $tok")
+                    .post(body)
+                    .build()
+                healthClient.newCall(req).execute().use { it.isSuccessful }
+            }.getOrDefault(false)
+        }
+
+    suspend fun logoutServer() = withContext(Dispatchers.IO) {
+        val tok = authToken ?: return@withContext
+        runCatching {
+            val req = Request.Builder()
+                .url("$currentOrigin/api/auth/logout")
+                .addHeader("Authorization", "Bearer $tok")
+                .post(ByteArray(0).toRequestBody(null))
+                .build()
+            healthClient.newCall(req).execute().close()
         }
     }
 
@@ -529,6 +625,11 @@ object ApiClient {
     fun resolveMediaUrl(url: String?): String {
         val raw = url?.trim().orEmpty()
         if (raw.isEmpty()) return ""
-        return if (raw.startsWith("/api/")) "$currentOrigin$raw" else raw
+        return when {
+            raw.startsWith("/api/") -> "$currentOrigin$raw"
+            raw.startsWith("/uploads/") -> "$currentOrigin/api$raw"
+            raw.startsWith("/") -> "$currentOrigin$raw"
+            else -> raw
+        }
     }
 }

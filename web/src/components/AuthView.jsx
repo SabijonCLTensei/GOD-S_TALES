@@ -2,12 +2,15 @@ import React, { useEffect, useState } from "react";
 import { Crown, Sparkles, Server } from "lucide-react";
 import { api } from "../api";
 import DeveloperServerCard from "./DeveloperServerCard";
+import SavedAccountsPanel, { getSavedAccounts, removeSavedAccount } from "./SavedAccountsPanel";
 
 export default function AuthView({ onAuthSuccess, onOpenDemoSandbox, notify }) {
   const [authMode, setAuthMode] = useState("LOGIN");
   const [loading, setLoading] = useState(false);
   const [concepts, setConcepts] = useState([]);
   const [showDevServer, setShowDevServer] = useState(false);
+  const [savedAccounts, setSavedAccounts] = useState(() => getSavedAccounts());
+  const [selectedAccount, setSelectedAccount] = useState(null);
 
   const loadConcepts = () => {
     api.getConcepts()
@@ -101,11 +104,36 @@ export default function AuthView({ onAuthSuccess, onOpenDemoSandbox, notify }) {
 
         {authMode === "LOGIN" ? (
           <form onSubmit={handleLogin}>
+            <SavedAccountsPanel
+              accounts={savedAccounts}
+              onSelect={(acc) => {
+                setSelectedAccount(acc);
+                setLoginName(acc.godname);
+                setLoginWeakness("");
+                notify(`Enter Weakness to securely sign in as ${acc.godname}.`);
+              }}
+              onRemove={(godId) => {
+                setSavedAccounts(removeSavedAccount(godId));
+                if (selectedAccount?.god_id === godId) setSelectedAccount(null);
+              }}
+              onAddAnother={() => {
+                setSelectedAccount(null);
+                setLoginName("");
+                setLoginWeakness("");
+              }}
+            />
+
+            {selectedAccount && (
+              <div className="badge badge-cyan" style={{ marginBottom: "0.5rem" }}>
+                Switching to {selectedAccount.godname} — re-authenticate to continue
+              </div>
+            )}
+
             <label className="label">Godname or Email</label>
             <input className="input" value={loginName} onChange={(e) => setLoginName(e.target.value)} placeholder="Godname or Email" required />
 
             <label className="label">Weakness (Password)</label>
-            <input className="input" type="password" value={loginWeakness} onChange={(e) => setLoginWeakness(e.target.value)} required />
+            <input className="input" type="password" value={loginWeakness} onChange={(e) => setLoginWeakness(e.target.value)} required autoFocus={Boolean(selectedAccount)} />
 
             <button className="btn btn-primary" type="submit" disabled={loading} style={{ width: "100%", marginTop: "1.2rem" }}>
               {loading ? "Opening Gate..." : "Enter Domain"}

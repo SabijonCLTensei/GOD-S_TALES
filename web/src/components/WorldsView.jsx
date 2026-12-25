@@ -67,16 +67,29 @@ export default function WorldsView({ activeGod, dashboard, selectedWorldId, setS
   const [roleCanCanon, setRoleCanCanon] = useState(false);
   const [roleCanPromote, setRoleCanPromote] = useState(false);
 
-  // Create World form
+  // Create World form & Group discovery/management
+  const [worldSearch, setWorldSearch] = useState("");
+  const [worldCategoryFilter, setWorldCategoryFilter] = useState("ALL");
+  const [showEditWorld, setShowEditWorld] = useState(false);
+  const [editTagline, setEditTagline] = useState("");
+  const [editDesc, setEditDesc] = useState("");
+  const [editCoverUrl, setEditCoverUrl] = useState("");
+  const [editCategory, setEditCategory] = useState("GENERAL");
+  const [editVisibility, setEditVisibility] = useState("PUBLIC");
+  const [newChannelName, setNewChannelName] = useState("");
+  const [convoIsAnnouncement, setConvoIsAnnouncement] = useState(false);
   const [newWorldName, setNewWorldName] = useState("");
   const [newWorldTagline, setNewWorldTagline] = useState("");
   const [newWorldTemplate, setNewWorldTemplate] = useState("KINGDOM");
   const [newWorldConceptId, setNewWorldConceptId] = useState("");
   const [newWorldScenario, setNewWorldScenario] = useState("");
 
-  const loadWorldsList = async () => {
+  const loadWorldsList = async (q = worldSearch, cat = worldCategoryFilter) => {
     try {
-      const [wRes, cRes] = await Promise.all([api.listWorlds(), api.getConcepts()]);
+      const [wRes, cRes] = await Promise.all([
+        api.listWorlds({ q: q.trim() || undefined, category: cat !== "ALL" ? cat : undefined }),
+        api.getConcepts()
+      ]);
       const list = wRes.worlds || [];
       setWorlds(list);
       setConcepts((cRes.concepts || []).filter((c) => !c.is_admin_only));
@@ -263,6 +276,34 @@ export default function WorldsView({ activeGod, dashboard, selectedWorldId, setS
 
   return (
     <div>
+      {/* Facebook-Groups-style World Discovery Bar */}
+      <div className="card" style={{ marginBottom: "0.85rem", padding: "0.75rem 1rem" }}>
+        <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center", marginBottom: "0.55rem" }}>
+          <input
+            className="input"
+            style={{ flex: 1, minWidth: 180, marginTop: 0 }}
+            placeholder="Search Worlds & Community Groups…"
+            value={worldSearch}
+            onChange={(e) => setWorldSearch(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") loadWorldsList(worldSearch, worldCategoryFilter); }}
+          />
+          <button className="btn btn-primary" onClick={() => loadWorldsList(worldSearch, worldCategoryFilter)}>Search</button>
+        </div>
+        <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap" }}>
+          {["ALL", "GENERAL", "FANTASY", "SCIFI", "MYTHOLOGY", "ACADEMY", "KINGDOM", "GAMING", "ART"].map((cat) => (
+            <button
+              key={cat}
+              type="button"
+              className={`btn btn-pill ${worldCategoryFilter === cat ? "btn-primary" : ""}`}
+              style={{ padding: "0.22rem 0.65rem", fontSize: "0.72rem" }}
+              onClick={() => { setWorldCategoryFilter(cat); loadWorldsList(worldSearch, cat); }}
+            >
+              {cat}
+            </button>
+          ))}
+        </div>
+      </div>
+
       <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginBottom: "1rem" }}>
         {worlds.map((w) => (
           <button
@@ -271,14 +312,22 @@ export default function WorldsView({ activeGod, dashboard, selectedWorldId, setS
             onClick={() => setSelectedWorldId(w.world_id)}
           >
             <Globe size={15} /> {w.name}
+            {w.member_count !== undefined && <span style={{ opacity: 0.75, fontSize: "0.72rem" }}>({w.member_count})</span>}
           </button>
         ))}
       </div>
 
       {world && (
         <div className="card">
-          {/* YouTube-style World Channel Banner */}
-          <div className="world-channel-banner" style={{ background: getConceptGradient(world.primary_concept_name).background }}>
+          {/* Group Cover Banner */}
+          <div
+            className="world-channel-banner"
+            style={{
+              background: world.cover_url
+                ? `linear-gradient(rgba(9,13,26,0.6), rgba(9,13,26,0.88)), url("${resolveMediaUrl(world.cover_url)}") center/cover no-repeat`
+                : getConceptGradient(world.primary_concept_name).background
+            }}
+          >
             <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: "1rem", alignItems: "center" }}>
               <div style={{ display: "flex", gap: "0.9rem", alignItems: "center", flex: 1, minWidth: 240 }}>
                 <div className="avatar-orb" style={{ width: 60, height: 60, fontSize: "1.25rem", background: "rgba(9,13,26,0.75)", border: "2px solid rgba(245,196,81,0.55)" }}>
@@ -286,27 +335,63 @@ export default function WorldsView({ activeGod, dashboard, selectedWorldId, setS
                 </div>
                 <div>
                   <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap", marginBottom: "0.3rem" }}>
-                    <span className="badge badge-cyan">{world.primary_concept_name || "Universal"}</span>
+                    <span className="badge badge-cyan">{world.category || world.primary_concept_name || "Universal"}</span>
+                    <span className="badge">{world.visibility}</span>
                     <span className="badge">Creator: {world.creator_godname}</span>
                     <span className="badge badge-emerald">{world.status}</span>
-                    <span className="badge">{worldDetail.members.length} Avatars</span>
+                    <span className="badge">{worldDetail.members.length} Members</span>
                   </div>
                   <h2 style={{ margin: "0.15rem 0" }}>{world.name}</h2>
                   <p style={{ color: "var(--text-muted)", margin: 0, fontSize: "0.88rem" }}>{world.tagline || world.main_scenario}</p>
                 </div>
               </div>
-              <button
-                className="btn"
-                onClick={async () => {
-                  const reason = window.prompt("Report reason for this World:");
-                  if (reason) {
-                    await api.submitReport({ target_type: "WORLD", target_id: world.world_id, reason });
-                    notify("World report submitted.");
-                  }
-                }}
-              >
-                <ShieldAlert size={14} /> Report World
-              </button>
+              <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap" }}>
+                {isCreator && (
+                  <button
+                    className="btn"
+                    onClick={() => {
+                      setEditTagline(world.tagline || "");
+                      setEditDesc(world.description || "");
+                      setEditCoverUrl(world.cover_url || "");
+                      setEditCategory(world.category || "GENERAL");
+                      setEditVisibility(world.visibility || "PUBLIC");
+                      setShowEditWorld((v) => !v);
+                    }}
+                  >
+                    <Settings size={14} /> Manage World
+                  </button>
+                )}
+                {!isCreator && worldDetail.members.some((m) => m.is_mine) && (
+                  <button
+                    className="btn"
+                    onClick={async () => {
+                      if (!window.confirm(`Leave ${world.name}?`)) return;
+                      try {
+                        await api.leaveWorld(world.world_id);
+                        notify(`Left ${world.name}.`);
+                        loadSelectedWorld(world.world_id);
+                        loadWorldsList();
+                      } catch (err) {
+                        notify(err.message);
+                      }
+                    }}
+                  >
+                    Leave Group
+                  </button>
+                )}
+                <button
+                  className="btn"
+                  onClick={async () => {
+                    const reason = window.prompt("Report reason for this World:");
+                    if (reason) {
+                      await api.submitReport({ target_type: "WORLD", target_id: world.world_id, reason });
+                      notify("World report submitted.");
+                    }
+                  }}
+                >
+                  <ShieldAlert size={14} /> Report
+                </button>
+              </div>
             </div>
             {world.tagline && world.main_scenario && (
               <p style={{ color: "#cbd5e1", margin: "0.75rem 0 0", fontSize: "0.86rem", borderTop: "1px solid rgba(255,255,255,0.12)", paddingTop: "0.65rem" }}>
@@ -314,6 +399,88 @@ export default function WorldsView({ activeGod, dashboard, selectedWorldId, setS
               </p>
             )}
           </div>
+
+          {showEditWorld && isCreator && (
+            <form
+              className="card"
+              style={{ marginTop: "0.75rem", background: "var(--bg-elevated)", borderColor: "var(--gold)" }}
+              onSubmit={async (e) => {
+                e.preventDefault();
+                try {
+                  await api.updateWorld(world.world_id, {
+                    tagline: editTagline,
+                    description: editDesc,
+                    cover_url: editCoverUrl,
+                    category: editCategory,
+                    visibility: editVisibility
+                  });
+                  notify("World settings updated!");
+                  setShowEditWorld(false);
+                  await Promise.all([loadSelectedWorld(world.world_id), loadWorldsList()]);
+                } catch (err) {
+                  notify(err.message);
+                }
+              }}
+            >
+              <h4 style={{ marginTop: 0 }}>Edit World Settings &amp; Cover</h4>
+              <div className="grid-2">
+                <div>
+                  <label className="label">Tagline</label>
+                  <input className="input" value={editTagline} onChange={(e) => setEditTagline(e.target.value)} />
+                  <label className="label">Category</label>
+                  <select className="select" value={editCategory} onChange={(e) => setEditCategory(e.target.value)}>
+                    {["GENERAL", "FANTASY", "SCIFI", "MYTHOLOGY", "ACADEMY", "KINGDOM", "GAMING", "ART"].map((c) => <option key={c} value={c}>{c}</option>)}
+                  </select>
+                  <label className="label">Privacy</label>
+                  <select className="select" value={editVisibility} onChange={(e) => setEditVisibility(e.target.value)}>
+                    <option value="PUBLIC">Public</option>
+                    <option value="RESTRICTED">Private (Approval Required)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="label">Description</label>
+                  <textarea className="textarea" rows={3} value={editDesc} onChange={(e) => setEditDesc(e.target.value)} />
+                  <MediaUploadPicker
+                    accept="image/*"
+                    label="Cover Image"
+                    valueUrl={editCoverUrl}
+                    mediaType="IMAGE"
+                    onUploaded={({ file_url }) => setEditCoverUrl(file_url)}
+                    onUrlChange={setEditCoverUrl}
+                    notify={notify}
+                  />
+                </div>
+              </div>
+              <div style={{ display: "flex", gap: "0.5rem", marginTop: "0.75rem", flexWrap: "wrap", alignItems: "center" }}>
+                <button className="btn btn-primary" type="submit">Save World Settings</button>
+                <input
+                  className="input"
+                  style={{ width: 200, marginTop: 0 }}
+                  placeholder="New channel name…"
+                  value={newChannelName}
+                  onChange={(e) => setNewChannelName(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={async () => {
+                    if (!newChannelName.trim()) return;
+                    try {
+                      await api.createWorldChannel(world.world_id, { name: newChannelName.trim() });
+                      setNewChannelName("");
+                      notify("Channel created!");
+                      loadSelectedWorld(world.world_id);
+                    } catch (err) {
+                      notify(err.message);
+                    }
+                  }}
+                >
+                  + Channel
+                </button>
+                <button className="btn" type="button" onClick={() => setShowEditWorld(false)}>Close</button>
+              </div>
+            </form>
+          )}
 
           <div className="tab-bar" style={{ marginTop: "1rem" }}>
             <button className={`btn ${subTab === "TALES" ? "btn-primary" : ""}`} onClick={() => setSubTab("TALES")}>

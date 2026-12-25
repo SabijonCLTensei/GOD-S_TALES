@@ -47,7 +47,14 @@ import com.godstales.app.ui.theme.TuxRadius
 import com.godstales.app.ui.theme.TuxSpacing
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import com.godstales.app.R
+import com.godstales.app.data.SecureAuthStore
 
 @Composable
 fun LoginOrRegisterScreen(repo: UniverseRepository) {
@@ -60,6 +67,7 @@ fun LoginOrRegisterScreen(repo: UniverseRepository) {
     var selectedConcept by remember { mutableStateOf("Time") }
     var showServerDialog by remember { mutableStateOf(false) }
     var serverNotice by remember { mutableStateOf<String?>(null) }
+    var savedAccounts by remember { mutableStateOf(SecureAuthStore.getSavedAccounts()) }
     val activeOrigin = ApiClient.apiOriginState.value
 
     Box(
@@ -67,11 +75,16 @@ fun LoginOrRegisterScreen(repo: UniverseRepository) {
             .fillMaxSize()
             .background(TuxColors.BaseSurface)
             .safeDrawingPadding()
+            .imePadding()
             .padding(horizontal = TuxSpacing.xxl),
         contentAlignment = Alignment.Center
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().widthIn(max = 420.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 420.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(TuxSpacing.md)
         ) {
@@ -79,7 +92,7 @@ fun LoginOrRegisterScreen(repo: UniverseRepository) {
                 model = R.drawable.gods_tales_logo,
                 contentDescription = "GOD'S TALES Logo",
                 contentScale = ContentScale.Fit,
-                modifier = Modifier.size(110.dp)
+                modifier = Modifier.size(96.dp)
             )
             Text(
                 text = "GOD'S TALES",
@@ -91,6 +104,50 @@ fun LoginOrRegisterScreen(repo: UniverseRepository) {
                 style = MaterialTheme.typography.bodySmall,
                 color = TuxColors.TextSecondary
             )
+
+            if (!isRegister && savedAccounts.isNotEmpty()) {
+                Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "Saved Accounts on This Device",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TuxColors.TextTertiary
+                    )
+                    savedAccounts.forEach { acc ->
+                        TuxCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(10.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        scope.launch {
+                                            val ok = repo.restoreSavedAccount(acc.godId)
+                                            if (!ok) {
+                                                godname = acc.godname
+                                                weakness = ""
+                                            }
+                                        }
+                                    },
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                    CosmicAvatar(name = acc.godname, avatarUrl = acc.avatarUrl, size = 38.dp)
+                                    Spacer(Modifier.width(10.dp))
+                                    Column {
+                                        Text(acc.godname, color = TuxColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                        Text(acc.domainName.ifBlank { "Tap to enter" }, color = TuxColors.TextTertiary, fontSize = 11.sp, maxLines = 1)
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { savedAccounts = SecureAuthStore.removeAccount(acc.godId) },
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    Icon(Icons.Default.Close, contentDescription = "Remove", tint = TuxColors.TextTertiary, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
             TuxSegmentedPillRow(
                 options = listOf("LOGIN" to "Enter Domain", "REGISTER" to "Register"),
@@ -188,7 +245,7 @@ fun LoginOrRegisterScreen(repo: UniverseRepository) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun UniverseHomeScaffold(repo: UniverseRepository) {
     val scope = rememberCoroutineScope()
@@ -241,6 +298,7 @@ fun UniverseHomeScaffold(repo: UniverseRepository) {
 
     Scaffold(
         containerColor = TuxColors.BaseSurface,
+        contentWindowInsets = WindowInsets(0),
         topBar = {
             Surface(
                 color = TuxColors.NavChrome,
@@ -337,6 +395,22 @@ fun UniverseHomeScaffold(repo: UniverseRepository) {
                                         onClick = { showOverflow = false; tabIndex = 8 }
                                     )
                                     DropdownMenuItem(
+                                        text = { Text("Mode: Classic / Gram / Pantheon (${repo.appMode.value})") },
+                                        leadingIcon = { Icon(Icons.Default.AutoAwesome, null, tint = TuxColors.AccentGold) },
+                                        onClick = {
+                                            showOverflow = false
+                                            val next = when (repo.appMode.value) {
+                                                "CLASSIC" -> "GRAM"
+                                                "GRAM" -> "PANTHEON"
+                                                else -> "CLASSIC"
+                                            }
+                                            repo.appMode.value = next
+                                            repo.instagramMode.value = (next == "GRAM")
+                                            tabIndex = 0
+                                            statusMessage = "Switched to $next Mode"
+                                        }
+                                    )
+                                    DropdownMenuItem(
                                         text = { Text("Appearance Settings") },
                                         leadingIcon = { Icon(Icons.Default.Settings, null) },
                                         onClick = { showOverflow = false; tabIndex = 7 }
@@ -356,6 +430,8 @@ fun UniverseHomeScaffold(repo: UniverseRepository) {
             }
         },
         bottomBar = {
+            val imeOpen = WindowInsets.isImeVisible
+            if (!imeOpen) {
             Surface(
                 color = TuxColors.CanvasBlack,
                 modifier = Modifier.fillMaxWidth()
@@ -403,22 +479,77 @@ fun UniverseHomeScaffold(repo: UniverseRepository) {
                     }
                 }
             }
+            }
         }
     ) { padding ->
-        // No forced global padding — each screen controls its own gutter so Shorts stays edge-to-edge!
-        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+        // Single clean inset consumption so screens never double-pad or jump behind the keyboard
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .consumeWindowInsets(padding)
+        ) {
             when (tabIndex) {
-                0 -> HeavenlySocialScreen(
-                    repo = repo,
-                    initialSubMode = heavenlySubMode,
-                    onOpenGod = { profileGodId = it },
-                    onOpenWorld = { wId ->
-                        scope.launch { repo.loadWorldLive(wId) }
-                        tabIndex = 1
-                    },
-                    onOpenLive = { session -> activeLiveSession = session },
-                    onNotify = { statusMessage = it }
-                )
+                0 -> when (repo.appMode.value) {
+                    "GRAM" -> InstagramModeScreen(
+                        repo = repo,
+                        onOpenGod = { profileGodId = it },
+                        onOpenWorld = { wId ->
+                            scope.launch { repo.loadWorldLive(wId) }
+                            tabIndex = 1
+                        },
+                        onGoLive = {
+                            scope.launch {
+                                runCatching {
+                                    val res = ApiClient.service.startLiveStream(mapOf("title" to "${me.godname}'s Live Broadcast"))
+                                    val s = res["stream"] as? Map<*, *>
+                                    val sid = s?.get("stream_id")?.toString() ?: ""
+                                    if (sid.isNotBlank()) {
+                                        activeLiveSession = mapOf("stream_id" to sid, "mode" to "HOST", "title" to "${me.godname}'s Live Broadcast")
+                                    }
+                                }.onFailure { statusMessage = it.message ?: "Failed to start live" }
+                            }
+                        },
+                        onWatchLive = { ls -> activeLiveSession = ls },
+                        onOpenReels = { repo.appMode.value = "CLASSIC"; heavenlySubMode = "SHORTS" },
+                        onExitGramMode = { repo.appMode.value = "CLASSIC"; repo.instagramMode.value = false },
+                        onNotify = { statusMessage = it }
+                    )
+                    "PANTHEON" -> FacebookModeScreen(
+                        repo = repo,
+                        onOpenGod = { profileGodId = it },
+                        onOpenWorld = { wId ->
+                            scope.launch { repo.loadWorldLive(wId) }
+                            tabIndex = 1
+                        },
+                        onOpenWhispers = { repo.appMode.value = "CLASSIC"; heavenlySubMode = "WHISPERS" },
+                        onOpenSettings = { tabIndex = 7 },
+                        onGoLive = {
+                            scope.launch {
+                                runCatching {
+                                    val res = ApiClient.service.startLiveStream(mapOf("title" to "${me.godname}'s Live Broadcast"))
+                                    val s = res["stream"] as? Map<*, *>
+                                    val sid = s?.get("stream_id")?.toString() ?: ""
+                                    if (sid.isNotBlank()) {
+                                        activeLiveSession = mapOf("stream_id" to sid, "mode" to "HOST", "title" to "${me.godname}'s Live Broadcast")
+                                    }
+                                }.onFailure { statusMessage = it.message ?: "Failed to start live" }
+                            }
+                        },
+                        onNotify = { statusMessage = it }
+                    )
+                    else -> HeavenlySocialScreen(
+                        repo = repo,
+                        initialSubMode = heavenlySubMode,
+                        onOpenGod = { profileGodId = it },
+                        onOpenWorld = { wId ->
+                            scope.launch { repo.loadWorldLive(wId) }
+                            tabIndex = 1
+                        },
+                        onOpenLive = { session -> activeLiveSession = session },
+                        onNotify = { statusMessage = it }
+                    )
+                }
                 1 -> WorldsEnhancedScreen(repo) { statusMessage = it }
                 2 -> GameArcadeScreen(repo, initialGameId = deepLinkGameId) { statusMessage = it }
                 3 -> SocialScreen(repo, onOpenGod = { profileGodId = it }) { statusMessage = it }

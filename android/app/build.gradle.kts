@@ -49,4 +49,6 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.4.1")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("androidx.core:core-splashscreen:1.0.1")
+    implementation("io.getstream:stream-webrtc-android:1.1.3")
+    implementation("androidx.security:security-crypto:1.1.0-alpha06")
 }

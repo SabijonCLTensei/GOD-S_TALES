@@ -92,15 +92,55 @@ async function probeMediaMtxStatus(req = null) {
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const LIVE_HEARTBEAT_TTL_SEC = 45;
 
-// GET /api/live/health — Actually probes MediaMTX TCP/HTTP ports instead of faking availability
+function filterVerifiedLiveStreams(rows, req) {
+  const isHostConnected = req.app?.locals?.isHostConnectedForStream;
+  const now = Date.now();
+  return rows.filter((s) => {
+    const hostWsUp = typeof isHostConnected === "function" && isHostConnected(s.stream_id);
+    const hbMs = s.last_heartbeat_at ? new Date(s.last_heartbeat_at).getTime() : new Date(s.started_at).getTime();
+    const freshHeartbeat = Number.isFinite(hbMs) && (now - hbMs) <= LIVE_HEARTBEAT_TTL_SEC * 1000;
+    return hostWsUp || freshHeartbeat;
+  });
+}
+
+async function sweepStaleLiveStreams(req = null) {
+  try {
+    const isHostConnected = req?.app?.locals?.isHostConnectedForStream;
+    const staleRes = await pool.query(
+      `SELECT stream_id FROM live_stream
+       WHERE status IN ('LIVE', 'CONNECTING', 'RECONNECTING')
+         AND last_heartbeat_at < NOW() - INTERVAL '45 seconds'`
+    );
+    const toEnd = staleRes.rows
+      .map((r) => r.stream_id)
+      .filter((id) => !(typeof isHostConnected === "function" && isHostConnected(id)));
+    if (toEnd.length > 0) {
+      await pool.query(
+        `UPDATE live_stream
+         SET status = 'ENDED', ended_at = COALESCE(ended_at, NOW()), viewer_count = 0
+         WHERE stream_id = ANY($1::uuid[]) AND status IN ('LIVE', 'CONNECTING', 'RECONNECTING')`,
+        [toEnd]
+      );
+      await pool.query("DELETE FROM live_stream_participant WHERE stream_id = ANY($1::uuid[])", [toEnd]).catch(() => {});
+    }
+    return toEnd.length;
+  } catch (_) {
+    return 0;
+  }
+}
+
+// GET /api/live/health — Actually probes MediaMTX TCP/HTTP ports & sweeps stale DB rows
 router.get("/health", async (req, res) => {
   try {
-    const [dbCheck, activeStreamsCount, mediaStatus] = await Promise.all([
+    await sweepStaleLiveStreams(req);
+    const [dbCheck, activeRows, mediaStatus] = await Promise.all([
       pool.query("SELECT 1"),
-      pool.query("SELECT COUNT(*)::int AS cnt FROM live_stream WHERE status = 'LIVE'"),
+      pool.query("SELECT stream_id, started_at, last_heartbeat_at FROM live_stream WHERE status IN ('LIVE', 'RECONNECTING')"),
       probeMediaMtxStatus(req)
     ]);
+    const verifiedActive = filterVerifiedLiveStreams(activeRows.rows, req);
     return res.json({
       status: dbCheck.rows.length > 0 ? "ONLINE" : "DEGRADED",
       backend_available: dbCheck.rows.length > 0,
@@ -111,7 +151,7 @@ router.get("/health", async (req, res) => {
       relay_ws_available: mediaStatus.relay_ws_available,
       streaming_server_hostname: mediaStatus.streaming_host,
       probe_host: mediaStatus.probe_host,
-      active_streams_count: activeStreamsCount.rows[0]?.cnt || 0,
+      active_streams_count: verifiedActive.length,
       timestamp: new Date().toISOString()
     });
   } catch (err) {
@@ -119,20 +159,27 @@ router.get("/health", async (req, res) => {
   }
 });
 
-// GET /api/live — List active live streams with resolved URLs
+// GET /api/live — List genuinely active live streams with resolved URLs
 router.get("/", optionalAuth, async (req, res) => {
   try {
+    await sweepStaleLiveStreams(req);
     const streams = await pool.query(
-      `SELECT ls.stream_id, ls.title, ls.status, ls.viewer_count, ls.likes_count, ls.playback_mode, ls.thumbnail_url, ls.started_at,
+      `SELECT ls.stream_id, ls.title, ls.status, ls.viewer_count, ls.likes_count, ls.playback_mode, ls.thumbnail_url, ls.started_at, ls.last_heartbeat_at,
               g.god_id AS host_god_id, g.godname AS host_godname, g.domain_name, gp.avatar_url AS host_avatar_url
        FROM live_stream ls
        JOIN god g ON g.god_id = ls.host_god_id
        LEFT JOIN god_profile gp ON gp.god_id = g.god_id
-       WHERE ls.status = 'LIVE'
+       WHERE ls.status IN ('LIVE', 'RECONNECTING')
        ORDER BY ls.started_at DESC
        LIMIT 20`
     );
-    const enriched = streams.rows.map((s) => ({ ...s, ...getStreamingUrls(s, req) }));
+    const isHostConnected = req.app?.locals?.isHostConnectedForStream;
+    const enriched = filterVerifiedLiveStreams(streams.rows, req).map((s) => ({
+      ...s,
+      host_connected: typeof isHostConnected === "function" ? isHostConnected(s.stream_id) : false,
+      stream_state: s.status,
+      ...getStreamingUrls(s, req)
+    }));
     return res.json({ streams: enriched });
   } catch (err) {
     return res.status(500).json({ error: "Failed to load live streams." });
@@ -143,7 +190,7 @@ router.get("/", optionalAuth, async (req, res) => {
 router.get("/stream-key", requireAuth, async (req, res) => {
   try {
     const active = await pool.query(
-      "SELECT stream_id, stream_key FROM live_stream WHERE host_god_id = $1 AND status = 'LIVE' ORDER BY started_at DESC LIMIT 1",
+      "SELECT stream_id, stream_key FROM live_stream WHERE host_god_id = $1 AND status IN ('LIVE', 'RECONNECTING') ORDER BY started_at DESC LIMIT 1",
       [req.god.god_id]
     );
     const streamKey = active.rows[0]?.stream_key || crypto.randomBytes(24).toString("hex");
@@ -165,23 +212,53 @@ router.get("/stream-key", requireAuth, async (req, res) => {
   }
 });
 
-// GET /api/live/active — List active live streams with resolved URLs
+// GET /api/live/active — List genuinely active live streams with resolved URLs
 router.get("/active", optionalAuth, async (req, res) => {
   try {
+    await sweepStaleLiveStreams(req);
     const streams = await pool.query(
-      `SELECT ls.stream_id, ls.title, ls.status, ls.viewer_count, ls.likes_count, ls.playback_mode, ls.thumbnail_url, ls.started_at,
+      `SELECT ls.stream_id, ls.title, ls.status, ls.viewer_count, ls.likes_count, ls.playback_mode, ls.thumbnail_url, ls.started_at, ls.last_heartbeat_at,
               g.god_id AS host_god_id, g.godname AS host_godname, g.domain_name, gp.avatar_url AS host_avatar_url
        FROM live_stream ls
        JOIN god g ON g.god_id = ls.host_god_id
        LEFT JOIN god_profile gp ON gp.god_id = g.god_id
-       WHERE ls.status = 'LIVE'
+       WHERE ls.status IN ('LIVE', 'RECONNECTING')
        ORDER BY ls.started_at DESC
        LIMIT 20`
     );
-    const enriched = streams.rows.map((s) => ({ ...s, ...getStreamingUrls(s, req) }));
+    const isHostConnected = req.app?.locals?.isHostConnectedForStream;
+    const enriched = filterVerifiedLiveStreams(streams.rows, req).map((s) => ({
+      ...s,
+      host_connected: typeof isHostConnected === "function" ? isHostConnected(s.stream_id) : false,
+      stream_state: s.status,
+      ...getStreamingUrls(s, req)
+    }));
     return res.json({ streams: enriched });
   } catch (err) {
     return res.status(500).json({ error: "Failed to load active live streams." });
+  }
+});
+
+// POST /api/live/:streamId/heartbeat — Host heartbeat keeps stream genuinely LIVE
+router.post("/:streamId/heartbeat", requireAuth, async (req, res) => {
+  try {
+    if (!UUID_RE.test(req.params.streamId)) {
+      return res.status(400).json({ error: "Invalid stream ID format." });
+    }
+    const nextState = ["LIVE", "CONNECTING", "RECONNECTING"].includes(String(req.body?.status || "").toUpperCase())
+      ? String(req.body.status).toUpperCase()
+      : "LIVE";
+    const upd = await pool.query(
+      `UPDATE live_stream
+       SET last_heartbeat_at = NOW(), status = $1
+       WHERE stream_id = $2 AND host_god_id = $3 AND status IN ('LIVE', 'CONNECTING', 'RECONNECTING')
+       RETURNING stream_id, status, last_heartbeat_at`,
+      [nextState, req.params.streamId, req.god.god_id]
+    );
+    if (upd.rows.length === 0) return res.status(404).json({ error: "Active live stream not found or not host." });
+    return res.json({ ok: true, stream: upd.rows[0] });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to record live heartbeat." });
   }
 });
 
@@ -233,8 +310,8 @@ router.post("/start", requireAuth, async (req, res) => {
 
     const streamKey = crypto.randomBytes(32).toString("hex");
     const ins = await pool.query(
-      `INSERT INTO live_stream (host_god_id, title, status, viewer_count, likes_count, stream_key, playback_mode)
-       VALUES ($1, $2, 'LIVE', 0, 0, $3, $4) RETURNING *`,
+      `INSERT INTO live_stream (host_god_id, title, status, viewer_count, likes_count, stream_key, playback_mode, last_heartbeat_at)
+       VALUES ($1, $2, 'LIVE', 0, 0, $3, $4, NOW()) RETURNING *`,
       [req.god.god_id, streamTitle, streamKey, resolvedMode]
     );
     const stream = ins.rows[0];
@@ -285,6 +362,8 @@ router.post("/:streamId/end", requireAuth, async (req, res) => {
       return r;
     });
     if (upd.rows.length === 0) return res.status(404).json({ error: "Live stream not found or not authorized." });
+    const broadcastEnd = req.app?.locals?.broadcastLiveEnded;
+    if (typeof broadcastEnd === "function") broadcastEnd(req.params.streamId);
     return res.json({ message: "Live stream ended.", stream: upd.rows[0] });
   } catch (err) {
     return res.status(500).json({ error: "Failed to end live stream." });
@@ -580,4 +659,5 @@ router.post("/:id/reactions", requireAuth, async (req, res) => {
   }
 });
 
+router.sweepStaleLiveStreams = sweepStaleLiveStreams;
 module.exports = router;

@@ -18,6 +18,11 @@ import ActivityHistoryView from "./components/ActivityHistoryView";
 import YouTubeMusicPlayer from "./components/YouTubeMusicPlayer";
 import LiveStreamModal from "./components/LiveStreamModal";
 import InstagramView from "./components/InstagramView";
+import FacebookModeView from "./components/FacebookModeView";
+import ModeSwitcher from "./components/ModeSwitcher";
+import WhisperCallModal from "./components/WhisperCallModal";
+import { rememberAccount } from "./components/SavedAccountsPanel";
+import { callClient } from "./utils/callClient";
 import VideoPlayer from "./components/VideoPlayer";
 import DemoSandbox from "./DemoSandbox";
 
@@ -61,21 +66,55 @@ export default function App() {
   const [booting, setBooting] = useState(Boolean(getToken()));
   const [toast, setToast] = useState(null);
   const [liveSession, setLiveSession] = useState(null); // { streamId, mode: 'HOST'|'VIEWER', title, hostGod }
-  const [instagramMode, setInstagramMode] = useState(() => localStorage.getItem("gods_tales_instagram_mode") === "true");
+  const [callSession, setCallSession] = useState(null); // { call, direction: 'OUTGOING'|'INCOMING' }
+  const [appMode, setAppMode] = useState(() => {
+    const saved = localStorage.getItem("gods_tales_app_mode");
+    if (saved && ["CLASSIC", "GRAM", "PANTHEON"].includes(saved)) return saved;
+    return localStorage.getItem("gods_tales_instagram_mode") === "true" ? "GRAM" : "CLASSIC";
+  });
+  const instagramMode = appMode === "GRAM";
+
+  const changeAppMode = (nextMode) => {
+    if (!["CLASSIC", "GRAM", "PANTHEON"].includes(nextMode)) return;
+    setAppMode(nextMode);
+    localStorage.setItem("gods_tales_app_mode", nextMode);
+    localStorage.setItem("gods_tales_instagram_mode", String(nextMode === "GRAM"));
+    setActiveTab("HEAVENLY");
+    notify(
+      nextMode === "GRAM"
+        ? "Switched to Gram Mode (photos, stories & reels)."
+        : nextMode === "PANTHEON"
+        ? "Switched to Pantheon Mode (social feed, friends & groups)."
+        : "Switched to Classic GOD'S TALES."
+    );
+  };
 
   const toggleInstagramMode = () => {
-    setInstagramMode((prev) => {
-      const next = !prev;
-      localStorage.setItem("gods_tales_instagram_mode", String(next));
-      notify(next ? "Instagram-style Gram Mode turned ON!" : "Switched back to Classic GOD'S TALES layout.");
-      return next;
-    });
+    changeAppMode(appMode === "GRAM" ? "CLASSIC" : "GRAM");
+  };
+
+  const handleStartCall = async (peerGod, callType = "VIDEO") => {
+    if (!peerGod?.god_id) return;
+    try {
+      const res = await api.createCall({ recipient_god_id: peerGod.god_id, call_type: callType });
+      setCallSession({ call: res.call, direction: "OUTGOING" });
+      if (res.busy) notify(`${peerGod.godname} is currently busy on another call.`);
+    } catch (err) {
+      notify(err.message || "Failed to place call.");
+    }
   };
 
   const handleGoLive = async () => {
     const me = dashboard?.god;
     if (!me) return;
     try {
+      // Request camera/mic permissions BEFORE creating a LIVE DB row so denied permissions never leave ghost streams
+      if (navigator.mediaDevices?.getUserMedia) {
+        const probe = await navigator.mediaDevices.getUserMedia({ video: true, audio: true }).catch(() =>
+          navigator.mediaDevices.getUserMedia({ audio: true })
+        );
+        probe.getTracks().forEach((t) => t.stop());
+      }
       const res = await api.startLiveStream({ title: `${me.godname}'s Live Broadcast` });
       setLiveSession({
         streamId: res.stream.stream_id,
@@ -84,7 +123,7 @@ export default function App() {
         hostGod: me
       });
     } catch (err) {
-      notify(err.message || "Failed to start live stream.");
+      notify(err.message || "Camera/microphone permission required to start live stream.");
     }
   };
 
@@ -161,12 +200,13 @@ export default function App() {
       api.getBookmarks().catch(() => ({ bookmarks: [] }))
     ]);
     setDashboard(dash);
+    if (dash?.god) rememberAccount(dash.god);
     setNotifications(notifs.notifications || []);
     setBookmarks(bms.bookmarks || []);
   };
 
+  // Boot from either HttpOnly cookie session or legacy token
   useEffect(() => {
-    if (!getToken()) return;
     refreshAll()
       .catch(() => {
         setToken(null);
@@ -174,6 +214,30 @@ export default function App() {
       })
       .finally(() => setBooting(false));
   }, []);
+
+  // Connect authenticated /ws/calls signaling socket for global incoming calls & presence
+  useEffect(() => {
+    if (!dashboard?.god) {
+      callClient.disconnect();
+      return undefined;
+    }
+    callClient.connect();
+    const unsub = callClient.subscribe((msg) => {
+      if (msg?.type === "CALL_INVITE" && msg.call) {
+        setCallSession((prev) => {
+          if (prev) {
+            callClient.send({ type: "CALL_BUSY", callId: msg.call.call_id });
+            api.updateCallStatus(msg.call.call_id, { status: "BUSY", end_reason: "BUSY" }).catch(() => {});
+            return prev;
+          }
+          return { call: msg.call, direction: "INCOMING" };
+        });
+      }
+    });
+    return () => {
+      unsub();
+    };
+  }, [dashboard?.god?.god_id]);
 
   // Poll notifications in the background so whispers/approvals show up live
   useEffect(() => {
@@ -194,8 +258,11 @@ export default function App() {
     return set;
   }, [bookmarks]);
 
-  const handleAuthSuccess = async (token) => {
+  const handleAuthSuccess = async (token, godObj = null) => {
+    // Store non-secret account profile only; active Web session is backed by HttpOnly cookie.
+    // Keep Bearer token only in memory/api if needed for cross-origin dev.
     setToken(token);
+    if (godObj) rememberAccount(godObj);
     setBooting(true);
     try {
       await refreshAll();
@@ -205,11 +272,15 @@ export default function App() {
     }
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    try { await api.logout(); } catch {}
+    callClient.disconnect();
     setToken(null);
     setDashboard(null);
     setNotifications([]);
     setBookmarks([]);
+    setCallSession(null);
+    setLiveSession(null);
     setActiveTab("HEAVENLY");
   };
 
@@ -283,9 +354,9 @@ export default function App() {
           </button>
         )}
 
-        <button className="nav-btn" onClick={toggleInstagramMode}>
-          <Sparkles size={18} /> Gram Mode: {instagramMode ? "ON" : "OFF"}
-        </button>
+        <div style={{ padding: "0.2rem 0" }}>
+          <ModeSwitcher appMode={appMode} onChangeMode={changeAppMode} compact />
+        </div>
 
         <div style={{ marginTop: "auto" }}>
           <button className="nav-btn" onClick={handleLogout}>
@@ -320,7 +391,7 @@ export default function App() {
           />
         )}
 
-        {activeTab === "HEAVENLY" && instagramMode && (
+        {activeTab === "HEAVENLY" && appMode === "GRAM" && (
           <InstagramView
             activeGod={activeGod}
             dashboard={dashboard}
@@ -329,15 +400,31 @@ export default function App() {
             onOpenWorld={(wId) => navigateTo("WORLDS", { worldId: wId })}
             onGoLive={handleGoLive}
             onWatchLive={handleWatchLive}
-            onOpenWhispers={() => { toggleInstagramMode(); navigateTo("HEAVENLY", { heavenlySubMode: "WHISPERS" }); }}
-            onOpenShorts={() => { toggleInstagramMode(); navigateTo("HEAVENLY", { heavenlySubMode: "SHORTS" }); }}
+            onOpenWhispers={() => { changeAppMode("CLASSIC"); navigateTo("HEAVENLY", { heavenlySubMode: "WHISPERS" }); }}
+            onOpenShorts={() => { changeAppMode("CLASSIC"); navigateTo("HEAVENLY", { heavenlySubMode: "SHORTS" }); }}
             onToggleInstagramMode={toggleInstagramMode}
             onRefreshDashboard={refreshAll}
             notify={notify}
           />
         )}
 
-        {activeTab === "HEAVENLY" && !instagramMode && (
+        {activeTab === "HEAVENLY" && appMode === "PANTHEON" && (
+          <FacebookModeView
+            activeGod={activeGod}
+            dashboard={dashboard}
+            savedBookmarkKeys={savedBookmarkKeys}
+            onOpenGod={(gId) => setProfileModalGodId(gId)}
+            onOpenWorld={(wId) => navigateTo("WORLDS", { worldId: wId })}
+            onOpenWhispers={() => { changeAppMode("CLASSIC"); navigateTo("HEAVENLY", { heavenlySubMode: "WHISPERS" }); }}
+            onOpenSettings={() => navigateTo("DOMAIN")}
+            onOpenNotifications={() => notify("Check the bell icon in the top bar for live notifications.")}
+            onGoLive={handleGoLive}
+            onRefreshDashboard={refreshAll}
+            notify={notify}
+          />
+        )}
+
+        {activeTab === "HEAVENLY" && appMode === "CLASSIC" && (
           <HeavenlyView
             activeGod={activeGod}
             dashboard={dashboard}
@@ -348,6 +435,7 @@ export default function App() {
             onOpenWorld={(wId) => navigateTo("WORLDS", { worldId: wId })}
             onOpenGames={() => navigateTo("GAMES")}
             onOpenDomain={() => navigateTo("DOMAIN")}
+            onStartCall={handleStartCall}
             onRefreshDashboard={refreshAll}
             notify={notify}
           />
@@ -503,6 +591,14 @@ export default function App() {
           hostGod={liveSession.hostGod}
           currentGod={activeGod}
           onClose={() => setLiveSession(null)}
+          notify={notify}
+        />
+      )}
+      {callSession && (
+        <WhisperCallModal
+          callSession={callSession}
+          activeGod={activeGod}
+          onClose={() => setCallSession(null)}
           notify={notify}
         />
       )}

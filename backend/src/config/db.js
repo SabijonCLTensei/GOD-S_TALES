@@ -46,7 +46,20 @@ async function ensureSchemaUpgrades(executor) {
     "ALTER TABLE private_message ADD COLUMN IF NOT EXISTS edited_at TIMESTAMPTZ NULL",
     "ALTER TABLE private_message ADD COLUMN IF NOT EXISTS read_at TIMESTAMPTZ NULL",
     "ALTER TABLE private_message ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN NOT NULL DEFAULT FALSE",
-    "ALTER TABLE private_message ADD COLUMN IF NOT EXISTS reactions JSONB NOT NULL DEFAULT '{}'::jsonb"
+    "ALTER TABLE private_message ADD COLUMN IF NOT EXISTS reactions JSONB NOT NULL DEFAULT '{}'::jsonb",
+    "ALTER TABLE live_stream ADD COLUMN IF NOT EXISTS last_heartbeat_at TIMESTAMPTZ NOT NULL DEFAULT NOW()",
+    "ALTER TABLE live_stream DROP CONSTRAINT IF EXISTS live_stream_status_check",
+    "ALTER TABLE live_stream ADD CONSTRAINT live_stream_status_check CHECK (status IN ('LIVE', 'CONNECTING', 'RECONNECTING', 'ENDED', 'FAILED'))",
+    "CREATE TABLE IF NOT EXISTS whisper_call (call_id UUID PRIMARY KEY DEFAULT gen_random_uuid(), caller_god_id UUID NOT NULL, recipient_god_id UUID NOT NULL, call_type VARCHAR(16) NOT NULL DEFAULT 'VIDEO', status VARCHAR(24) NOT NULL DEFAULT 'RINGING', started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), answered_at TIMESTAMPTZ NULL, ended_at TIMESTAMPTZ NULL, duration_sec INT NOT NULL DEFAULT 0, end_reason VARCHAR(40) NOT NULL DEFAULT '')",
+    "CREATE TABLE IF NOT EXISTS user_session (session_id UUID PRIMARY KEY DEFAULT gen_random_uuid(), god_id UUID NOT NULL, token_hash VARCHAR(64) NOT NULL UNIQUE, platform VARCHAR(16) NOT NULL DEFAULT 'WEB', device_label VARCHAR(120) NOT NULL DEFAULT '', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), last_used_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), expires_at TIMESTAMPTZ NOT NULL, revoked_at TIMESTAMPTZ NULL)",
+    "ALTER TABLE world ADD COLUMN IF NOT EXISTS category VARCHAR(48) NOT NULL DEFAULT 'GENERAL'",
+    "ALTER TABLE world ADD COLUMN IF NOT EXISTS entry_questions JSONB NOT NULL DEFAULT '[]'::jsonb",
+    "ALTER TABLE convo_message ADD COLUMN IF NOT EXISTS is_pinned BOOLEAN NOT NULL DEFAULT FALSE",
+    "ALTER TABLE convo_message ADD COLUMN IF NOT EXISTS is_announcement BOOLEAN NOT NULL DEFAULT FALSE",
+    "ALTER TABLE convo_message ADD COLUMN IF NOT EXISTS media_url TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE convo_message ADD COLUMN IF NOT EXISTS media_type VARCHAR(16) NOT NULL DEFAULT ''",
+    "ALTER TABLE tale ADD COLUMN IF NOT EXISTS is_pinned BOOLEAN NOT NULL DEFAULT FALSE",
+    "CREATE TABLE IF NOT EXISTS world_ban (ban_id UUID PRIMARY KEY DEFAULT gen_random_uuid(), world_id UUID NOT NULL, god_id UUID NOT NULL, banned_by_god_id UUID NULL, reason TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), UNIQUE (world_id, god_id))"
   ];
   for (const sql of statements) {
     await executor.query(sql);
