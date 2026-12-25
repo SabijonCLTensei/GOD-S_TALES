@@ -203,6 +203,22 @@ fun UniverseHomeScaffold(repo: UniverseRepository) {
     var profileGodId by remember { mutableStateOf<String?>(null) }
     var activeLiveSession by remember { mutableStateOf<Map<String, Any>?>(null) }
 
+    // Full-screen edge-to-edge Live Room (checked before me ?: return so it never drops/crashes)
+    if (activeLiveSession != null) {
+        val sess = activeLiveSession!!
+        val sId = sess["stream_id"]?.toString() ?: sess["streamId"]?.toString() ?: sess["id"]?.toString() ?: "mystream"
+        LiveStreamScreen(
+            repo = repo,
+            streamId = if (sId.isBlank()) "mystream" else sId,
+            mode = sess["mode"]?.toString() ?: "VIEWER",
+            hostGodId = sess["host_god_id"]?.toString() ?: sess["hostGodId"]?.toString(),
+            hostGodName = sess["host_godname"]?.toString() ?: sess["hostGodName"]?.toString() ?: "Host",
+            onClose = { activeLiveSession = null },
+            onNotify = { statusMessage = it }
+        )
+        return
+    }
+
     val me = repo.currentGod.value ?: return
     val unreadNotifs = repo.notifications.count { !it.isRead }
     val checkin = repo.checkinStatus.value
@@ -219,21 +235,6 @@ fun UniverseHomeScaffold(repo: UniverseRepository) {
             delay(3800)
             statusMessage = null
         }
-    }
-
-    // Full-screen edge-to-edge Live Room (no app topBar, tabs, or bottomBar)
-    if (activeLiveSession != null) {
-        val sess = activeLiveSession!!
-        LiveStreamScreen(
-            repo = repo,
-            streamId = sess["stream_id"]?.toString() ?: "",
-            mode = sess["mode"]?.toString() ?: "VIEWER",
-            hostGodId = sess["host_god_id"]?.toString(),
-            hostGodName = sess["host_godname"]?.toString() ?: "Host",
-            onClose = { activeLiveSession = null },
-            onNotify = { statusMessage = it }
-        )
-        return
     }
 
     Scaffold(

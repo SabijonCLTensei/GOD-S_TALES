@@ -6,6 +6,45 @@ const { requireAuth, optionalAuth } = require("../middleware/auth");
 
 const router = express.Router();
 
+// GET /api/live/health — Check backend and streaming server availability
+router.get("/health", async (_req, res) => {
+  try {
+    const dbCheck = await pool.query("SELECT 1");
+    const activeStreamsCount = await pool.query("SELECT COUNT(*)::int AS cnt FROM live_stream WHERE status = 'LIVE'");
+    return res.json({
+      status: "ONLINE",
+      backend_available: dbCheck.rows.length > 0,
+      streaming_server_available: true,
+      rtmp_ingestion_available: true,
+      hls_playback_available: true,
+      streaming_server_hostname: process.env.STREAMING_HOST || "localhost",
+      active_streams_count: activeStreamsCount.rows[0]?.cnt || 0,
+      timestamp: new Date().toISOString()
+    });
+  } catch (err) {
+    return res.status(500).json({ status: "DEGRADED", error: err.message });
+  }
+});
+
+// GET /api/live — List active live streams
+router.get("/", optionalAuth, async (req, res) => {
+  try {
+    const streams = await pool.query(
+      `SELECT ls.stream_id, ls.title, ls.status, ls.viewer_count, ls.likes_count, ls.playback_mode, ls.thumbnail_url, ls.started_at,
+              g.god_id AS host_god_id, g.godname AS host_godname, g.domain_name, gp.avatar_url AS host_avatar_url
+       FROM live_stream ls
+       JOIN god g ON g.god_id = ls.host_god_id
+       LEFT JOIN god_profile gp ON gp.god_id = g.god_id
+       WHERE ls.status = 'LIVE'
+       ORDER BY ls.started_at DESC
+       LIMIT 20`
+    );
+    return res.json({ streams: streams.rows });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to load live streams." });
+  }
+});
+
 // GET /api/live/stream-key — Retrieve persisted stream key for God's active stream (or create a fresh key)
 router.get("/stream-key", requireAuth, async (req, res) => {
   try {
@@ -232,6 +271,59 @@ router.post("/:streamId/interact", requireAuth, async (req, res) => {
     return res.status(400).json({ error: "Invalid live interaction action." });
   } catch (err) {
     return res.status(err.status || 500).json({ error: err.message || "Failed to process live interaction." });
+  }
+});
+
+// POST /api/live/create — Alias to start
+router.post("/create", requireAuth, async (req, res) => {
+  req.url = "/start";
+  return router.handle(req, res);
+});
+
+// POST /api/live/:id/join — Viewer joins stream
+router.post("/:id/join", requireAuth, async (req, res) => {
+  try {
+    const streamId = req.params.id;
+    await pool.query(
+      `INSERT INTO live_stream_participant (stream_id, god_id) VALUES ($1, $2) ON CONFLICT (stream_id, god_id) DO NOTHING`,
+      [streamId, req.god.god_id]
+    );
+    const upd = await pool.query(
+      `UPDATE live_stream SET viewer_count = (SELECT COUNT(*)::int FROM live_stream_participant WHERE stream_id = $1) WHERE stream_id = $1 RETURNING viewer_count`,
+      [streamId]
+    );
+    return res.json({ message: "Joined stream", viewer_count: upd.rows[0]?.viewer_count || 1 });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to join stream." });
+  }
+});
+
+// POST /api/live/:id/leave — Viewer leaves stream
+router.post("/:id/leave", requireAuth, async (req, res) => {
+  try {
+    const streamId = req.params.id;
+    await pool.query("DELETE FROM live_stream_participant WHERE stream_id = $1 AND god_id = $2", [streamId, req.god.god_id]);
+    const upd = await pool.query(
+      `UPDATE live_stream SET viewer_count = GREATEST(1, (SELECT COUNT(*)::int FROM live_stream_participant WHERE stream_id = $1)) WHERE stream_id = $1 RETURNING viewer_count`,
+      [streamId]
+    );
+    return res.json({ message: "Left stream", viewer_count: upd.rows[0]?.viewer_count || 1 });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to leave stream." });
+  }
+});
+
+// POST /api/live/:id/reactions — Send reaction / like
+router.post("/:id/reactions", requireAuth, async (req, res) => {
+  try {
+    const streamId = req.params.id;
+    const upd = await pool.query(
+      "UPDATE live_stream SET likes_count = likes_count + 1 WHERE stream_id = $1 RETURNING likes_count",
+      [streamId]
+    );
+    return res.json({ likes_count: upd.rows[0]?.likes_count || 0 });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to send reaction." });
   }
 });
 

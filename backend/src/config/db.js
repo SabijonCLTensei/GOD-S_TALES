@@ -22,6 +22,7 @@ async function ensureSchemaUpgrades(executor) {
     "ALTER TABLE live_stream ADD COLUMN IF NOT EXISTS thumbnail_url TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE heavenly_post ADD COLUMN IF NOT EXISTS carousel_urls JSONB NOT NULL DEFAULT '[]'::jsonb",
     "CREATE TABLE IF NOT EXISTS live_stream_comment (comment_id UUID PRIMARY KEY DEFAULT gen_random_uuid(), stream_id UUID NOT NULL, author_god_id UUID NOT NULL, body TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())",
+    "CREATE TABLE IF NOT EXISTS live_stream_participant (participant_id UUID PRIMARY KEY DEFAULT gen_random_uuid(), stream_id UUID NOT NULL, god_id UUID NOT NULL, joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), UNIQUE (stream_id, god_id))",
     "CREATE TABLE IF NOT EXISTS god_story (story_id UUID PRIMARY KEY DEFAULT gen_random_uuid(), god_id UUID NOT NULL, media_type VARCHAR(16) NOT NULL DEFAULT 'IMAGE', media_url TEXT NOT NULL DEFAULT '', caption TEXT NOT NULL DEFAULT '', concept_id UUID NULL, bg_gradient VARCHAR(64) NOT NULL DEFAULT 'CELESTIAL_GOLD', view_count INT NOT NULL DEFAULT 0, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), expires_at TIMESTAMPTZ NOT NULL DEFAULT (NOW() + INTERVAL '24 hours'))",
     "CREATE TABLE IF NOT EXISTS god_story_view (story_id UUID NOT NULL, viewer_god_id UUID NOT NULL, viewed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY (story_id, viewer_god_id))"
   ];
