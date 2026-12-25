@@ -16,9 +16,12 @@ import com.godstales.app.network.ApiClient
 import com.godstales.app.ui.screens.LoginOrRegisterScreen
 import com.godstales.app.ui.screens.UniverseHomeScaffold
 import com.godstales.app.ui.theme.GodsTalesTheme
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        setTheme(R.style.Theme_App_Starting)
+        installSplashScreen()
         super.onCreate(savedInstanceState)
         ApiClient.init(applicationContext)
         enableEdgeToEdge(

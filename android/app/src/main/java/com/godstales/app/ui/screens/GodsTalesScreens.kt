@@ -54,8 +54,8 @@ fun LoginOrRegisterScreen(repo: UniverseRepository) {
     val scope = rememberCoroutineScope()
     var isRegister by remember { mutableStateOf(false) }
     var email by remember { mutableStateOf("") }
-    var godname by remember { mutableStateOf("Chronos Prime") }
-    var weakness by remember { mutableStateOf("1234") }
+    var godname by remember { mutableStateOf("") }
+    var weakness by remember { mutableStateOf("") }
     var domainName by remember { mutableStateOf("") }
     var selectedConcept by remember { mutableStateOf("Time") }
     var showServerDialog by remember { mutableStateOf(false) }

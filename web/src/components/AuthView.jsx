@@ -19,8 +19,8 @@ export default function AuthView({ onAuthSuccess, onOpenDemoSandbox, notify }) {
       .catch(() => {});
   };
 
-  const [loginName, setLoginName] = useState("Chronos Prime");
-  const [loginWeakness, setLoginWeakness] = useState("1234");
+  const [loginName, setLoginName] = useState("");
+  const [loginWeakness, setLoginWeakness] = useState("");
 
   const [regEmail, setRegEmail] = useState("");
   const [regGodname, setRegGodname] = useState("");
