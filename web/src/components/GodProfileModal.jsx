@@ -11,6 +11,7 @@ export default function GodProfileModal({ godId, onClose, onOpenWorld, onWatchLi
   const [showReport, setShowReport] = useState(false);
 
   const [activeStream, setActiveStream] = useState(null);
+  const [profileTab, setProfileTab] = useState("OVERVIEW"); // OVERVIEW | VIDEOS | ECHOES | LIKED | COMMENTS | GAMES
 
   const load = async () => {
     try {
@@ -212,7 +213,20 @@ export default function GodProfileModal({ godId, onClose, onOpenWorld, onWatchLi
               </div>
             </div>
 
-            {data.worlds.length > 0 && (
+            <div className="tux-tab-bar" style={{ marginBottom: "0.75rem" }}>
+              {[
+                ["OVERVIEW", "Overview"],
+                ["VIDEOS", `Videos (${(data.videos || []).length})`],
+                ["ECHOES", `Echoes (${(data.echoes || []).length})`],
+                ["LIKED", `Liked (${(data.liked_posts || []).length})`],
+                ["COMMENTS", `Comments (${(data.public_comments || []).length})`],
+                ["GAMES", `Games (${(data.games || []).length})`]
+              ].map(([k, lbl]) => (
+                <button key={k} type="button" className={`tux-tab ${profileTab === k ? "active" : ""}`} onClick={() => setProfileTab(k)}>{lbl}</button>
+              ))}
+            </div>
+
+            {profileTab === "OVERVIEW" && data.worlds.length > 0 && (
               <div style={{ marginBottom: "0.85rem" }}>
                 <strong style={{ fontSize: "0.85rem" }}>Public Worlds:</strong>
                 <div style={{ display: "flex", flexDirection: "column", gap: "0.4rem", marginTop: "0.35rem" }}>
@@ -228,7 +242,7 @@ export default function GodProfileModal({ godId, onClose, onOpenWorld, onWatchLi
               </div>
             )}
 
-            {(data.heavenly_posts || []).length > 0 && (
+            {profileTab === "OVERVIEW" && (data.heavenly_posts || []).length > 0 && (
               <div style={{ marginBottom: "0.85rem" }}>
                 <strong style={{ fontSize: "0.85rem" }}><Sparkles size={13} color="var(--gold)" /> Recent Heavenly Dispatches ({data.heavenly_posts.length})</strong>
                 <div style={{ display: "flex", flexDirection: "column", gap: "0.4rem", marginTop: "0.35rem", maxHeight: 190, overflowY: "auto" }}>
@@ -245,6 +259,75 @@ export default function GodProfileModal({ godId, onClose, onOpenWorld, onWatchLi
                     </div>
                   ))}
                 </div>
+              </div>
+            )}
+
+            {profileTab === "VIDEOS" && (
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: "0.5rem", marginBottom: "0.85rem" }}>
+                {(data.videos || []).length === 0 ? (
+                  <p style={{ color: "var(--text-muted)", fontSize: "0.85rem" }}>No public videos yet.</p>
+                ) : (data.videos || []).map((v) => (
+                  <div key={v.post_id} className="card" style={{ padding: "0.5rem", marginBottom: 0, background: "var(--bg-elevated)" }}>
+                    {v.media_url && <video src={resolveMediaUrl(v.media_url)} controls playsInline preload="metadata" style={{ width: "100%", borderRadius: 8, maxHeight: 150, background: "#000" }} />}
+                    <div style={{ fontWeight: 700, fontSize: "0.82rem", marginTop: "0.3rem" }}>{v.title || "Video"}</div>
+                    <div style={{ fontSize: "0.72rem", color: "var(--gold)" }}>❤️ {v.likes_count || 0}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {profileTab === "ECHOES" && (
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.45rem", marginBottom: "0.85rem", maxHeight: 220, overflowY: "auto" }}>
+                {(data.echoes || []).length === 0 ? (
+                  <p style={{ color: "var(--text-muted)", fontSize: "0.85rem" }}>No echoed posts visible.</p>
+                ) : (data.echoes || []).map((ep) => (
+                  <div key={ep.post_id} className="card" style={{ padding: "0.55rem 0.7rem", marginBottom: 0, background: "var(--bg-elevated)", fontSize: "0.84rem" }}>
+                    <span className="badge badge-cyan">Echo</span> <strong>{ep.title || ep.echo_target_type}</strong>
+                    {ep.body && <div style={{ color: "#cbd5e1", marginTop: "0.2rem" }}>{ep.body}</div>}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {profileTab === "LIKED" && (
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.45rem", marginBottom: "0.85rem", maxHeight: 220, overflowY: "auto" }}>
+                {(data.liked_posts || []).length === 0 ? (
+                  <p style={{ color: "var(--text-muted)", fontSize: "0.85rem" }}>
+                    {data.privacy?.liked_visibility === "PRIVATE" && !data.relationship?.is_self
+                      ? "This God's liked content is private."
+                      : "No liked content to display."}
+                  </p>
+                ) : (data.liked_posts || []).map((lp) => (
+                  <div key={lp.post_id} className="card" style={{ padding: "0.55rem 0.7rem", marginBottom: 0, background: "var(--bg-elevated)", fontSize: "0.84rem" }}>
+                    <strong>{lp.title || lp.post_type}</strong> <span style={{ color: "var(--text-muted)" }}>by @{lp.author_godname}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {profileTab === "COMMENTS" && (
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.45rem", marginBottom: "0.85rem", maxHeight: 220, overflowY: "auto" }}>
+                {(data.public_comments || []).length === 0 ? (
+                  <p style={{ color: "var(--text-muted)", fontSize: "0.85rem" }}>No public comments visible.</p>
+                ) : (data.public_comments || []).map((cm) => (
+                  <div key={cm.comment_id} className="card" style={{ padding: "0.55rem 0.7rem", marginBottom: 0, background: "var(--bg-elevated)", fontSize: "0.84rem" }}>
+                    <div style={{ fontSize: "0.75rem", color: "var(--cyan)" }}>On: {cm.post_title || "Heavenly Post"}</div>
+                    <div>{cm.body}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {profileTab === "GAMES" && (
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.45rem", marginBottom: "0.85rem", maxHeight: 220, overflowY: "auto" }}>
+                {(data.games || []).length === 0 ? (
+                  <p style={{ color: "var(--text-muted)", fontSize: "0.85rem" }}>No published Arcade games yet.</p>
+                ) : (data.games || []).map((gm) => (
+                  <div key={gm.game_id} className="card" style={{ padding: "0.55rem 0.7rem", marginBottom: 0, background: "var(--bg-elevated)", fontSize: "0.84rem", display: "flex", justifyContent: "space-between" }}>
+                    <span><strong>{gm.title}</strong> ({gm.category})</span>
+                    <span className="badge badge-gold">+{Number(gm.dp_reward_per_win)} DP</span>
+                  </div>
+                ))}
               </div>
             )}
 

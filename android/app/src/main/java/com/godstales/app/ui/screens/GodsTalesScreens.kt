@@ -206,10 +206,10 @@ fun UniverseHomeScaffold(repo: UniverseRepository) {
     // Full-screen edge-to-edge Live Room (checked before me ?: return so it never drops/crashes)
     if (activeLiveSession != null) {
         val sess = activeLiveSession!!
-        val sId = sess["stream_id"]?.toString() ?: sess["streamId"]?.toString() ?: sess["id"]?.toString() ?: "mystream"
+        val sId = sess["stream_id"]?.toString() ?: sess["streamId"]?.toString() ?: sess["id"]?.toString() ?: ""
         LiveStreamScreen(
             repo = repo,
-            streamId = if (sId.isBlank()) "mystream" else sId,
+            streamId = sId,
             mode = sess["mode"]?.toString() ?: "VIEWER",
             hostGodId = sess["host_god_id"]?.toString() ?: sess["hostGodId"]?.toString(),
             hostGodName = sess["host_godname"]?.toString() ?: sess["hostGodName"]?.toString() ?: "Host",

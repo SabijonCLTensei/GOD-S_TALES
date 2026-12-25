@@ -129,6 +129,30 @@ describe("GOD'S TALES V6 — Cross-Platform Live Signaling, Live Bridge, Stories
     hostWs.close();
     await viewerGotEnd;
     viewerWs.close();
+
+    // Verify real MediaMTX probe endpoint & DB join/leave/end lifecycle
+    const healthRes = await request(app).get("/api/live/health");
+    assert.equal(healthRes.status, 200);
+    assert.equal(typeof healthRes.body.streaming_server_available, "boolean");
+    assert.equal(typeof healthRes.body.webrtc_whip_whep_available, "boolean");
+
+    const joinRes = await request(app).post(`/api/live/${streamId}/join`).set("Authorization", `Bearer ${godBToken}`);
+    assert.equal(joinRes.status, 200);
+    assert.equal(joinRes.body.viewer_count, 1);
+
+    const leaveRes = await request(app).post(`/api/live/${streamId}/leave`).set("Authorization", `Bearer ${godBToken}`);
+    assert.equal(leaveRes.status, 200);
+    assert.equal(leaveRes.body.viewer_count, 0);
+
+    const endRes = await request(app).post(`/api/live/${streamId}/end`).set("Authorization", `Bearer ${godAToken}`);
+    assert.equal(endRes.status, 200);
+    assert.equal(endRes.body.stream.status, "ENDED");
+
+    const joinEnded = await request(app).post(`/api/live/${streamId}/join`).set("Authorization", `Bearer ${godBToken}`);
+    assert.equal(joinEnded.status, 409);
+
+    const badIdRes = await request(app).get("/api/live/not-a-uuid");
+    assert.equal(badIdRes.status, 400);
   });
 
   it("3. Supports 24h Stories create, list, unique view count, delete, and carousel_urls posts", async () => {

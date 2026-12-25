@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Gamepad2, Trophy, PlusCircle, Sparkles, Play, Code2, CheckCircle2, Clock } from "lucide-react";
+import { Gamepad2, Trophy, PlusCircle, Sparkles, Play, Code2, CheckCircle2, Clock, Maximize2, Minimize2, History, Search } from "lucide-react";
 import { api, resolveMediaUrl } from "../api";
 import MediaUploadPicker from "./MediaUploadPicker";
 import { getConceptGradient } from "../utils/cosmicArt";
@@ -42,23 +42,43 @@ export default function GameArcadeView({ activeGod, onRefreshDashboard, notify }
   const [concepts, setConcepts] = useState([]);
   const [activeGame, setActiveGame] = useState(null);
   const [showForge, setShowForge] = useState(false);
+  const [activeSession, setActiveSession] = useState(null);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [categoryFilter, setCategoryFilter] = useState("ALL");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [leaderPeriod, setLeaderPeriod] = useState("all");
+  const [periodLeaders, setPeriodLeaders] = useState([]);
+  const [gameHistory, setGameHistory] = useState([]);
+  const [showHistory, setShowHistory] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
 
   // Deploy Game Form
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [conceptId, setConceptId] = useState("");
   const [runtimeType, setRuntimeType] = useState("SANDBOX_HTML");
+  const [category, setCategory] = useState("CASUAL");
+  const [orientation, setOrientation] = useState("RESPONSIVE");
+  const [controlsHint, setControlsHint] = useState("");
+  const [version, setVersion] = useState("1.0.0");
   const [appUrl, setAppUrl] = useState("");
   const [htmlBundle, setHtmlBundle] = useState(STARTER_GAME_HTML);
   const [dpReward, setDpReward] = useState(5);
   const [dailyCap, setDailyCap] = useState(5);
 
-  const loadAll = async () => {
+  const loadAll = async (cat = categoryFilter, q = searchQuery) => {
     try {
-      const [gRes, cRes] = await Promise.all([api.listGames(), api.getConcepts()]);
+      const [gRes, cRes, lbRes, histRes] = await Promise.all([
+        api.listGames({ category: cat, q: q.trim() }),
+        api.getConcepts(),
+        api.getGameLeaderboards(leaderPeriod).catch(() => ({ leaderboard: [] })),
+        api.getGameHistory(20).catch(() => ({ history: [] }))
+      ]);
       const list = gRes.games || [];
       setGames(list);
       setHighScores(gRes.high_scores || []);
+      setPeriodLeaders(lbRes.leaderboard || []);
+      setGameHistory(histRes.history || []);
       const usableConcepts = (cRes.concepts || []).filter((c) => !c.is_admin_only);
       setConcepts(usableConcepts);
       if (!conceptId && usableConcepts.length > 0) setConceptId(usableConcepts[0].concept_id);
@@ -75,10 +95,21 @@ export default function GameArcadeView({ activeGod, onRefreshDashboard, notify }
   };
 
   useEffect(() => {
-    loadAll();
-  }, []);
+    loadAll(categoryFilter, searchQuery);
+  }, [categoryFilter, leaderPeriod]);
 
-  // Listen for sandboxed iframe win messages
+  // Issue single-use server game session nonce when active approved game changes
+  useEffect(() => {
+    if (!activeGame || activeGame.status !== "APPROVED") {
+      setActiveSession(null);
+      return;
+    }
+    api.startGameSession(activeGame.game_id)
+      .then((res) => setActiveSession(res.session || null))
+      .catch(() => setActiveSession(null));
+  }, [activeGame?.game_id]);
+
+  // Listen for sandboxed iframe win messages (uses single-use session nonce against replay)
   useEffect(() => {
     const onMessage = async (event) => {
       if (!activeGame || event.data?.type !== "GODS_TALES_GAME_WIN") return;
@@ -87,11 +118,15 @@ export default function GameArcadeView({ activeGod, onRefreshDashboard, notify }
         return;
       }
       try {
-        const res = await api.recordGameWin(activeGame.game_id, {
+        const payload = {
           outcome: "WON",
-          score: Number(event.data.score || 100)
-        });
+          score: Number(event.data.score || 100),
+          ...(activeSession ? { session_id: activeSession.session_id, nonce: activeSession.nonce } : {})
+        };
+        const res = await api.recordGameWin(activeGame.game_id, payload);
         notify(res.message);
+        setActiveSession(null);
+        api.startGameSession(activeGame.game_id).then((r) => setActiveSession(r.session || null)).catch(() => {});
         await Promise.all([loadAll(), onRefreshDashboard()]);
       } catch (err) {
         notify(err.message);
@@ -99,7 +134,7 @@ export default function GameArcadeView({ activeGod, onRefreshDashboard, notify }
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [activeGame]);
+  }, [activeGame, activeSession]);
 
   const handleDeployGame = async (e) => {
     e.preventDefault();
@@ -109,6 +144,10 @@ export default function GameArcadeView({ activeGod, onRefreshDashboard, notify }
         description,
         concept_id: conceptId || undefined,
         runtime_type: runtimeType,
+        category,
+        orientation,
+        controls_hint: controlsHint,
+        version,
         app_url: appUrl,
         html_bundle: htmlBundle,
         dp_reward_per_win: Number(dpReward),
@@ -137,10 +176,44 @@ export default function GameArcadeView({ activeGod, onRefreshDashboard, notify }
             Play GOD-approved mini-games to earn Divine Power, or deploy your own HTML5 / Web game app for GOD approval
           </div>
         </div>
-        <button className="btn btn-primary" onClick={() => setShowForge((v) => !v)}>
-          <PlusCircle size={15} /> {showForge ? "Back to Arcade" : "Deploy New Game App"}
-        </button>
+        <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+          <button className="btn" onClick={() => setShowHistory((v) => !v)}>
+            <History size={15} /> {showHistory ? "Hide History" : `History (${gameHistory.length})`}
+          </button>
+          <button className="btn btn-primary" onClick={() => setShowForge((v) => !v)}>
+            <PlusCircle size={15} /> {showForge ? "Back to Arcade" : "Deploy / Import Game"}
+          </button>
+        </div>
       </div>
+
+      {/* Category Filter & Search */}
+      <div className="card" style={{ marginBottom: "1rem", padding: "0.75rem 1rem" }}>
+        <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap", marginBottom: "0.6rem" }}>
+          {["ALL", "ACTION", "PUZZLE", "CASUAL", "STRATEGY", "MULTIPLAYER", "ARCADE", "COMMUNITY"].map((cat) => (
+            <button key={cat} type="button" className={`btn btn-pill ${categoryFilter === cat ? "btn-primary" : ""}`} style={{ padding: "0.26rem 0.7rem", fontSize: "0.76rem" }} onClick={() => setCategoryFilter(cat)}>
+              {cat}
+            </button>
+          ))}
+        </div>
+        <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+          <input className="input" style={{ flex: 1, minWidth: 180, marginTop: 0 }} placeholder="Search Arcade games..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") loadAll(categoryFilter, searchQuery); }} />
+          <button className="btn btn-primary" onClick={() => loadAll(categoryFilter, searchQuery)}><Search size={14} /> Search</button>
+        </div>
+      </div>
+
+      {showHistory && (
+        <div className="card" style={{ marginBottom: "1rem" }}>
+          <h4 style={{ marginTop: 0 }}><History size={15} color="var(--gold)" /> My Recently Played Games</h4>
+          {gameHistory.length === 0 ? <p style={{ color: "var(--text-muted)", margin: 0 }}>No games played yet.</p> : (
+            gameHistory.map((h) => (
+              <div key={h.play_id} style={{ display: "flex", justifyContent: "space-between", padding: "0.4rem 0", borderBottom: "1px solid var(--border-subtle)", fontSize: "0.84rem" }}>
+                <span><strong>{h.game_title}</strong> ({h.outcome}) • Score: {h.score}</span>
+                <span style={{ color: "var(--gold)" }}>{Number(h.dp_awarded) > 0 ? `+${h.dp_awarded} DP` : "—"}</span>
+              </div>
+            ))
+          )}
+        </div>
+      )}
 
       {showForge && (
         <form onSubmit={handleDeployGame} className="card" style={{ borderColor: "var(--gold)" }}>
@@ -161,9 +234,59 @@ export default function GameArcadeView({ activeGod, onRefreshDashboard, notify }
               <label className="label">Runtime Deployment Mode</label>
               <select className="select" value={runtimeType} onChange={(e) => setRuntimeType(e.target.value)}>
                 <option value="SANDBOX_HTML">Inline HTML5 / JS App (Instant Sandbox)</option>
-                <option value="UPLOADED_HTML">Upload .html Game File</option>
+                <option value="UPLOADED_HTML">Upload .html Game File (Drag & Drop)</option>
+                <option value="WASM_WEB">WebAssembly / Rust / C++ Web Package</option>
+                <option value="UNITY_WEBGL">Unity WebGL Export URL</option>
+                <option value="GODOT_HTML5">Godot HTML5 Export URL</option>
                 <option value="EXTERNAL_URL">External Hosted Web App URL</option>
               </select>
+              <div className="grid-2" style={{ gap: "0.6rem" }}>
+                <div>
+                  <label className="label">Category</label>
+                  <select className="select" value={category} onChange={(e) => setCategory(e.target.value)}>
+                    {["CASUAL", "ACTION", "PUZZLE", "STRATEGY", "MULTIPLAYER", "ARCADE", "COMMUNITY"].map((c) => <option key={c} value={c}>{c}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="label">Orientation</label>
+                  <select className="select" value={orientation} onChange={(e) => setOrientation(e.target.value)}>
+                    <option value="RESPONSIVE">Responsive</option>
+                    <option value="PORTRAIT">Portrait</option>
+                    <option value="LANDSCAPE">Landscape</option>
+                  </select>
+                </div>
+              </div>
+              <div
+                onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+                onDragLeave={() => setDragOver(false)}
+                onDrop={async (e) => {
+                  e.preventDefault();
+                  setDragOver(false);
+                  const file = e.dataTransfer?.files?.[0];
+                  if (!file) return;
+                  if (file.name.toLowerCase().endsWith(".html") || file.type === "text/html") {
+                    const txt = await file.text();
+                    setHtmlBundle(txt);
+                    setRuntimeType("SANDBOX_HTML");
+                    if (!title) setTitle(file.name.replace(/\.html?$/i, ""));
+                    notify(`Loaded "${file.name}" into inline HTML5 sandbox!`);
+                  } else {
+                    notify("Drop an .html game file (or use Uploaded URL for WASM/Unity/Godot exports).");
+                  }
+                }}
+                style={{
+                  marginTop: "0.6rem",
+                  padding: "0.75rem",
+                  borderRadius: 12,
+                  border: `1.5px dashed ${dragOver ? "var(--gold)" : "var(--border-subtle)"}`,
+                  background: dragOver ? "rgba(250,206,21,0.08)" : "transparent",
+                  fontSize: "0.8rem",
+                  color: "var(--text-muted)",
+                  textAlign: "center"
+                }}
+              >
+                Drag &amp; drop an <strong>.html</strong> game file here to auto-import (no backend execution)
+              </div>
             </div>
             <div>
               <label className="label">Description</label>
@@ -264,6 +387,7 @@ export default function GameArcadeView({ activeGod, onRefreshDashboard, notify }
                 sandbox="allow-scripts"
                 title={activeGame.title}
                 srcDoc={activeGame.html_bundle}
+                style={fullscreen ? { position: "fixed", inset: 0, width: "100vw", height: "100dvh", zIndex: 9998, borderRadius: 0 } : undefined}
               />
             ) : (
               <iframe
@@ -272,8 +396,17 @@ export default function GameArcadeView({ activeGod, onRefreshDashboard, notify }
                 sandbox="allow-scripts allow-same-origin"
                 title={activeGame.title}
                 src={resolveMediaUrl(activeGame.app_url)}
+                style={fullscreen ? { position: "fixed", inset: 0, width: "100vw", height: "100dvh", zIndex: 9998, borderRadius: 0 } : undefined}
               />
             )}
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "0.5rem" }}>
+              <span style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
+                {activeGame.category || "CASUAL"} • {activeGame.orientation || "RESPONSIVE"} • {activeSession ? "Signed Session Active" : "Preview"}
+              </span>
+              <button className="btn btn-pill" onClick={() => setFullscreen((f) => !f)} style={fullscreen ? { position: "fixed", top: 14, right: 14, zIndex: 9999 } : undefined}>
+                {fullscreen ? <><Minimize2 size={14} /> Exit Fullscreen</> : <><Maximize2 size={14} /> Fullscreen</>}
+              </button>
+            </div>
 
             <p style={{ fontSize: "0.86rem", color: "var(--text-muted)", margin: "0.65rem 0 0" }}>
               {activeGame.description}
@@ -281,11 +414,19 @@ export default function GameArcadeView({ activeGod, onRefreshDashboard, notify }
           </div>
 
           <div className="card" style={{ marginBottom: 0 }}>
-            <h4 style={{ marginTop: 0 }}><Trophy size={16} color="var(--gold)" /> Game Leaderboard</h4>
-            {gameLeaders.length === 0 ? (
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.5rem", gap: "0.4rem" }}>
+              <h4 style={{ margin: 0 }}><Trophy size={16} color="var(--gold)" /> Leaderboard</h4>
+              <select className="select" style={{ width: 112, marginTop: 0, padding: "0.25rem 0.45rem", fontSize: "0.76rem" }} value={leaderPeriod} onChange={(e) => setLeaderPeriod(e.target.value)}>
+                <option value="daily">Daily</option>
+                <option value="weekly">Weekly</option>
+                <option value="monthly">Monthly</option>
+                <option value="all">All-Time</option>
+              </select>
+            </div>
+            {(periodLeaders.length > 0 ? periodLeaders : gameLeaders).length === 0 ? (
               <p style={{ fontSize: "0.84rem", color: "var(--text-muted)" }}>No victories recorded yet. Be the first champion!</p>
             ) : (
-              gameLeaders.map((h, i) => (
+              (periodLeaders.length > 0 ? periodLeaders : gameLeaders).slice(0, 10).map((h, i) => (
                 <div key={`${h.player_godname}-${i}`} style={{ display: "flex", justifyContent: "space-between", padding: "0.45rem 0", borderBottom: "1px solid var(--border-subtle)", fontSize: "0.85rem" }}>
                   <span>#{i + 1} <strong>{h.player_godname}</strong></span>
                   <span style={{ color: "var(--gold)" }}>{h.top_score} pts ({h.wins} wins)</span>

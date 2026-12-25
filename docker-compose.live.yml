@@ -4,14 +4,21 @@ services:
     container_name: gods_tales_mediamtx
     restart: unless-stopped
     ports:
-      - "1935:1935"   # RTMP ingest (OBS Studio)
-      - "8888:8888"   # HLS playback
-      - "8889:8889"   # WebRTC WHIP / WHEP
-      - "8189:8189/udp"
+      - "1935:1935"     # RTMP ingest (OBS Studio)
+      - "8888:8888"     # HLS playback
+      - "8889:8889"     # WebRTC WHIP / WHEP
+      - "8189:8189/udp" # WebRTC ICE UDP
     environment:
       MTX_PROTOCOLS: tcp,udp
+      MTX_API: "yes"
       MTX_WEBRTC: "yes"
       MTX_WEBRTCALLOWORIGIN: "*"
+      MTX_WEBRTCADDITIONALHOSTS: ${STREAMING_HOST:-localhost}
       MTX_HLS: "yes"
       MTX_HLSALLOWORIGIN: "*"
       MTX_RTMP: "yes"
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 8889 && nc -z 127.0.0.1 1935"]
+      interval: 10s
+      timeout: 5s
+      retries: 5

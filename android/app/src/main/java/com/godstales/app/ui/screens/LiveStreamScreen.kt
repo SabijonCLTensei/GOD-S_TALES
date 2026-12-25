@@ -3,7 +3,21 @@ package com.godstales.app.ui.screens
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -27,24 +41,37 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.godstales.app.data.UniverseRepository
 import com.godstales.app.model.GodAccount
 import com.godstales.app.network.ApiClient
 import com.godstales.app.ui.theme.TuxColors
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 data class LiveChatMessage(val id: String, val user: String, val text: String)
 
+private enum class PlaybackTransport {
+    WEBRTC_BRIDGE,
+    NATIVE_HLS
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun LiveStreamScreen(
@@ -57,19 +84,39 @@ fun LiveStreamScreen(
     onNotify: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val isHost = mode.equals("HOST", ignoreCase = true)
     val me = repo.currentGod.value
 
     val messages = remember { mutableStateListOf<LiveChatMessage>() }
     var inputText by remember { mutableStateOf("") }
-    var viewerCount by remember { mutableStateOf(1420) }
-    var likesCount by remember { mutableStateOf(3820) }
-    var statusLabel by remember { mutableStateOf("LIVE") }
+    var viewerCount by remember { mutableIntStateOf(0) }
+    var likesCount by remember { mutableIntStateOf(0) }
+    var statusLabel by remember { mutableStateOf("CONNECTING") }
+    var diagText by remember { mutableStateOf("") }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var isLoadingStream by remember { mutableStateOf(true) }
+    var hlsUrl by remember { mutableStateOf<String?>(null) }
+    var hlsAvailable by remember { mutableStateOf(false) }
+    var transport by remember { mutableStateOf(PlaybackTransport.WEBRTC_BRIDGE) }
+    var codecMode by remember { mutableStateOf("vp8") }
+    var renderMode by remember { mutableStateOf("video") }
+    var fitCover by remember { mutableStateOf(true) }
     var showMenu by remember { mutableStateOf(false) }
+    var showDiagnostics by remember { mutableStateOf(false) }
     var camOn by remember { mutableStateOf(true) }
     var micOn by remember { mutableStateOf(true) }
-    var followed by remember { mutableStateOf(hostGodId != null && repo.followingGodIds.contains(hostGodId)) }
+    var reloadNonce by remember { mutableIntStateOf(0) }
+    var resolvedHostId by remember(hostGodId) { mutableStateOf(hostGodId) }
+    var resolvedHostName by remember(hostGodName) { mutableStateOf(hostGodName) }
+    var followed by remember(resolvedHostId) {
+        mutableStateOf(resolvedHostId != null && repo.followingGodIds.contains(resolvedHostId))
+    }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var joinedSession by remember { mutableStateOf(false) }
+
     var permsGranted by remember {
         mutableStateOf(
             !isHost || (
@@ -84,7 +131,10 @@ fun LiveStreamScreen(
     ) { result ->
         permsGranted = result.values.all { it }
         if (!permsGranted) {
-            onNotify("Camera & Microphone permissions are required to broadcast live.")
+            errorMessage = "Camera & Microphone permissions are required to broadcast live."
+            onNotify(errorMessage!!)
+        } else {
+            errorMessage = null
         }
     }
 
@@ -94,73 +144,380 @@ fun LiveStreamScreen(
         }
     }
 
-    // Load persisted live comments safely
-    LaunchedEffect(streamId) {
-        val sId = if (streamId.isBlank() || streamId == "00000000-0000-0000-0000-000000000001") "mystream" else streamId
+    // Fetch real stream metadata, MediaMTX availability, comments, and register real viewer session
+    LaunchedEffect(streamId, reloadNonce) {
+        errorMessage = null
+        isLoadingStream = true
+        if (streamId.isBlank()) {
+            isLoadingStream = false
+            statusLabel = "INVALID"
+            errorMessage = "Missing live stream ID."
+            return@LaunchedEffect
+        }
+
+        val detailRes = runCatching { ApiClient.service.getLiveStream(streamId) }
+        detailRes.onSuccess { res ->
+            @Suppress("UNCHECKED_CAST")
+            val stream = res["stream"] as? Map<String, Any>
+            @Suppress("UNCHECKED_CAST")
+            val streamingStatus = res["streaming_status"] as? Map<String, Any>
+
+            if (stream == null) {
+                statusLabel = "OFFLINE"
+                errorMessage = "Stream details unavailable."
+            } else {
+                val st = stream["status"]?.toString()?.uppercase().orEmpty()
+                viewerCount = (stream["viewer_count"] as? Number)?.toInt() ?: 0
+                likesCount = (stream["likes_count"] as? Number)?.toInt() ?: 0
+                resolvedHostId = stream["host_god_id"]?.toString() ?: resolvedHostId
+                resolvedHostName = stream["host_godname"]?.toString() ?: resolvedHostName
+                hlsUrl = stream["hls_url"]?.toString()?.takeIf { it.isNotBlank() }
+                hlsAvailable = streamingStatus?.get("hls_playback_available") == true
+
+                val backendMode = stream["playback_mode"]?.toString()?.uppercase().orEmpty()
+                if (!isHost && hlsAvailable && !hlsUrl.isNullOrBlank() && (backendMode == "HLS" || backendMode == "RTMP_HLS")) {
+                    transport = PlaybackTransport.NATIVE_HLS
+                } else {
+                    transport = PlaybackTransport.WEBRTC_BRIDGE
+                }
+
+                if (st == "ENDED" && !isHost) {
+                    statusLabel = "ENDED"
+                    errorMessage = "This live broadcast has already ended."
+                } else {
+                    statusLabel = "CONNECTING"
+                    if (!isHost && !joinedSession) {
+                        runCatching { ApiClient.service.joinLiveStream(streamId) }
+                            .onSuccess { jr ->
+                                joinedSession = true
+                                (jr["viewer_count"] as? Number)?.toInt()?.let { viewerCount = it }
+                            }
+                            .onFailure { err ->
+                                Log.w("LiveStream", "joinLiveStream failed: ${err.message}")
+                            }
+                    }
+                }
+            }
+        }.onFailure { err ->
+            Log.e("LiveStream", "getLiveStream failed for $streamId", err)
+            statusLabel = "ERROR"
+            errorMessage = err.message ?: "Unable to reach live stream server."
+        }
+
+        // Load real persisted comments
         runCatching {
-            val res = ApiClient.service.getLiveComments(sId)
+            val res = ApiClient.service.getLiveComments(streamId)
             @Suppress("UNCHECKED_CAST")
             val list = res["comments"] as? List<Map<String, Any>> ?: emptyList()
             messages.clear()
             list.forEach { c ->
                 messages.add(
                     LiveChatMessage(
-                        id = c["comment_id"]?.toString() ?: "${System.currentTimeMillis()}",
+                        id = c["comment_id"]?.toString() ?: "${System.currentTimeMillis()}-${messages.size}",
                         user = c["author_label"]?.toString() ?: "God",
                         text = c["body"]?.toString() ?: ""
                     )
                 )
             }
-        }.onFailure {}
+        }.onFailure { err ->
+            Log.w("LiveStream", "getLiveComments failed: ${err.message}")
+        }
+
+        isLoadingStream = false
     }
 
-    // Media3 ExoPlayer for HLS Live Streaming (Port 8888)
-    val resolvedStreamId = if (streamId.isBlank() || streamId == "00000000-0000-0000-0000-000000000001") "mystream" else streamId
-    val hlsUrl = "http://192.168.1.107:8888/live/$resolvedStreamId/index.m3u8"
-    Log.d("LiveStream", "LIVE_JOIN: Initializing Media3 ExoPlayer with HLS URL: $hlsUrl")
-
-    val exoPlayer = remember {
-        ExoPlayer.Builder(context).build().apply {
-            setMediaItem(MediaItem.fromUri(hlsUrl))
-            prepare()
-            playWhenReady = true
+    // Properly leave viewer session on screen exit
+    DisposableEffect(streamId, isHost) {
+        onDispose {
+            if (!isHost && streamId.isNotBlank() && joinedSession) {
+                scope.launch {
+                    runCatching { ApiClient.service.leaveLiveStream(streamId) }
+                }
+            }
         }
     }
 
+    // Pause/resume WebView timers with Android lifecycle
+    DisposableEffect(lifecycleOwner, webViewRef) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> webViewRef?.onPause()
+                Lifecycle.Event.ON_RESUME -> webViewRef?.onResume()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Cleanup WebView on dispose
     DisposableEffect(Unit) {
         onDispose {
-            exoPlayer.release()
+            webViewRef?.let { wv ->
+                runCatching {
+                    wv.stopLoading()
+                    wv.loadUrl("about:blank")
+                    wv.removeJavascriptInterface("AndroidLiveBridge")
+                    wv.destroy()
+                }
+            }
+            webViewRef = null
         }
     }
 
-    // Simulate chat messages
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(4500)
-            val senders = listOf("Vaelen Shade", "Nerissa Tide", "Cinder Monk", "Observer X")
-            val phrases = listOf("Blessing this domain!", "What a divine broadcast", "Praise the Creator 🙌", "Epic stream vibes!")
-            messages.add(LiveChatMessage(System.currentTimeMillis().toString(), senders.random(), phrases.random()))
-            if (messages.size > 20) messages.removeAt(0)
-            viewerCount += (-3..4).random()
+    val bridgeUrl = remember(streamId, mode, me?.godname, codecMode, reloadNonce) {
+        val role = if (isHost) "HOST" else "VIEWER"
+        val userName = Uri.encode(me?.godname ?: if (isHost) "Host" else "Viewer")
+        val safeId = Uri.encode(streamId)
+        "${ApiClient.API_ORIGIN.trimEnd('/')}/live-bridge?streamId=$safeId&role=$role&godname=$userName&codec=$codecMode&_r=$reloadNonce"
+    }
+
+    fun sendBridgeJs(js: String) {
+        webViewRef?.post {
+            runCatching { webViewRef?.evaluateJavascript(js, null) }
+        }
+    }
+
+    fun handleBridgeEvent(raw: String) {
+        mainHandler.post {
+            runCatching {
+                val json = JSONObject(raw)
+                when (json.optString("type")) {
+                    "STATUS" -> {
+                        val txt = json.optString("text")
+                        if (txt.isNotBlank()) {
+                            diagText = txt
+                            statusLabel = when {
+                                txt.startsWith("LIVE") || txt.startsWith("BROADCAST") -> "LIVE"
+                                txt.contains("Ended", ignoreCase = true) -> "ENDED"
+                                txt.contains("Reconnect", ignoreCase = true) -> "RECONNECTING"
+                                txt.contains("Error", ignoreCase = true) || txt.contains("blocked", ignoreCase = true) -> "ERROR"
+                                else -> "CONNECTING"
+                            }
+                        }
+                    }
+                    "RENDER_MODE" -> {
+                        renderMode = json.optString("mode", renderMode)
+                    }
+                    "VIEWER_COUNT" -> {
+                        if (json.has("viewerCount")) viewerCount = json.optInt("viewerCount", viewerCount)
+                    }
+                    "CHAT" -> {
+                        val u = json.optString("user", "God")
+                        val t = json.optString("text", "")
+                        if (t.isNotBlank()) {
+                            messages.add(LiveChatMessage(json.optString("id", "${System.currentTimeMillis()}-${messages.size}"), u, t))
+                        }
+                    }
+                    "INTERACT" -> {
+                        if (json.has("likes_count")) likesCount = json.optInt("likes_count", likesCount)
+                        if (json.optString("action") == "GIFT") {
+                            val sender = json.optString("sender", "A God")
+                            val amt = json.optInt("amount", 10)
+                            val credit = json.optInt("recipient_credit", amt * 10)
+                            messages.add(LiveChatMessage("${System.currentTimeMillis()}-gift", "✨ Blessing", "$sender gifted $amt DP (+$credit DP)!"))
+                        }
+                    }
+                    "STREAM_ENDED" -> {
+                        statusLabel = "ENDED"
+                        errorMessage = "The host ended this live broadcast."
+                        onNotify("The host ended this live broadcast.")
+                    }
+                    "ERROR" -> {
+                        val msg = json.optString("message")
+                        if (msg.isNotBlank()) {
+                            onNotify(msg)
+                        }
+                    }
+                }
+            }.onFailure { err ->
+                Log.w("LiveStream", "Invalid bridge event JSON: ${err.message}")
+            }
         }
     }
 
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-        if (permsGranted) {
-            // Media3 ExoPlayer HLS Stream Player Stage
-            AndroidView(
-                factory = { ctx ->
-                    PlayerView(ctx).apply {
-                        player = exoPlayer
-                        useController = false
+        when {
+            !permsGranted -> {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(24.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(Icons.Default.VideocamOff, contentDescription = null, tint = TuxColors.AccentCrimson, modifier = Modifier.size(48.dp))
+                    Spacer(Modifier.height(12.dp))
+                    Text("Camera & Microphone access required to broadcast live.", color = Color.White, fontSize = 14.sp)
+                    Spacer(Modifier.height(16.dp))
+                    Button(
+                        onClick = { permLauncher.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)) },
+                        colors = ButtonDefaults.buttonColors(containerColor = TuxColors.AccentCrimson)
+                    ) {
+                        Text("Allow Camera & Mic", color = Color.White)
                     }
-                },
-                modifier = Modifier.fillMaxSize()
-            )
-        } else {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Button(onClick = { permLauncher.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)) }) {
-                    Text("Allow Camera & Mic to Go Live")
+                }
+            }
+
+            errorMessage != null -> {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(24.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(Icons.Default.LiveTv, contentDescription = null, tint = TuxColors.AccentCrimson, modifier = Modifier.size(48.dp))
+                    Spacer(Modifier.height(12.dp))
+                    Text(errorMessage ?: "Stream unavailable", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(16.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = { reloadNonce += 1 },
+                            colors = ButtonDefaults.buttonColors(containerColor = TuxColors.AccentCrimson)
+                        ) {
+                            Text("Retry", color = Color.White)
+                        }
+                        if (transport == PlaybackTransport.NATIVE_HLS) {
+                            OutlinedButton(onClick = {
+                                transport = PlaybackTransport.WEBRTC_BRIDGE
+                                errorMessage = null
+                            }) {
+                                Text("Use WebRTC", color = Color.White)
+                            }
+                        }
+                        OutlinedButton(onClick = onClose) {
+                            Text("Back", color = Color.White)
+                        }
+                    }
+                }
+            }
+
+            isLoadingStream -> {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CircularProgressIndicator(color = TuxColors.AccentCrimson)
+                        Text("Connecting to live broadcast…", color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp)
+                    }
+                }
+            }
+
+            transport == PlaybackTransport.NATIVE_HLS && !hlsUrl.isNullOrBlank() -> {
+                val targetUrl = hlsUrl!!
+                val exoPlayer = remember(targetUrl, reloadNonce) {
+                    ExoPlayer.Builder(context).build().apply {
+                        setMediaItem(MediaItem.fromUri(targetUrl))
+                        prepare()
+                        playWhenReady = true
+                    }
+                }
+
+                DisposableEffect(exoPlayer) {
+                    val listener = object : Player.Listener {
+                        override fun onPlaybackStateChanged(playbackState: Int) {
+                            when (playbackState) {
+                                Player.STATE_READY -> statusLabel = "LIVE"
+                                Player.STATE_BUFFERING -> statusLabel = "BUFFERING"
+                                Player.STATE_ENDED -> {
+                                    statusLabel = "ENDED"
+                                    errorMessage = "HLS broadcast ended."
+                                }
+                                else -> Unit
+                            }
+                        }
+
+                        override fun onPlayerError(error: PlaybackException) {
+                            Log.e("LiveStream", "HLS playback error: ${error.errorCodeName}", error)
+                            errorMessage = "HLS playback failed (${error.errorCodeName}). Switching to WebRTC or Retry."
+                        }
+                    }
+                    exoPlayer.addListener(listener)
+                    onDispose {
+                        exoPlayer.removeListener(listener)
+                        exoPlayer.release()
+                    }
+                }
+
+                DisposableEffect(lifecycleOwner, exoPlayer) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        when (event) {
+                            Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> exoPlayer.pause()
+                            Lifecycle.Event.ON_RESUME -> exoPlayer.playWhenReady = true
+                            else -> Unit
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                }
+
+                AndroidView(
+                    factory = { ctx ->
+                        PlayerView(ctx).apply {
+                            player = exoPlayer
+                            useController = false
+                            resizeMode = if (fitCover) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            layoutParams = FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                        }
+                    },
+                    update = { pv ->
+                        if (pv.player !== exoPlayer) pv.player = exoPlayer
+                        pv.resizeMode = if (fitCover) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            else -> {
+                key(bridgeUrl) {
+                    AndroidView(
+                        factory = { ctx ->
+                            WebView(ctx).apply {
+                                setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                                setBackgroundColor(android.graphics.Color.BLACK)
+                                settings.apply {
+                                    javaScriptEnabled = true
+                                    domStorageEnabled = true
+                                    mediaPlaybackRequiresUserGesture = false
+                                    cacheMode = WebSettings.LOAD_NO_CACHE
+                                    mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                                }
+                                addJavascriptInterface(object {
+                                    @JavascriptInterface
+                                    fun onEvent(payload: String) {
+                                        handleBridgeEvent(payload)
+                                    }
+                                }, "AndroidLiveBridge")
+                                webChromeClient = object : WebChromeClient() {
+                                    override fun onPermissionRequest(request: PermissionRequest?) {
+                                        mainHandler.post {
+                                            runCatching { request?.grant(request.resources) }
+                                        }
+                                    }
+                                }
+                                webViewClient = object : WebViewClient() {
+                                    override fun onReceivedError(
+                                        view: WebView?,
+                                        request: WebResourceRequest?,
+                                        error: WebResourceError?
+                                    ) {
+                                        if (request?.isForMainFrame == true) {
+                                            val desc = error?.description?.toString() ?: "Connection error"
+                                            Log.e("LiveStream", "WebView bridge load error: $desc")
+                                            mainHandler.post {
+                                                errorMessage = "Unable to connect to live bridge ($desc)."
+                                            }
+                                        }
+                                    }
+                                }
+                                layoutParams = FrameLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                                loadUrl(bridgeUrl)
+                                webViewRef = this
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
                 }
             }
         }
@@ -193,7 +550,7 @@ fun LiveStreamScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Surface(
-                color = Color.Black.copy(alpha = 0.42f),
+                color = Color.Black.copy(alpha = 0.48f),
                 shape = RoundedCornerShape(999.dp)
             ) {
                 Row(
@@ -209,27 +566,36 @@ fun LiveStreamScreen(
                             .background(TuxColors.ElevatedCard),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(hostGodName.take(1), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text(resolvedHostName.take(1).ifBlank { "H" }, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
                     Spacer(Modifier.width(8.dp))
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Text(hostGodName, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
-                            Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(TuxColors.AccentCrimson))
-                            Text(if (statusLabel == "ENDED") "ENDED" else "LIVE", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            Text(resolvedHostName, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(if (statusLabel == "LIVE") TuxColors.AccentCrimson else TuxColors.AccentGold)
+                            )
+                            Text(statusLabel, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                         }
                         Text("$viewerCount watching", color = Color.White.copy(alpha = 0.78f), fontSize = 10.sp)
+                        if (showDiagnostics && diagText.isNotBlank()) {
+                            Text(diagText, color = TuxColors.AccentCyan, fontSize = 9.sp, maxLines = 2)
+                        }
                     }
                 }
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (!isHost && !followed && !hostGodId.isNullOrBlank() && hostGodId != me?.id) {
+                if (!isHost && !followed && !resolvedHostId.isNullOrBlank() && resolvedHostId != me?.id) {
                     Button(
                         onClick = {
+                            val targetId = resolvedHostId ?: return@Button
                             scope.launch {
-                                val msg = repo.followAsAngel(GodAccount(id = hostGodId, godname = hostGodName))
-                                followed = repo.followingGodIds.contains(hostGodId)
+                                val msg = repo.followAsAngel(GodAccount(id = targetId, godname = resolvedHostName))
+                                followed = repo.followingGodIds.contains(targetId)
                                 onNotify(msg)
                             }
                         },
@@ -254,15 +620,65 @@ fun LiveStreamScreen(
                         containerColor = TuxColors.SurfaceVariant
                     ) {
                         DropdownMenuItem(
-                            text = { Text("Native Media3 HLS Stream Active") },
-                            onClick = { showMenu = false }
+                            text = { Text(if (showDiagnostics) "Hide Diagnostics" else "Show Diagnostics") },
+                            onClick = {
+                                showDiagnostics = !showDiagnostics
+                                showMenu = false
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (fitCover) "Video Fit: Cover → Contain" else "Video Fit: Contain → Cover") },
+                            onClick = {
+                                fitCover = !fitCover
+                                sendBridgeJs("window.__setFitMode && window.__setFitMode('${if (fitCover) "cover" else "contain"}')")
+                                showMenu = false
+                            }
+                        )
+                        if (transport == PlaybackTransport.WEBRTC_BRIDGE) {
+                            DropdownMenuItem(
+                                text = { Text("Codec: ${codecMode.uppercase()} (Switch)") },
+                                onClick = {
+                                    val order = listOf("vp8", "h264", "vp9", "auto")
+                                    val next = order[(order.indexOf(codecMode) + 1) % order.size]
+                                    codecMode = next
+                                    sendBridgeJs("window.__switchCodec && window.__switchCodec('$next')")
+                                    onNotify("Switched codec preference to ${next.uppercase()}")
+                                    showMenu = false
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (renderMode == "frame") "Renderer: WebP → WebRTC Video" else "Renderer: Compat Video (WebP)") },
+                                onClick = {
+                                    val toFrame = renderMode != "frame"
+                                    sendBridgeJs("window.__setFrameMode && window.__setFrameMode($toFrame)")
+                                    showMenu = false
+                                }
+                            )
+                        }
+                        if (!isHost && hlsAvailable && !hlsUrl.isNullOrBlank()) {
+                            DropdownMenuItem(
+                                text = { Text(if (transport == PlaybackTransport.NATIVE_HLS) "Switch to WebRTC Bridge" else "Switch to Native HLS (Media3)") },
+                                onClick = {
+                                    transport = if (transport == PlaybackTransport.NATIVE_HLS) PlaybackTransport.WEBRTC_BRIDGE else PlaybackTransport.NATIVE_HLS
+                                    errorMessage = null
+                                    showMenu = false
+                                }
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text("Reconnect") },
+                            onClick = {
+                                reloadNonce += 1
+                                showMenu = false
+                            }
                         )
                     }
                 }
                 IconButton(
                     onClick = {
                         scope.launch {
-                            if (isHost) {
+                            if (isHost && streamId.isNotBlank()) {
+                                sendBridgeJs("window.__liveSend && window.__liveSend({type:'END_STREAM'})")
                                 repo.endLiveStream(streamId)
                             }
                             onClose()
@@ -275,7 +691,7 @@ fun LiveStreamScreen(
             }
         }
 
-        // Bottom Area
+        // Bottom Area (persisted comments, host controls, real like/gift actions)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -318,8 +734,8 @@ fun LiveStreamScreen(
                         IconButton(
                             onClick = {
                                 camOn = !camOn
-                                exoPlayer.playWhenReady = camOn
-                                onNotify(if (camOn) "Camera Active" else "Camera Muted")
+                                sendBridgeJs("window.__toggleCam && window.__toggleCam($camOn)")
+                                onNotify(if (camOn) "Camera On" else "Camera Off")
                             },
                             modifier = Modifier.size(42.dp).background(Color.Black.copy(alpha = 0.6f), CircleShape)
                         ) {
@@ -328,8 +744,8 @@ fun LiveStreamScreen(
                         IconButton(
                             onClick = {
                                 micOn = !micOn
-                                exoPlayer.volume = if (micOn) 1f else 0f
-                                onNotify(if (micOn) "Microphone Active" else "Microphone Muted")
+                                sendBridgeJs("window.__toggleMic && window.__toggleMic($micOn)")
+                                onNotify(if (micOn) "Microphone On" else "Microphone Muted")
                             },
                             modifier = Modifier.size(42.dp).background(Color.Black.copy(alpha = 0.6f), CircleShape)
                         ) {
@@ -375,13 +791,14 @@ fun LiveStreamScreen(
                 IconButton(
                     onClick = {
                         val txt = inputText.trim()
-                        if (txt.isBlank()) return@IconButton
+                        if (txt.isBlank() || streamId.isBlank()) return@IconButton
                         inputText = ""
                         val author = me?.godname ?: "You"
                         scope.launch {
                             runCatching {
                                 ApiClient.service.addLiveComment(streamId, mapOf("body" to txt))
-                                messages.add(LiveChatMessage(System.currentTimeMillis().toString(), author, txt))
+                                sendBridgeJs("window.__liveSend && window.__liveSend({type:'CHAT',user:${JSONObject.quote(author)},text:${JSONObject.quote(txt)}})")
+                                messages.add(LiveChatMessage("${System.currentTimeMillis()}-${messages.size}", author, txt))
                             }.onFailure { onNotify(it.message ?: "Failed to send comment") }
                         }
                     },
@@ -392,11 +809,13 @@ fun LiveStreamScreen(
 
                 IconButton(
                     onClick = {
+                        if (streamId.isBlank()) return@IconButton
                         scope.launch {
                             runCatching {
                                 val res = ApiClient.service.interactLiveStream(streamId, mapOf("action" to "LIKE"))
                                 val lc = (res["likes_count"] as? Number)?.toInt() ?: (likesCount + 1)
                                 likesCount = lc
+                                sendBridgeJs("window.__liveSend && window.__liveSend({type:'INTERACT',action:'LIKE',likes_count:$lc})")
                             }.onFailure { onNotify(it.message ?: "Like failed") }
                         }
                     },
@@ -411,13 +830,17 @@ fun LiveStreamScreen(
                 if (!isHost) {
                     IconButton(
                         onClick = {
+                            if (streamId.isBlank()) return@IconButton
                             scope.launch {
                                 runCatching {
                                     val res = ApiClient.service.interactLiveStream(streamId, mapOf("action" to "GIFT", "amount" to 10))
                                     val lc = (res["likes_count"] as? Number)?.toInt() ?: (likesCount + 100)
+                                    val credit = (res["recipient_credit"] as? Number)?.toInt() ?: 100
                                     likesCount = lc
+                                    val sender = me?.godname ?: "God"
+                                    sendBridgeJs("window.__liveSend && window.__liveSend({type:'INTERACT',action:'GIFT',amount:10,sender:${JSONObject.quote(sender)},recipient_credit:$credit,likes_count:$lc})")
                                     repo.refreshAllLive()
-                                    onNotify("Sent 10 DP gift! Host received +100 DP.")
+                                    onNotify("Sent 10 DP gift! Host received +$credit DP.")
                                 }.onFailure { onNotify(it.message ?: "Gift failed") }
                             }
                         },

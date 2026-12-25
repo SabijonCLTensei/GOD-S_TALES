@@ -1,23 +1,116 @@
 const express = require("express");
 const crypto = require("crypto");
+const net = require("net");
 const { pool, withTransaction } = require("../config/db");
 const { getPolicy } = require("../config/policy");
+const { logActivity, logLiveInteraction } = require("../config/activity");
 const { requireAuth, optionalAuth } = require("../middleware/auth");
 
 const router = express.Router();
 
-// GET /api/live/health — Check backend and streaming server availability
-router.get("/health", async (_req, res) => {
+const DEFAULT_STREAMING_HOST = process.env.STREAMING_HOST || "localhost";
+const DEFAULT_RTMP_PORT = Number(process.env.RTMP_PORT || 1935);
+const DEFAULT_HLS_PORT = Number(process.env.HLS_PORT || 8888);
+const DEFAULT_WEBRTC_PORT = Number(process.env.WEBRTC_PORT || 8889);
+
+function getRequestPublicHost(req) {
+  const hostHeader = String(req?.headers?.host || "").split(":")[0].trim();
+  if (process.env.STREAMING_HOST) return process.env.STREAMING_HOST;
+  if (hostHeader && hostHeader !== "127.0.0.1") return hostHeader;
+  return DEFAULT_STREAMING_HOST;
+}
+
+function getStreamingUrls(stream, req = null) {
+  const publicHost = getRequestPublicHost(req);
+  const pathKey = stream?.stream_key || stream?.stream_id || "";
+  const streamPath = `live/${pathKey}`;
+  const playbackPath = `live/${stream?.stream_id || pathKey}`;
+  const rtmpBase = (process.env.RTMP_SERVER_URL || `rtmp://${publicHost}:${DEFAULT_RTMP_PORT}/live`).replace(/\/+$/, "");
+  const hlsBase = (process.env.HLS_BASE_URL || `http://${publicHost}:${DEFAULT_HLS_PORT}`).replace(/\/+$/, "");
+  const whipBase = (process.env.WHIP_BASE_URL || process.env.WEBRTC_BASE_URL || `http://${publicHost}:${DEFAULT_WEBRTC_PORT}`).replace(/\/+$/, "");
+  const whepBase = (process.env.WHEP_BASE_URL || process.env.WEBRTC_BASE_URL || `http://${publicHost}:${DEFAULT_WEBRTC_PORT}`).replace(/\/+$/, "");
+  const proto = req?.headers?.["x-forwarded-proto"] || (req?.secure ? "https" : "http");
+  const apiHost = req?.headers?.host || `localhost:${process.env.PORT || 4000}`;
+  const wsProto = proto === "https" ? "wss" : "ws";
+
+  return {
+    streaming_host: publicHost,
+    stream_path: streamPath,
+    rtmp_server_url: rtmpBase,
+    whip_url: `${whipBase}/${streamPath}/whip`,
+    whep_url: `${whepBase}/${playbackPath}/whep`,
+    hls_url: `${hlsBase}/${playbackPath}/index.m3u8`,
+    bridge_url: `${proto}://${apiHost}/live-bridge?streamId=${encodeURIComponent(stream?.stream_id || "")}`,
+    ws_url: `${wsProto}://${apiHost}/ws/live`
+  };
+}
+
+function probeTcp(host, port, timeoutMs = 800) {
+  return new Promise((resolve) => {
+    const socket = new net.Socket();
+    let settled = false;
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      resolve(ok);
+    };
+    socket.setTimeout(timeoutMs);
+    socket.once("connect", () => finish(true));
+    socket.once("timeout", () => finish(false));
+    socket.once("error", () => finish(false));
+    try {
+      socket.connect(port, host);
+    } catch (_) {
+      finish(false);
+    }
+  });
+}
+
+async function probeMediaMtxStatus(req = null) {
+  const probeHost = process.env.MEDIAMTX_HOST || process.env.STREAMING_HOST || "127.0.0.1";
+  const rtmpPort = Number(process.env.RTMP_PORT || DEFAULT_RTMP_PORT);
+  const hlsPort = Number(process.env.HLS_PORT || DEFAULT_HLS_PORT);
+  const webrtcPort = Number(process.env.WEBRTC_PORT || DEFAULT_WEBRTC_PORT);
+
+  const [rtmpUp, hlsUp, webrtcUp] = await Promise.all([
+    probeTcp(probeHost, rtmpPort),
+    probeTcp(probeHost, hlsPort),
+    probeTcp(probeHost, webrtcPort)
+  ]);
+
+  return {
+    probe_host: probeHost,
+    streaming_host: getRequestPublicHost(req),
+    streaming_server_available: rtmpUp || hlsUp || webrtcUp,
+    rtmp_ingestion_available: rtmpUp,
+    hls_playback_available: hlsUp,
+    webrtc_whip_whep_available: webrtcUp,
+    relay_ws_available: true,
+    ports: { rtmp: rtmpPort, hls: hlsPort, webrtc: webrtcPort }
+  };
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// GET /api/live/health — Actually probes MediaMTX TCP/HTTP ports instead of faking availability
+router.get("/health", async (req, res) => {
   try {
-    const dbCheck = await pool.query("SELECT 1");
-    const activeStreamsCount = await pool.query("SELECT COUNT(*)::int AS cnt FROM live_stream WHERE status = 'LIVE'");
+    const [dbCheck, activeStreamsCount, mediaStatus] = await Promise.all([
+      pool.query("SELECT 1"),
+      pool.query("SELECT COUNT(*)::int AS cnt FROM live_stream WHERE status = 'LIVE'"),
+      probeMediaMtxStatus(req)
+    ]);
     return res.json({
-      status: "ONLINE",
+      status: dbCheck.rows.length > 0 ? "ONLINE" : "DEGRADED",
       backend_available: dbCheck.rows.length > 0,
-      streaming_server_available: true,
-      rtmp_ingestion_available: true,
-      hls_playback_available: true,
-      streaming_server_hostname: process.env.STREAMING_HOST || "localhost",
+      streaming_server_available: mediaStatus.streaming_server_available,
+      rtmp_ingestion_available: mediaStatus.rtmp_ingestion_available,
+      hls_playback_available: mediaStatus.hls_playback_available,
+      webrtc_whip_whep_available: mediaStatus.webrtc_whip_whep_available,
+      relay_ws_available: mediaStatus.relay_ws_available,
+      streaming_server_hostname: mediaStatus.streaming_host,
+      probe_host: mediaStatus.probe_host,
       active_streams_count: activeStreamsCount.rows[0]?.cnt || 0,
       timestamp: new Date().toISOString()
     });
@@ -26,7 +119,7 @@ router.get("/health", async (_req, res) => {
   }
 });
 
-// GET /api/live — List active live streams
+// GET /api/live — List active live streams with resolved URLs
 router.get("/", optionalAuth, async (req, res) => {
   try {
     const streams = await pool.query(
@@ -39,7 +132,8 @@ router.get("/", optionalAuth, async (req, res) => {
        ORDER BY ls.started_at DESC
        LIMIT 20`
     );
-    return res.json({ streams: streams.rows });
+    const enriched = streams.rows.map((s) => ({ ...s, ...getStreamingUrls(s, req) }));
+    return res.json({ streams: enriched });
   } catch (err) {
     return res.status(500).json({ error: "Failed to load live streams." });
   }
@@ -56,10 +150,13 @@ router.get("/stream-key", requireAuth, async (req, res) => {
     if (active.rows[0] && !active.rows[0].stream_key) {
       await pool.query("UPDATE live_stream SET stream_key = $1 WHERE stream_id = $2", [streamKey, active.rows[0].stream_id]);
     }
-    const rtmpServerUrl = process.env.RTMP_SERVER_URL || "rtmp://localhost:1935/live";
+    const urls = getStreamingUrls({ stream_id: active.rows[0]?.stream_id || streamKey, stream_key: streamKey }, req);
     return res.json({
       stream_id: active.rows[0]?.stream_id || null,
-      rtmp_server_url: rtmpServerUrl,
+      rtmp_server_url: urls.rtmp_server_url,
+      whip_url: urls.whip_url,
+      whep_url: urls.whep_url,
+      hls_url: urls.hls_url,
       stream_key: streamKey,
       instructions: "Paste the RTMP Server URL and Stream Key into OBS Studio under Settings > Stream."
     });
@@ -68,7 +165,7 @@ router.get("/stream-key", requireAuth, async (req, res) => {
   }
 });
 
-// GET /api/live/active — List active live streams
+// GET /api/live/active — List active live streams with resolved URLs
 router.get("/active", optionalAuth, async (req, res) => {
   try {
     const streams = await pool.query(
@@ -81,62 +178,112 @@ router.get("/active", optionalAuth, async (req, res) => {
        ORDER BY ls.started_at DESC
        LIMIT 20`
     );
-    return res.json({ streams: streams.rows });
+    const enriched = streams.rows.map((s) => ({ ...s, ...getStreamingUrls(s, req) }));
+    return res.json({ streams: enriched });
   } catch (err) {
     return res.status(500).json({ error: "Failed to load active live streams." });
   }
 });
 
-// GET /api/live/:streamId — Single live stream metadata
+// GET /api/live/:streamId — Single live stream metadata + resolved playback config
 router.get("/:streamId", optionalAuth, async (req, res) => {
   try {
-    const rowRes = await pool.query(
-      `SELECT ls.stream_id, ls.title, ls.status, ls.viewer_count, ls.likes_count, ls.playback_mode, ls.thumbnail_url, ls.started_at, ls.ended_at,
-              g.god_id AS host_god_id, g.godname AS host_godname, g.domain_name, gp.avatar_url AS host_avatar_url
-       FROM live_stream ls
-       JOIN god g ON g.god_id = ls.host_god_id
-       LEFT JOIN god_profile gp ON gp.god_id = g.god_id
-       WHERE ls.stream_id = $1`,
-      [req.params.streamId]
-    );
+    if (!UUID_RE.test(req.params.streamId)) {
+      return res.status(400).json({ error: "Invalid stream ID format." });
+    }
+    const [rowRes, mediaStatus] = await Promise.all([
+      pool.query(
+        `SELECT ls.stream_id, ls.title, ls.status, ls.viewer_count, ls.likes_count, ls.playback_mode, ls.thumbnail_url, ls.started_at, ls.ended_at,
+                g.god_id AS host_god_id, g.godname AS host_godname, g.domain_name, gp.avatar_url AS host_avatar_url
+         FROM live_stream ls
+         JOIN god g ON g.god_id = ls.host_god_id
+         LEFT JOIN god_profile gp ON gp.god_id = g.god_id
+         WHERE ls.stream_id = $1`,
+        [req.params.streamId]
+      ),
+      probeMediaMtxStatus(req)
+    ]);
     if (rowRes.rows.length === 0) return res.status(404).json({ error: "Live stream not found." });
-    return res.json({ stream: rowRes.rows[0] });
+    const stream = rowRes.rows[0];
+    const urls = getStreamingUrls(stream, req);
+    return res.json({
+      stream: { ...stream, ...urls },
+      streaming_status: mediaStatus
+    });
   } catch (err) {
     return res.status(500).json({ error: "Failed to load live stream." });
   }
 });
 
-// POST /api/live/start — Start a real live stream
+// POST /api/live/start — Start a real live stream (ends any stale stream by this God)
 router.post("/start", requireAuth, async (req, res) => {
   try {
-    const { title } = req.body;
+    const { title, playback_mode } = req.body || {};
     const streamTitle = (title || `${req.god.godname}'s Celestial Broadcast`).trim().slice(0, 180);
+    const mediaStatus = await probeMediaMtxStatus(req);
+    const requestedMode = String(playback_mode || "WEBRTC_WS").toUpperCase();
+    const resolvedMode = ["WEBRTC_WS", "WHIP_WHEP", "HLS", "RTMP_HLS"].includes(requestedMode)
+      ? requestedMode
+      : "WEBRTC_WS";
 
-    // End any existing live stream by this god
-    await pool.query("UPDATE live_stream SET status = 'ENDED', ended_at = NOW() WHERE host_god_id = $1 AND status = 'LIVE'", [req.god.god_id]);
+    await pool.query(
+      "UPDATE live_stream SET status = 'ENDED', ended_at = NOW(), viewer_count = 0 WHERE host_god_id = $1 AND status = 'LIVE'",
+      [req.god.god_id]
+    );
 
     const streamKey = crypto.randomBytes(32).toString("hex");
     const ins = await pool.query(
-      `INSERT INTO live_stream (host_god_id, title, status, viewer_count, likes_count, stream_key)
-       VALUES ($1, $2, 'LIVE', 1, 0, $3) RETURNING *`,
-      [req.god.god_id, streamTitle, streamKey]
+      `INSERT INTO live_stream (host_god_id, title, status, viewer_count, likes_count, stream_key, playback_mode)
+       VALUES ($1, $2, 'LIVE', 0, 0, $3, $4) RETURNING *`,
+      [req.god.god_id, streamTitle, streamKey, resolvedMode]
     );
+    const stream = ins.rows[0];
+    const urls = getStreamingUrls(stream, req);
 
-    return res.status(201).json({ message: "Live stream started!", stream: ins.rows[0], rtmp_server_url: process.env.RTMP_SERVER_URL || "rtmp://localhost:1935/live", stream_key: streamKey });
+    await logActivity({
+      actorGodId: req.god.god_id,
+      category: "LIVE",
+      actionType: "LIVE_HOSTED",
+      targetType: "LIVE_STREAM",
+      targetId: stream.stream_id,
+      targetOwnerGodId: req.god.god_id,
+      title: stream.title,
+      summary: `Started live broadcast (${resolvedMode})`
+    });
+
+    return res.status(201).json({
+      message: "Live stream started!",
+      stream: { ...stream, ...urls },
+      rtmp_server_url: urls.rtmp_server_url,
+      whip_url: urls.whip_url,
+      whep_url: urls.whep_url,
+      hls_url: urls.hls_url,
+      stream_key: streamKey,
+      streaming_status: mediaStatus
+    });
   } catch (err) {
     return res.status(500).json({ error: "Failed to start live stream." });
   }
 });
 
-// POST /api/live/:streamId/end — End a live stream
+// POST /api/live/:streamId/end — End a live stream & clear viewer sessions
 router.post("/:streamId/end", requireAuth, async (req, res) => {
   try {
-    const upd = await pool.query(
-      `UPDATE live_stream SET status = 'ENDED', ended_at = NOW()
-       WHERE stream_id = $1 AND (host_god_id = $2 OR $3 = TRUE)
-       RETURNING *`,
-      [req.params.streamId, req.god.god_id, Boolean(req.god.is_admin)]
-    );
+    if (!UUID_RE.test(req.params.streamId)) {
+      return res.status(400).json({ error: "Invalid stream ID format." });
+    }
+    const upd = await withTransaction(async (client) => {
+      const r = await client.query(
+        `UPDATE live_stream SET status = 'ENDED', ended_at = NOW(), viewer_count = 0
+         WHERE stream_id = $1 AND (host_god_id = $2 OR $3 = TRUE)
+         RETURNING *`,
+        [req.params.streamId, req.god.god_id, Boolean(req.god.is_admin)]
+      );
+      if (r.rows.length > 0) {
+        await client.query("DELETE FROM live_stream_participant WHERE stream_id = $1", [req.params.streamId]);
+      }
+      return r;
+    });
     if (upd.rows.length === 0) return res.status(404).json({ error: "Live stream not found or not authorized." });
     return res.json({ message: "Live stream ended.", stream: upd.rows[0] });
   } catch (err) {
@@ -147,6 +294,9 @@ router.post("/:streamId/end", requireAuth, async (req, res) => {
 // GET /api/live/:streamId/comments — Get real comments for a stream
 router.get("/:streamId/comments", optionalAuth, async (req, res) => {
   try {
+    if (!UUID_RE.test(req.params.streamId)) {
+      return res.status(400).json({ error: "Invalid stream ID format." });
+    }
     const comments = await pool.query(
       `SELECT c.comment_id, c.stream_id, c.author_god_id, g.godname AS author_label, c.body, c.created_at
        FROM live_stream_comment c
@@ -165,8 +315,14 @@ router.get("/:streamId/comments", optionalAuth, async (req, res) => {
 // POST /api/live/:streamId/comments — Post a real comment to a stream
 router.post("/:streamId/comments", requireAuth, async (req, res) => {
   try {
-    const { body } = req.body;
+    if (!UUID_RE.test(req.params.streamId)) {
+      return res.status(400).json({ error: "Invalid stream ID format." });
+    }
+    const { body } = req.body || {};
     if (!body || !body.trim()) return res.status(400).json({ error: "Comment body is required." });
+
+    const streamCheck = await pool.query("SELECT status, host_god_id, title FROM live_stream WHERE stream_id = $1", [req.params.streamId]);
+    if (streamCheck.rows.length === 0) return res.status(404).json({ error: "Live stream not found." });
 
     const ins = await pool.query(
       `INSERT INTO live_stream_comment (stream_id, author_god_id, body)
@@ -174,24 +330,67 @@ router.post("/:streamId/comments", requireAuth, async (req, res) => {
       [req.params.streamId, req.god.god_id, body.trim()]
     );
 
+    const stRow = streamCheck.rows[0];
+    await Promise.all([
+      logLiveInteraction({
+        streamId: req.params.streamId,
+        hostGodId: stRow.host_god_id,
+        actorGodId: req.god.god_id,
+        interactionType: "COMMENT",
+        body: body.trim()
+      }),
+      logActivity({
+        actorGodId: req.god.god_id,
+        category: "LIVE",
+        actionType: "LIVE_COMMENT",
+        targetType: "LIVE_STREAM",
+        targetId: req.params.streamId,
+        targetOwnerGodId: stRow.host_god_id,
+        title: `Commented on "${stRow.title}"`,
+        summary: body.trim()
+      })
+    ]);
+
     return res.status(201).json({ comment: { ...ins.rows[0], author_label: req.god.godname } });
   } catch (err) {
     return res.status(500).json({ error: "Failed to post live comment." });
   }
 });
 
-// POST /api/live/:streamId/interact — Send real likes or gifts
+// POST /api/live/:streamId/interact — Send real likes or atomic 10:100 DP gifts
 router.post("/:streamId/interact", requireAuth, async (req, res) => {
   try {
-    const { action, amount } = req.body; // LIKE | GIFT
+    if (!UUID_RE.test(req.params.streamId)) {
+      return res.status(400).json({ error: "Invalid stream ID format." });
+    }
+    const { action, amount } = req.body || {}; // LIKE | GIFT
     const streamId = req.params.streamId;
 
     if (action === "LIKE") {
       const upd = await pool.query(
-        "UPDATE live_stream SET likes_count = likes_count + 1 WHERE stream_id = $1 RETURNING likes_count",
+        "UPDATE live_stream SET likes_count = likes_count + 1 WHERE stream_id = $1 RETURNING likes_count, host_god_id, title",
         [streamId]
       );
-      return res.json({ likes_count: upd.rows[0]?.likes_count || 0 });
+      if (upd.rows.length === 0) return res.status(404).json({ error: "Live stream not found." });
+      const row = upd.rows[0];
+      await Promise.all([
+        logLiveInteraction({
+          streamId,
+          hostGodId: row.host_god_id,
+          actorGodId: req.god.god_id,
+          interactionType: "LIKE"
+        }),
+        logActivity({
+          actorGodId: req.god.god_id,
+          category: "LIVE",
+          actionType: "LIVE_LIKE",
+          targetType: "LIVE_STREAM",
+          targetId: streamId,
+          targetOwnerGodId: row.host_god_id,
+          title: `Liked live "${row.title}"`
+        })
+      ]);
+      return res.json({ likes_count: row.likes_count });
     }
 
     if (action === "GIFT") {
@@ -263,6 +462,27 @@ router.post("/:streamId/interact", requireAuth, async (req, res) => {
           "UPDATE live_stream SET likes_count = likes_count + $1 WHERE stream_id = $2 RETURNING likes_count",
           [Math.round(recipientCredit), streamId]
         );
+        await logLiveInteraction({
+          streamId,
+          hostGodId,
+          actorGodId: req.god.god_id,
+          interactionType: "GIFT",
+          giftType: "DP_GIFT_10X",
+          dpSpent: spend,
+          body: `Sent ${spend} DP (+${recipientCredit} DP to host)`,
+          metadata: { spend, recipient_credit: recipientCredit, newly_issued: newlyIssued }
+        }, client);
+        await logActivity({
+          actorGodId: req.god.god_id,
+          category: "GIFT",
+          actionType: "LIVE_GIFT_SENT",
+          targetType: "LIVE_STREAM",
+          targetId: streamId,
+          targetOwnerGodId: hostGodId,
+          title: `Gifted ${spend} DP on "${sRes.rows[0].title}"`,
+          summary: `Host received +${recipientCredit} DP (10:100 rule)`,
+          metadata: { spend, recipient_credit: recipientCredit }
+        }, client);
         return { likes_count: upd.rows[0]?.likes_count || 0, gift_sent: spend, recipient_credit: recipientCredit, newly_issued_amount: newlyIssued };
       });
       return res.json(result);
@@ -280,34 +500,63 @@ router.post("/create", requireAuth, async (req, res) => {
   return router.handle(req, res);
 });
 
-// POST /api/live/:id/join — Viewer joins stream
+// POST /api/live/:id/join — Viewer joins an active stream (accurate DB participant count)
 router.post("/:id/join", requireAuth, async (req, res) => {
   try {
     const streamId = req.params.id;
-    await pool.query(
-      `INSERT INTO live_stream_participant (stream_id, god_id) VALUES ($1, $2) ON CONFLICT (stream_id, god_id) DO NOTHING`,
+    if (!UUID_RE.test(streamId)) {
+      return res.status(400).json({ error: "Invalid stream ID format." });
+    }
+    const streamCheck = await pool.query("SELECT status, host_god_id, title FROM live_stream WHERE stream_id = $1", [streamId]);
+    if (streamCheck.rows.length === 0) return res.status(404).json({ error: "Live stream not found." });
+    if (streamCheck.rows[0].status !== "LIVE") return res.status(409).json({ error: "This live stream has already ended." });
+
+    const insP = await pool.query(
+      `INSERT INTO live_stream_participant (stream_id, god_id) VALUES ($1, $2) ON CONFLICT (stream_id, god_id) DO NOTHING RETURNING participant_id`,
       [streamId, req.god.god_id]
     );
     const upd = await pool.query(
       `UPDATE live_stream SET viewer_count = (SELECT COUNT(*)::int FROM live_stream_participant WHERE stream_id = $1) WHERE stream_id = $1 RETURNING viewer_count`,
       [streamId]
     );
-    return res.json({ message: "Joined stream", viewer_count: upd.rows[0]?.viewer_count || 1 });
+    if (insP.rows.length > 0) {
+      await Promise.all([
+        logLiveInteraction({
+          streamId,
+          hostGodId: streamCheck.rows[0].host_god_id,
+          actorGodId: req.god.god_id,
+          interactionType: "JOIN"
+        }),
+        logActivity({
+          actorGodId: req.god.god_id,
+          category: "LIVE",
+          actionType: "LIVE_JOINED",
+          targetType: "LIVE_STREAM",
+          targetId: streamId,
+          targetOwnerGodId: streamCheck.rows[0].host_god_id,
+          title: `Watched "${streamCheck.rows[0].title}"`
+        })
+      ]);
+    }
+    return res.json({ message: "Joined stream", viewer_count: upd.rows[0]?.viewer_count ?? 0 });
   } catch (err) {
     return res.status(500).json({ error: "Failed to join stream." });
   }
 });
 
-// POST /api/live/:id/leave — Viewer leaves stream
+// POST /api/live/:id/leave — Viewer leaves stream (accurate count down to 0)
 router.post("/:id/leave", requireAuth, async (req, res) => {
   try {
     const streamId = req.params.id;
+    if (!UUID_RE.test(streamId)) {
+      return res.status(400).json({ error: "Invalid stream ID format." });
+    }
     await pool.query("DELETE FROM live_stream_participant WHERE stream_id = $1 AND god_id = $2", [streamId, req.god.god_id]);
     const upd = await pool.query(
-      `UPDATE live_stream SET viewer_count = GREATEST(1, (SELECT COUNT(*)::int FROM live_stream_participant WHERE stream_id = $1)) WHERE stream_id = $1 RETURNING viewer_count`,
+      `UPDATE live_stream SET viewer_count = (SELECT COUNT(*)::int FROM live_stream_participant WHERE stream_id = $1) WHERE stream_id = $1 RETURNING viewer_count`,
       [streamId]
     );
-    return res.json({ message: "Left stream", viewer_count: upd.rows[0]?.viewer_count || 1 });
+    return res.json({ message: "Left stream", viewer_count: upd.rows[0]?.viewer_count ?? 0 });
   } catch (err) {
     return res.status(500).json({ error: "Failed to leave stream." });
   }
@@ -317,11 +566,15 @@ router.post("/:id/leave", requireAuth, async (req, res) => {
 router.post("/:id/reactions", requireAuth, async (req, res) => {
   try {
     const streamId = req.params.id;
+    if (!UUID_RE.test(streamId)) {
+      return res.status(400).json({ error: "Invalid stream ID format." });
+    }
     const upd = await pool.query(
       "UPDATE live_stream SET likes_count = likes_count + 1 WHERE stream_id = $1 RETURNING likes_count",
       [streamId]
     );
-    return res.json({ likes_count: upd.rows[0]?.likes_count || 0 });
+    if (upd.rows.length === 0) return res.status(404).json({ error: "Live stream not found." });
+    return res.json({ likes_count: upd.rows[0].likes_count });
   } catch (err) {
     return res.status(500).json({ error: "Failed to send reaction." });
   }

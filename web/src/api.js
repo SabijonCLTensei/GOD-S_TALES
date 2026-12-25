@@ -289,15 +289,57 @@ export const api = {
   deleteHeavenlyPost: (postId) => request(`/heavenly/posts/${postId}`, { method: "DELETE" }),
 
   // Celestial Game PaaS
-  listGames: () => request("/games"),
+  listGames: (params = {}) => {
+    const qs = new URLSearchParams();
+    if (params.category) qs.set("category", params.category);
+    if (params.q) qs.set("q", params.q);
+    if (params.sort) qs.set("sort", params.sort);
+    const tail = qs.toString() ? `?${qs.toString()}` : "";
+    return request(`/games${tail}`);
+  },
+  getGameLeaderboards: (period = "all", gameId = "") =>
+    request(`/games/leaderboards?period=${encodeURIComponent(period)}&game_id=${encodeURIComponent(gameId)}`),
+  getGameHistory: (limit = 30) => request(`/games/history?limit=${limit}`),
+  startGameSession: (gameId) => request(`/games/${gameId}/session`, { method: "POST" }),
   deployGame: (payload) => request("/games", { method: "POST", body: JSON.stringify(payload) }),
   recordGameWin: (gameId, payload) => request(`/games/${gameId}/win`, { method: "POST", body: JSON.stringify(payload) }),
+  deleteGame: (gameId) => request(`/games/${gameId}`, { method: "DELETE" }),
+
+  // Activity History & Host Live Analytics
+  getActivity: (params = {}) => {
+    const qs = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && String(v).trim() !== "") qs.set(k, String(v));
+    });
+    const tail = qs.toString() ? `?${qs.toString()}` : "";
+    return request(`/activity${tail}`);
+  },
+  getMyLiveActivity: (params = {}) => {
+    const qs = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && String(v).trim() !== "") qs.set(k, String(v));
+    });
+    const tail = qs.toString() ? `?${qs.toString()}` : "";
+    return request(`/activity/live/mine${tail}`);
+  },
+  getHostedLiveActivity: (params = {}) => {
+    const qs = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && String(v).trim() !== "") qs.set(k, String(v));
+    });
+    const tail = qs.toString() ? `?${qs.toString()}` : "";
+    return request(`/activity/live/hosted${tail}`);
+  },
+  getMyContentActivity: () => request("/activity/content"),
 
   // Celestial Live Streams
+  getLiveHealth: () => request("/live/health"),
   getActiveLiveStreams: () => request("/live/active"),
   getLiveStream: (streamId) => request(`/live/${streamId}`),
   startLiveStream: (payload) => request("/live/start", { method: "POST", body: JSON.stringify(payload) }),
   endLiveStream: (streamId) => request(`/live/${streamId}/end`, { method: "POST" }),
+  joinLiveStream: (streamId) => request(`/live/${streamId}/join`, { method: "POST" }),
+  leaveLiveStream: (streamId) => request(`/live/${streamId}/leave`, { method: "POST" }),
   getStreamKey: () => request("/live/stream-key"),
   getLiveComments: (streamId) => request(`/live/${streamId}/comments`),
   addLiveComment: (streamId, body) => request(`/live/${streamId}/comments`, { method: "POST", body: JSON.stringify({ body }) }),

@@ -15,6 +15,7 @@ router.get("/gods/:godId", optionalAuth, async (req, res) => {
       `SELECT g.god_id, g.godname, g.domain_name, g.status, g.created_at,
               p.bio, p.avatar_url, p.cover_url, p.aura_theme,
               p.profile_visibility, p.concept_visibility, p.world_visibility, p.follower_visibility, p.allow_pm_from,
+              p.video_visibility, p.liked_visibility, p.echo_visibility, p.following_visibility, p.comment_visibility, p.activity_visibility,
               dp.balance AS dp_balance, dp.total_earned AS earned_dp,
               (SELECT COUNT(*)::int FROM angel_follow af WHERE af.followed_god_id = g.god_id AND af.is_active = TRUE) AS angel_count,
               (SELECT COUNT(*)::int FROM neighbor n WHERE (n.requester_god_id = g.god_id OR n.addressee_god_id = g.god_id) AND n.status = 'ACCEPTED') AS neighbor_count
@@ -110,6 +111,7 @@ router.get("/gods/:godId", optionalAuth, async (req, res) => {
     const heavenlyPosts = (
       await pool.query(
         `SELECT hp.post_id, hp.title, hp.body, hp.post_type, hp.media_url, hp.visibility, hp.likes_count, hp.created_at,
+                hp.echo_target_type, hp.echo_target_id,
                 c.name AS primary_concept_name,
                 (SELECT COUNT(*)::int FROM heavenly_post_comment hpc WHERE hpc.post_id = hp.post_id) AS comments_count
          FROM heavenly_post hp
@@ -117,8 +119,52 @@ router.get("/gods/:godId", optionalAuth, async (req, res) => {
          WHERE hp.author_god_id = $1
            AND (hp.visibility = 'PUBLIC' OR $2 = TRUE OR $3 = TRUE)
          ORDER BY hp.created_at DESC
-         LIMIT 15`,
+         LIMIT 25`,
         [godId, isSelf, isNeighbor]
+      )
+    ).rows;
+
+    const videos = canSee(god.video_visibility || "PUBLIC")
+      ? heavenlyPosts.filter((p) => p.post_type === "VIDEO")
+      : [];
+    const echoes = canSee(god.echo_visibility || "PUBLIC")
+      ? heavenlyPosts.filter((p) => Boolean(p.echo_target_id))
+      : [];
+    const likedPosts = canSee(god.liked_visibility || "PRIVATE")
+      ? (
+          await pool.query(
+            `SELECT hp.post_id, hp.title, hp.body, hp.post_type, hp.media_url, hp.likes_count, hpr.created_at AS liked_at,
+                    g.godname AS author_godname
+             FROM heavenly_post_reaction hpr
+             JOIN heavenly_post hp ON hp.post_id = hpr.post_id
+             JOIN god g ON g.god_id = hp.author_god_id
+             WHERE hpr.god_id = $1 AND (hp.visibility = 'PUBLIC' OR $2 = TRUE)
+             ORDER BY hpr.created_at DESC
+             LIMIT 25`,
+            [godId, isSelf]
+          )
+        ).rows
+      : [];
+    const publicComments = canSee(god.comment_visibility || "PUBLIC")
+      ? (
+          await pool.query(
+            `SELECT c.comment_id, c.post_id, c.body, c.created_at, hp.title AS post_title
+             FROM heavenly_post_comment c
+             JOIN heavenly_post hp ON hp.post_id = c.post_id
+             WHERE c.author_god_id = $1 AND hp.visibility = 'PUBLIC'
+             ORDER BY c.created_at DESC
+             LIMIT 20`,
+            [godId]
+          )
+        ).rows
+      : [];
+    const games = (
+      await pool.query(
+        `SELECT game_id, title, category, status, dp_reward_per_win, win_count, play_count
+         FROM paas_game
+         WHERE creator_god_id = $1 AND (status = 'APPROVED' OR $2 = TRUE)
+         ORDER BY created_at DESC LIMIT 20`,
+        [godId, isSelf]
       )
     ).rows;
 
@@ -164,6 +210,20 @@ router.get("/gods/:godId", optionalAuth, async (req, res) => {
       angel_contributed_concepts: angelConcepts,
       worlds,
       heavenly_posts: heavenlyPosts,
+      videos,
+      echoes,
+      liked_posts: likedPosts,
+      public_comments: publicComments,
+      games,
+      privacy: {
+        video_visibility: god.video_visibility || "PUBLIC",
+        liked_visibility: god.liked_visibility || "PRIVATE",
+        echo_visibility: god.echo_visibility || "PUBLIC",
+        follower_visibility: god.follower_visibility || "PUBLIC",
+        following_visibility: god.following_visibility || "PUBLIC",
+        comment_visibility: god.comment_visibility || "PUBLIC",
+        activity_visibility: god.activity_visibility || "PRIVATE"
+      },
       relationship: { is_self: isSelf, is_neighbor: isNeighbor, is_following: isFollowing, is_blocked: isBlocked }
     });
   } catch (err) {

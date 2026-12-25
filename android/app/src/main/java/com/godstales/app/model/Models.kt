@@ -21,6 +21,12 @@ data class GodAccount(
     val status: String = "ACTIVE",
     @SerializedName("allow_pm_from") val allowPmFrom: String = "EVERYONE",
     @SerializedName("profile_visibility") val profileVisibility: String = "PUBLIC",
+    @SerializedName("video_visibility") val videoVisibility: String = "PUBLIC",
+    @SerializedName("liked_visibility") val likedVisibility: String = "PRIVATE",
+    @SerializedName("echo_visibility") val echoVisibility: String = "PUBLIC",
+    @SerializedName("following_visibility") val followingVisibility: String = "PUBLIC",
+    @SerializedName("comment_visibility") val commentVisibility: String = "PUBLIC",
+    @SerializedName("activity_visibility") val activityVisibility: String = "PRIVATE",
     @SerializedName("recommendation_reason") val recommendationReason: String = "",
     @SerializedName("is_online") val isOnline: Boolean = false,
     @SerializedName("last_seen_at") val lastSeenAt: String? = null
@@ -275,7 +281,11 @@ data class PaasGameItem(
     val status: String = "PENDING_APPROVAL",
     @SerializedName("play_count") val playCount: Int = 0,
     @SerializedName("win_count") val winCount: Int = 0,
-    @SerializedName("my_rewarded_wins_today") val myRewardedWinsToday: Int = 0
+    @SerializedName("my_rewarded_wins_today") val myRewardedWinsToday: Int = 0,
+    val category: String = "CASUAL",
+    val orientation: String = "RESPONSIVE",
+    @SerializedName("controls_hint") val controlsHint: String = "",
+    val version: String = "1.0.0"
 )
 
 data class GameHighScoreItem(
@@ -471,4 +481,74 @@ data class LedgerResponse(
 )
 data class NotificationsResponse(
     val notifications: List<NotificationItem> = emptyList()
+)
+
+data class ActivityItem(
+    @SerializedName("activity_id") val activityId: String = "",
+    @SerializedName("actor_god_id") val actorGodId: String = "",
+    val category: String = "",
+    @SerializedName("action_type") val actionType: String = "",
+    @SerializedName("target_type") val targetType: String = "",
+    @SerializedName("target_id") val targetId: String = "",
+    @SerializedName("target_owner_god_id") val targetOwnerGodId: String? = null,
+    val title: String = "",
+    val summary: String = "",
+    @SerializedName("created_at") val createdAt: String = ""
+)
+
+data class ActivityResponse(
+    val items: List<ActivityItem> = emptyList(),
+    val page: Int = 1,
+    val limit: Int = 30,
+    val total: Int = 0,
+    @SerializedName("has_more") val hasMore: Boolean = false
+)
+
+data class LiveInteractionItem(
+    @SerializedName("interaction_id") val interactionId: String = "",
+    @SerializedName("stream_id") val streamId: String = "",
+    @SerializedName("host_god_id") val hostGodId: String = "",
+    @SerializedName("actor_god_id") val actorGodId: String = "",
+    @SerializedName("actor_godname") val actorGodname: String? = null,
+    @SerializedName("host_godname") val hostGodname: String? = null,
+    @SerializedName("stream_title") val streamTitle: String? = null,
+    @SerializedName("interaction_type") val interactionType: String = "",
+    @SerializedName("gift_type") val giftType: String? = null,
+    @SerializedName("dp_spent") val dpSpent: Double = 0.0,
+    val body: String = "",
+    @SerializedName("created_at") val createdAt: String = ""
+)
+
+data class LiveInteractionsResponse(
+    val items: List<LiveInteractionItem> = emptyList(),
+    val summary: Map<String, Any> = emptyMap(),
+    val page: Int = 1,
+    val limit: Int = 30,
+    val total: Int = 0,
+    @SerializedName("has_more") val hasMore: Boolean = false
+)
+
+data class GameSessionItem(
+    @SerializedName("session_id") val sessionId: String = "",
+    @SerializedName("game_id") val gameId: String = "",
+    val nonce: String = "",
+    val status: String = "ACTIVE"
+)
+
+data class GameSessionResponse(
+    val session: GameSessionItem? = null
+)
+
+data class GameHistoryItem(
+    @SerializedName("play_id") val playId: String = "",
+    @SerializedName("game_id") val gameId: String = "",
+    @SerializedName("game_title") val gameTitle: String = "",
+    val outcome: String = "WON",
+    val score: Int = 0,
+    @SerializedName("dp_awarded") val dpAwarded: Double = 0.0,
+    @SerializedName("created_at") val createdAt: String = ""
+)
+
+data class GameHistoryResponse(
+    val history: List<GameHistoryItem> = emptyList()
 )

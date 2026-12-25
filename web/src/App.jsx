@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
-  Crown, Globe, Sparkles, Users, Coins, Compass, Shield, LogOut, Gamepad2
+  Crown, Globe, Sparkles, Users, Coins, Compass, Shield, LogOut, Gamepad2, History
 } from "lucide-react";
 import { api, getToken, setToken } from "./api";
 import AuthView from "./components/AuthView";
@@ -14,12 +14,13 @@ import ConceptsView from "./components/ConceptsView";
 import DivinePowerView from "./components/DivinePowerView";
 import AdminView from "./components/AdminView";
 import GameArcadeView from "./components/GameArcadeView";
+import ActivityHistoryView from "./components/ActivityHistoryView";
 import YouTubeMusicPlayer from "./components/YouTubeMusicPlayer";
 import LiveStreamModal from "./components/LiveStreamModal";
 import InstagramView from "./components/InstagramView";
 import DemoSandbox from "./DemoSandbox";
 
-const VALID_TABS = new Set(["DOMAIN", "HEAVENLY", "WORLDS", "GAMES", "SOCIAL", "CONCEPTS", "DP", "ADMIN"]);
+const VALID_TABS = new Set(["DOMAIN", "HEAVENLY", "WORLDS", "GAMES", "ACTIVITY", "SOCIAL", "CONCEPTS", "DP", "ADMIN"]);
 
 function parseHashRoute() {
   try {
@@ -240,6 +241,9 @@ export default function App() {
         <button className={`nav-btn ${activeTab === "DP" ? "active" : ""}`} onClick={() => setActiveTab("DP")}>
           <Coins size={18} /> Divine Power (10:100)
         </button>
+        <button className={`nav-btn ${activeTab === "ACTIVITY" ? "active" : ""}`} onClick={() => setActiveTab("ACTIVITY")}>
+          <History size={18} /> Activity History
+        </button>
         {activeGod.is_admin && (
           <button className={`nav-btn ${activeTab === "ADMIN" ? "active" : ""}`} onClick={() => setActiveTab("ADMIN")}>
             <Shield size={18} /> Admin Governance
@@ -342,6 +346,16 @@ export default function App() {
 
         {activeTab === "GAMES" && (
           <GameArcadeView activeGod={activeGod} onRefreshDashboard={refreshAll} notify={notify} />
+        )}
+
+        {activeTab === "ACTIVITY" && (
+          <ActivityHistoryView
+            onOpenGod={(gId) => setProfileModalGodId(gId)}
+            onOpenWorld={(wId) => navigateTo("WORLDS", { worldId: wId })}
+            onOpenGames={() => navigateTo("GAMES")}
+            onOpenHeavenly={() => navigateTo("HEAVENLY")}
+            notify={notify}
+          />
         )}
 
         {activeTab === "DP" && (

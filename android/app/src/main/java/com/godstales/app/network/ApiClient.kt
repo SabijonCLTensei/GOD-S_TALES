@@ -182,13 +182,46 @@ interface GodsTalesApi {
 
     // Celestial Game PaaS
     @GET("games")
-    suspend fun listGames(): GamesListResponse
+    suspend fun listGames(
+        @Query("category") category: String? = null,
+        @Query("q") q: String? = null
+    ): GamesListResponse
+
+    @GET("games/history")
+    suspend fun getGameHistory(@Query("limit") limit: Int = 30): GameHistoryResponse
+
+    @POST("games/{gameId}/session")
+    suspend fun startGameSession(@Path("gameId") gameId: String): GameSessionResponse
 
     @POST("games")
     suspend fun deployGame(@Body body: Map<String, @JvmSuppressWildcards Any>): Map<String, @JvmSuppressWildcards Any>
 
     @POST("games/{gameId}/win")
     suspend fun recordGameWin(@Path("gameId") gameId: String, @Body body: Map<String, @JvmSuppressWildcards Any>): GameWinResponse
+
+    // Activity History & Host-Only Live Analytics
+    @GET("activity")
+    suspend fun getActivity(
+        @Query("page") page: Int = 1,
+        @Query("limit") limit: Int = 25,
+        @Query("category") category: String? = null,
+        @Query("q") q: String? = null
+    ): ActivityResponse
+
+    @GET("activity/live/mine")
+    suspend fun getMyLiveActivity(
+        @Query("page") page: Int = 1,
+        @Query("limit") limit: Int = 25,
+        @Query("type") type: String? = null
+    ): LiveInteractionsResponse
+
+    @GET("activity/live/hosted")
+    suspend fun getHostedLiveActivity(
+        @Query("page") page: Int = 1,
+        @Query("limit") limit: Int = 25,
+        @Query("type") type: String? = null,
+        @Query("actor") actor: String? = null
+    ): LiveInteractionsResponse
 
     // Cosmic Vault & Daily Check-In
     @GET("vault/bookmarks")
@@ -217,15 +250,27 @@ interface GodsTalesApi {
     @GET("admin/overview")
     suspend fun getAdminOverview(): AdminOverviewResponse
 
-    // Live Streaming (Web <-> Android <-> Web)
+    // Live Streaming (Web <-> Android <-> Web + MediaMTX config)
+    @GET("live/health")
+    suspend fun getLiveHealth(): Map<String, @JvmSuppressWildcards Any>
+
     @GET("live/active")
     suspend fun getActiveLiveStreams(): Map<String, @JvmSuppressWildcards Any>
+
+    @GET("live/{streamId}")
+    suspend fun getLiveStream(@Path("streamId") streamId: String): Map<String, @JvmSuppressWildcards Any>
 
     @POST("live/start")
     suspend fun startLiveStream(@Body body: Map<String, String>): Map<String, @JvmSuppressWildcards Any>
 
     @POST("live/{streamId}/end")
     suspend fun endLiveStream(@Path("streamId") streamId: String): Map<String, @JvmSuppressWildcards Any>
+
+    @POST("live/{streamId}/join")
+    suspend fun joinLiveStream(@Path("streamId") streamId: String): Map<String, @JvmSuppressWildcards Any>
+
+    @POST("live/{streamId}/leave")
+    suspend fun leaveLiveStream(@Path("streamId") streamId: String): Map<String, @JvmSuppressWildcards Any>
 
     @GET("live/{streamId}/comments")
     suspend fun getLiveComments(@Path("streamId") streamId: String): Map<String, @JvmSuppressWildcards Any>

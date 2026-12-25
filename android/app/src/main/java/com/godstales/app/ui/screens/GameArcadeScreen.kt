@@ -1,30 +1,45 @@
 package com.godstales.app.ui.screens
 
 import android.annotation.SuppressLint
+import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.godstales.app.data.UniverseRepository
+import com.godstales.app.model.GameHistoryItem
+import com.godstales.app.model.GameSessionItem
 import com.godstales.app.model.PaasGameItem
 import com.godstales.app.network.ApiClient
 import com.godstales.app.ui.components.TuxBadge
@@ -85,14 +100,64 @@ fun SandboxedGameWebView(
     modifier: Modifier = Modifier
 ) {
     val latestOnWin by rememberUpdatedState(onWinScore)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
+    val responsiveHtml = remember(game.gameId, game.htmlBundle) {
+        val raw = game.htmlBundle
+        if (raw.contains("viewport", ignoreCase = true)) {
+            raw
+        } else {
+            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\"/>" +
+                "<style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#000;}canvas,svg{max-width:100%!important;max-height:100%!important;height:auto!important;}</style>" +
+                raw
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, webViewRef) {
+        val obs = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> webViewRef?.onPause()
+                Lifecycle.Event.ON_RESUME -> webViewRef?.onResume()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            webViewRef?.let { wv ->
+                runCatching {
+                    wv.stopLoading()
+                    wv.loadUrl("about:blank")
+                    wv.removeJavascriptInterface("GodsTalesAndroidBridge")
+                    wv.destroy()
+                }
+            }
+            webViewRef = null
+        }
+    }
 
     AndroidView(
         factory = { ctx ->
             WebView(ctx).apply {
-                settings.javaScriptEnabled = true
-                settings.domStorageEnabled = true
-                settings.allowFileAccess = false
-                settings.allowContentAccess = false
+                setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                setBackgroundColor(android.graphics.Color.BLACK)
+                settings.apply {
+                    javaScriptEnabled = true
+                    domStorageEnabled = true
+                    allowFileAccess = false
+                    allowContentAccess = false
+                    useWideViewPort = true
+                    loadWithOverviewMode = true
+                    setSupportZoom(false)
+                    builtInZoomControls = false
+                    displayZoomControls = false
+                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                    mediaPlaybackRequiresUserGesture = false
+                }
                 webChromeClient = WebChromeClient()
                 addJavascriptInterface(
                     PaasGameBridge { score ->
@@ -108,7 +173,9 @@ fun SandboxedGameWebView(
                             (function() {
                               if (window.__gtPatched) return;
                               window.__gtPatched = true;
-                              var origParent = window.parent;
+                              var style = document.createElement('style');
+                              style.textContent = 'html,body{max-width:100vw;overflow-x:hidden;}canvas{max-width:100vw!important;max-height:100vh!important;object-fit:contain;}';
+                              document.head && document.head.appendChild(style);
                               window.addEventListener('message', function(ev) {
                                 if (ev && ev.data && ev.data.type === 'GODS_TALES_GAME_WIN') {
                                   GodsTalesAndroidBridge.postWin(Number(ev.data.score || 100));
@@ -131,6 +198,7 @@ fun SandboxedGameWebView(
                         )
                     }
                 }
+                webViewRef = this
             }
         },
         update = { webView ->
@@ -139,7 +207,7 @@ fun SandboxedGameWebView(
             if (currentTag != nextTag) {
                 webView.tag = nextTag
                 if (game.runtimeType == "SANDBOX_HTML") {
-                    webView.loadDataWithBaseURL("https://sandbox.godstales.local/", game.htmlBundle, "text/html", "utf-8", null)
+                    webView.loadDataWithBaseURL("https://sandbox.godstales.local/", responsiveHtml, "text/html", "utf-8", null)
                 } else {
                     webView.loadUrl(ApiClient.resolveMediaUrl(game.appUrl))
                 }
@@ -155,7 +223,25 @@ fun GameArcadeScreen(repo: UniverseRepository, onNotify: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     var showForge by remember { mutableStateOf(false) }
     var showLeaders by remember { mutableStateOf(false) }
+    var showHistory by remember { mutableStateOf(false) }
+    var isFullscreen by remember { mutableStateOf(false) }
+    var categoryFilter by remember { mutableStateOf("ALL") }
+    var activeSession by remember { mutableStateOf<GameSessionItem?>(null) }
+    var gameHistory by remember { mutableStateOf<List<GameHistoryItem>>(emptyList()) }
     var activeGame by remember { mutableStateOf(repo.games.firstOrNull { it.status == "APPROVED" } ?: repo.games.firstOrNull()) }
+
+    LaunchedEffect(activeGame?.gameId) {
+        val gm = activeGame
+        activeSession = if (gm != null && gm.status == "APPROVED") {
+            repo.startGameSession(gm.gameId)
+        } else null
+    }
+
+    LaunchedEffect(showHistory) {
+        if (showHistory) {
+            runCatching { gameHistory = ApiClient.service.getGameHistory(20).history }
+        }
+    }
 
     LaunchedEffect(repo.games.size) {
         if (activeGame == null) {
@@ -188,19 +274,52 @@ fun GameArcadeScreen(repo: UniverseRepository, onNotify: (String) -> Unit) {
                     Text("Arcade", style = MaterialTheme.typography.displaySmall, color = TuxColors.TextPrimary)
                     Text("Play approved mini-games for real DP", style = MaterialTheme.typography.bodySmall, color = TuxColors.TextTertiary)
                 }
-                Button(
-                    onClick = { showForge = true },
-                    shape = RoundedCornerShape(TuxRadius.pill),
-                    colors = ButtonDefaults.buttonColors(containerColor = TuxColors.AccentGold, contentColor = TuxColors.CanvasBlack),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                    modifier = Modifier.height(36.dp)
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Forge", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        IconButton(onClick = { showHistory = !showHistory }) {
+                            Icon(Icons.Default.History, contentDescription = "History", tint = TuxColors.AccentCyan)
+                        }
+                        Button(
+                            onClick = { showForge = true },
+                            shape = RoundedCornerShape(TuxRadius.pill),
+                            colors = ButtonDefaults.buttonColors(containerColor = TuxColors.AccentGold, contentColor = TuxColors.CanvasBlack),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            modifier = Modifier.height(36.dp)
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Forge", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(listOf("ALL", "ACTION", "PUZZLE", "CASUAL", "STRATEGY", "MULTIPLAYER", "ARCADE", "COMMUNITY")) { cat ->
+                        FilterChip(
+                            selected = categoryFilter == cat,
+                            onClick = { categoryFilter = cat },
+                            label = { Text(cat) }
+                        )
+                    }
                 }
             }
-        }
+
+            if (showHistory) {
+                item {
+                    TuxCard(modifier = Modifier.fillMaxWidth()) {
+                        Text("Recently Played (${gameHistory.size})", style = MaterialTheme.typography.titleSmall, color = TuxColors.AccentGold)
+                        Spacer(Modifier.height(4.dp))
+                        if (gameHistory.isEmpty()) {
+                            Text("No games played yet.", style = MaterialTheme.typography.bodySmall, color = TuxColors.TextTertiary)
+                        } else {
+                            gameHistory.take(8).forEach { h ->
+                                Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("${h.gameTitle} • ${h.score} pts", style = MaterialTheme.typography.bodySmall, color = TuxColors.TextHigh)
+                                    Text(if (h.dpAwarded > 0) "+${h.dpAwarded.toInt()} DP" else "—", style = MaterialTheme.typography.labelSmall, color = TuxColors.AccentGold)
+                                }
+                            }
+                        }
+                    }
+                }
 
         activeGame?.let { gm ->
             item {
@@ -228,12 +347,21 @@ fun GameArcadeScreen(repo: UniverseRepository, onNotify: (String) -> Unit) {
                         }
                         if (gm.runtimeType == "EXTERNAL_URL" && gm.status == "APPROVED") {
                             Button(
-                                onClick = { scope.launch { onNotify(repo.recordGameWin(gm.gameId, 100)) } },
+                                onClick = {
+                                    scope.launch {
+                                        val msg = repo.recordGameWin(gm.gameId, 100, activeSession)
+                                        onNotify(msg)
+                                        activeSession = repo.startGameSession(gm.gameId)
+                                    }
+                                },
                                 shape = RoundedCornerShape(TuxRadius.pill),
                                 colors = ButtonDefaults.buttonColors(containerColor = TuxColors.SuccessEmerald, contentColor = TuxColors.CanvasBlack)
                             ) {
                                 Text("Claim Win")
                             }
+                        }
+                        IconButton(onClick = { isFullscreen = true }) {
+                            Icon(Icons.Default.Fullscreen, contentDescription = "Fullscreen", tint = TuxColors.AccentGold)
                         }
                     }
 
@@ -244,12 +372,17 @@ fun GameArcadeScreen(repo: UniverseRepository, onNotify: (String) -> Unit) {
                             if (gm.status != "APPROVED") {
                                 onNotify("Preview win! Needs GOD approval for DP rewards.")
                             } else {
-                                scope.launch { onNotify(repo.recordGameWin(gm.gameId, score)) }
+                                scope.launch {
+                                    val msg = repo.recordGameWin(gm.gameId, score, activeSession)
+                                    onNotify(msg)
+                                    activeSession = repo.startGameSession(gm.gameId)
+                                }
                             }
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(340.dp)
+                            .heightIn(min = 300.dp, max = 420.dp)
+                            .aspectRatio(if (gm.orientation == "LANDSCAPE") 16f / 9f else 4f / 5f, matchHeightConstraintsFirst = false)
                             .clip(RoundedCornerShape(TuxRadius.sm))
                             .background(TuxColors.CanvasBlack)
                     )
@@ -295,7 +428,8 @@ fun GameArcadeScreen(repo: UniverseRepository, onNotify: (String) -> Unit) {
             )
         }
 
-        items(repo.games) { gm ->
+        val filteredGames = repo.games.filter { categoryFilter == "ALL" || it.category.equals(categoryFilter, ignoreCase = true) }
+        items(filteredGames) { gm ->
             TuxCard(modifier = Modifier.fillMaxWidth(), onClick = { activeGame = gm }) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -414,6 +548,40 @@ fun GameArcadeScreen(repo: UniverseRepository, onNotify: (String) -> Unit) {
                     Text("Submit for GOD Approval", fontWeight = FontWeight.Bold)
                 }
                 Spacer(Modifier.height(TuxSpacing.md))
+            }
+        }
+    }
+
+    if (isFullscreen && activeGame != null) {
+        val gm = activeGame!!
+        Dialog(
+            onDismissRequest = { isFullscreen = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+        ) {
+            Box(Modifier.fillMaxSize().background(Color.Black)) {
+                SandboxedGameWebView(
+                    game = gm,
+                    onWinScore = { score ->
+                        if (gm.status == "APPROVED") {
+                            scope.launch {
+                                val msg = repo.recordGameWin(gm.gameId, score, activeSession)
+                                onNotify(msg)
+                                activeSession = repo.startGameSession(gm.gameId)
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+                IconButton(
+                    onClick = { isFullscreen = false },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .statusBarsPadding()
+                        .padding(12.dp)
+                        .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(999.dp))
+                ) {
+                    Icon(Icons.Default.FullscreenExit, contentDescription = "Exit fullscreen", tint = Color.White)
+                }
             }
         }
     }

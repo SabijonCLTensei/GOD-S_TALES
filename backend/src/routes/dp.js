@@ -1,6 +1,7 @@
 const express = require("express");
 const { pool, withTransaction } = require("../config/db");
 const { getPolicy } = require("../config/policy");
+const { logActivity } = require("../config/activity");
 const { requireAuth } = require("../middleware/auth");
 
 const router = express.Router();
@@ -136,6 +137,18 @@ router.post("/gift", requireAuth, async (req, res) => {
          VALUES ($1, 'DP_GIFT', 'Divine Power Blessing Received!', $2)`,
         [recipient_god_id, `${req.god.godname} gifted you ${spend} DP, multiplied 10x into +${recipientCredit} DP!`]
       );
+
+      await logActivity({
+        actorGodId: senderGodId,
+        category: "GIFT",
+        actionType: "GIFT_10X_SENT",
+        targetType: "GOD",
+        targetId: recipient_god_id,
+        targetOwnerGodId: recipient_god_id,
+        title: `Sent ${spend} DP Blessing (+${recipientCredit} DP)`,
+        summary: note || `10:100 DP gift to ${recipientCheck.rows[0].godname}`,
+        metadata: { spend, recipient_credit: recipientCredit, newly_issued: newlyIssued }
+      }, client);
 
       return ins.rows[0];
     });

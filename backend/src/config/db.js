@@ -24,7 +24,22 @@ async function ensureSchemaUpgrades(executor) {
     "CREATE TABLE IF NOT EXISTS live_stream_comment (comment_id UUID PRIMARY KEY DEFAULT gen_random_uuid(), stream_id UUID NOT NULL, author_god_id UUID NOT NULL, body TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())",
     "CREATE TABLE IF NOT EXISTS live_stream_participant (participant_id UUID PRIMARY KEY DEFAULT gen_random_uuid(), stream_id UUID NOT NULL, god_id UUID NOT NULL, joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), UNIQUE (stream_id, god_id))",
     "CREATE TABLE IF NOT EXISTS god_story (story_id UUID PRIMARY KEY DEFAULT gen_random_uuid(), god_id UUID NOT NULL, media_type VARCHAR(16) NOT NULL DEFAULT 'IMAGE', media_url TEXT NOT NULL DEFAULT '', caption TEXT NOT NULL DEFAULT '', concept_id UUID NULL, bg_gradient VARCHAR(64) NOT NULL DEFAULT 'CELESTIAL_GOLD', view_count INT NOT NULL DEFAULT 0, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), expires_at TIMESTAMPTZ NOT NULL DEFAULT (NOW() + INTERVAL '24 hours'))",
-    "CREATE TABLE IF NOT EXISTS god_story_view (story_id UUID NOT NULL, viewer_god_id UUID NOT NULL, viewed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY (story_id, viewer_god_id))"
+    "CREATE TABLE IF NOT EXISTS god_story_view (story_id UUID NOT NULL, viewer_god_id UUID NOT NULL, viewed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY (story_id, viewer_god_id))",
+    "ALTER TABLE god_profile ADD COLUMN IF NOT EXISTS video_visibility VARCHAR(20) NOT NULL DEFAULT 'PUBLIC'",
+    "ALTER TABLE god_profile ADD COLUMN IF NOT EXISTS liked_visibility VARCHAR(20) NOT NULL DEFAULT 'PRIVATE'",
+    "ALTER TABLE god_profile ADD COLUMN IF NOT EXISTS echo_visibility VARCHAR(20) NOT NULL DEFAULT 'PUBLIC'",
+    "ALTER TABLE god_profile ADD COLUMN IF NOT EXISTS following_visibility VARCHAR(20) NOT NULL DEFAULT 'PUBLIC'",
+    "ALTER TABLE god_profile ADD COLUMN IF NOT EXISTS comment_visibility VARCHAR(20) NOT NULL DEFAULT 'PUBLIC'",
+    "ALTER TABLE god_profile ADD COLUMN IF NOT EXISTS activity_visibility VARCHAR(20) NOT NULL DEFAULT 'PRIVATE'",
+    "CREATE TABLE IF NOT EXISTS user_activity (activity_id UUID PRIMARY KEY DEFAULT gen_random_uuid(), actor_god_id UUID NOT NULL, category VARCHAR(32) NOT NULL, action_type VARCHAR(48) NOT NULL, target_type VARCHAR(32) NOT NULL DEFAULT '', target_id VARCHAR(80) NOT NULL DEFAULT '', target_owner_god_id UUID NULL, title VARCHAR(200) NOT NULL DEFAULT '', summary TEXT NOT NULL DEFAULT '', metadata JSONB NOT NULL DEFAULT '{}'::jsonb, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())",
+    "CREATE TABLE IF NOT EXISTS live_interaction_log (interaction_id UUID PRIMARY KEY DEFAULT gen_random_uuid(), stream_id UUID NOT NULL, host_god_id UUID NOT NULL, actor_god_id UUID NOT NULL, interaction_type VARCHAR(24) NOT NULL, gift_type VARCHAR(40) NULL, dp_spent NUMERIC(14, 2) NOT NULL DEFAULT 0.00, body TEXT NOT NULL DEFAULT '', metadata JSONB NOT NULL DEFAULT '{}'::jsonb, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())",
+    "ALTER TABLE paas_game ADD COLUMN IF NOT EXISTS category VARCHAR(32) NOT NULL DEFAULT 'CASUAL'",
+    "ALTER TABLE paas_game ADD COLUMN IF NOT EXISTS orientation VARCHAR(20) NOT NULL DEFAULT 'RESPONSIVE'",
+    "ALTER TABLE paas_game ADD COLUMN IF NOT EXISTS controls_hint TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE paas_game ADD COLUMN IF NOT EXISTS version VARCHAR(24) NOT NULL DEFAULT '1.0.0'",
+    "ALTER TABLE paas_game ADD COLUMN IF NOT EXISTS thumbnail_url TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE paas_game ADD COLUMN IF NOT EXISTS manifest JSONB NOT NULL DEFAULT '{}'::jsonb",
+    "CREATE TABLE IF NOT EXISTS paas_game_session (session_id UUID PRIMARY KEY DEFAULT gen_random_uuid(), game_id UUID NOT NULL, player_god_id UUID NOT NULL, nonce VARCHAR(64) NOT NULL UNIQUE, status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE', score INT NOT NULL DEFAULT 0, dp_awarded NUMERIC(10, 2) NOT NULL DEFAULT 0.00, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), completed_at TIMESTAMPTZ NULL)"
   ];
   for (const sql of statements) {
     await executor.query(sql);

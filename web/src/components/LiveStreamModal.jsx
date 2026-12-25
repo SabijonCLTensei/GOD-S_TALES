@@ -69,7 +69,7 @@ async function fetchIceServers() {
 
 async function acquireLocalMedia() {
   const attempts = [
-    { video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: "user" }, audio: true },
+    { video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 }, facingMode: "user" }, audio: true },
     { video: true, audio: true },
     { audio: true }
   ];
@@ -147,9 +147,10 @@ export default function LiveStreamModal({
     }
   };
 
-  // Load initial stream metadata & comments
+  // Load initial stream metadata, register real viewer session, and fetch comments
   useEffect(() => {
     if (!streamId) return undefined;
+    let joined = false;
     api.getLiveStream(streamId)
       .then((res) => {
         if (res.stream) {
@@ -159,6 +160,15 @@ export default function LiveStreamModal({
       })
       .catch(() => {});
 
+    if (!isHost) {
+      api.joinLiveStream(streamId)
+        .then((res) => {
+          joined = true;
+          if (typeof res.viewer_count === "number") setViewerCount(res.viewer_count);
+        })
+        .catch(() => {});
+    }
+
     api.getLiveComments(streamId)
       .then((res) => {
         if (res.comments) {
@@ -166,8 +176,12 @@ export default function LiveStreamModal({
         }
       })
       .catch(() => {});
-    return undefined;
-  }, [streamId]);
+    return () => {
+      if (!isHost && joined) {
+        api.leaveLiveStream(streamId).catch(() => {});
+      }
+    };
+  }, [streamId, isHost]);
 
   // Real cross-platform WebRTC signaling over Node WS relay
   useEffect(() => {
@@ -177,6 +191,7 @@ export default function LiveStreamModal({
     const pendingIce = new Map();
     let framePumpTimer = null;
     let hostFrameCanvas = null;
+    let reconnectTimer = null;
 
     function stopHostFramePump() {
       if (framePumpTimer) {
@@ -349,11 +364,11 @@ export default function LiveStreamModal({
           } else if (iceState === "failed" || iceState === "disconnected") {
             setOverlayMsg(`Connection ${iceState} — Wi-Fi/NAT may block P2P without TURN relay.`);
           } else if (vCount === 0 && aCount > 0) {
-            setOverlayMsg(`Audio only (${aKB}KB) — host sent 0 video tracks.`);
+            setOverlayMsg(`Audio connected, video missing (${aKB}KB) — host sent 0 video tracks.`);
           } else if (vKB === 0 && aKB > 0) {
             setOverlayMsg(`Audio flowing (${aKB}KB), waiting for video packets…`);
           } else if (vKB > 0 && frames === 0) {
-            setOverlayMsg(`Receiving ${codec || "video"} (${vKB}KB) — 0 frames decoded. Try switching codec.`);
+            setOverlayMsg(`Video track received (${codec || "video"} ${vKB}KB), no frames rendered yet. Try switching codec.`);
           } else if (frames > 0 && videoWidth === 0) {
             setOverlayMsg(`Decoded ${frames} frames (${codec}) — waiting for video paint…`);
           } else if (paused && videoWidth > 0) {
@@ -474,6 +489,7 @@ export default function LiveStreamModal({
     async function start() {
       rtcConfigRef.current = await fetchIceServers();
       if (cancelled) return;
+      let whipPc = null;
       if (isHost) {
         try {
           const { stream: mediaStream, hasVideo } = await acquireLocalMedia();
@@ -491,6 +507,38 @@ export default function LiveStreamModal({
             tryPlayVideo(videoRef.current);
           }
           setConnStatus("BROADCASTING");
+
+          // If backend reports a live MediaMTX WHIP endpoint, publish directly via WHIP too
+          try {
+            const detail = await api.getLiveStream(streamId);
+            const whipUrl = detail?.stream?.whip_url;
+            if (whipUrl && detail?.streaming_status?.webrtc_whip_whep_available) {
+              whipPc = new RTCPeerConnection(rtcConfigRef.current);
+              peers.set("__mediamtx_whip__", whipPc);
+              mediaStream.getTracks().forEach((track) => whipPc.addTrack(track, mediaStream));
+              preferCompatibleVideoCodecs(whipPc, true, codecModeRef.current);
+              const offer = await whipPc.createOffer();
+              await whipPc.setLocalDescription(offer);
+              const whipRes = await fetch(whipUrl, {
+                method: "POST",
+                headers: { "Content-Type": "application/sdp" },
+                body: whipPc.localDescription.sdp
+              });
+              if (whipRes.ok) {
+                const answerSdp = await whipRes.text();
+                await whipPc.setRemoteDescription({ type: "answer", sdp: answerSdp });
+              } else {
+                whipPc.close();
+                peers.delete("__mediamtx_whip__");
+              }
+            }
+          } catch (whipErr) {
+            if (whipPc) {
+              whipPc.close();
+              peers.delete("__mediamtx_whip__");
+            }
+            console.warn("MediaMTX WHIP publish skipped/unavailable:", whipErr?.message || whipErr);
+          }
         } catch (err) {
           setCameraError(`Camera/Mic unavailable (${err.message}). Use HTTPS or localhost to broadcast.`);
           setConnStatus("Preview Only");
@@ -498,114 +546,129 @@ export default function LiveStreamModal({
       }
 
       if (cancelled) return;
-      const ws = new WebSocket(getLiveWsUrl());
-      wsRef.current = ws;
-
-      ws.onopen = () => {
-        if (cancelled) {
-          ws.close();
-          return;
-        }
-        ws.send(JSON.stringify({
-          type: "JOIN_STREAM",
-          streamId,
-          role: isHost ? "HOST" : "VIEWER",
-          godname: currentGod?.godname || hostGod?.godname || "God",
-          preferredCodec: codecModeRef.current
-        }));
-      };
-
-      ws.onmessage = async (event) => {
+      function connectWs() {
         if (cancelled) return;
-        let data;
-        try {
-          data = JSON.parse(event.data);
-        } catch {
-          return;
-        }
+        const ws = new WebSocket(getLiveWsUrl());
+        wsRef.current = ws;
 
-        try {
-          if (data.type === "FRAME_MODE_DEMAND" && isHost) {
-            if (data.active) startHostFramePump();
-            else stopHostFramePump();
+        ws.onopen = () => {
+          if (cancelled) {
+            ws.close();
             return;
           }
-          if (data.type === "ROOM_STATE") {
-            setViewerCount(Number(data.viewerCount || 0));
-            if (isHost && Array.isArray(data.viewerIds)) {
-              const vcMap = data.viewerCodecs || {};
-              for (const vid of data.viewerIds) await createPeer(vid, true, vcMap[vid] || codecModeRef.current);
-            } else if (!isHost && !data.hostClientId) {
-              setConnStatus("Waiting for Host…");
+          ws.send(JSON.stringify({
+            type: "JOIN_STREAM",
+            streamId,
+            role: isHost ? "HOST" : "VIEWER",
+            godname: currentGod?.godname || hostGod?.godname || "God",
+            preferredCodec: codecModeRef.current
+          }));
+        };
+
+        ws.onmessage = async (event) => {
+          if (cancelled) return;
+          let data;
+          try {
+            data = JSON.parse(event.data);
+          } catch {
+            return;
+          }
+
+          try {
+            if (data.type === "FRAME_MODE_DEMAND" && isHost) {
+              if (data.active) startHostFramePump();
+              else stopHostFramePump();
+              return;
             }
-          } else if (data.type === "VIEWER_JOINED" && isHost) {
-            setViewerCount(Number(data.viewerCount || 0));
-            const pref = ["vp8", "h264", "vp9", "auto"].includes(data.preferredCodec) ? data.preferredCodec : codecModeRef.current;
-            await createPeer(data.clientId, true, pref);
-          } else if (data.type === "VIEWER_LEFT") {
-            const pc = peers.get(data.clientId);
-            if (pc) {
-              pc.close();
-              peers.delete(data.clientId);
-            }
-            pendingIce.delete(data.clientId);
-            setViewerCount(Number(data.viewerCount || 0));
-          } else if (data.type === "OFFER" && !isHost) {
-            const pc = await createPeer(data.fromClientId, false, codecModeRef.current);
-            await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
-            preferCompatibleVideoCodecs(pc, false, codecModeRef.current);
-            await flushIce(data.fromClientId, pc);
-            const answer = await pc.createAnswer();
-            await pc.setLocalDescription(answer);
-            ws.send(JSON.stringify({ type: "ANSWER", streamId, targetClientId: data.fromClientId, sdp: pc.localDescription }));
-          } else if (data.type === "REQUEST_OFFER" && isHost && data.fromClientId) {
-            const pref = ["vp8", "h264", "vp9", "auto"].includes(data.preferredCodec) ? data.preferredCodec : codecModeRef.current;
-            await createPeer(data.fromClientId, true, pref);
-          } else if (data.type === "ANSWER" && isHost) {
-            const pc = peers.get(data.fromClientId);
-            if (pc) {
+            if (data.type === "ROOM_STATE") {
+              setViewerCount(Number(data.viewerCount || 0));
+              if (isHost && Array.isArray(data.viewerIds)) {
+                const vcMap = data.viewerCodecs || {};
+                for (const vid of data.viewerIds) await createPeer(vid, true, vcMap[vid] || codecModeRef.current);
+              } else if (!isHost && !data.hostClientId) {
+                setConnStatus("Waiting for Host…");
+              }
+            } else if (data.type === "VIEWER_JOINED" && isHost) {
+              setViewerCount(Number(data.viewerCount || 0));
+              const pref = ["vp8", "h264", "vp9", "auto"].includes(data.preferredCodec) ? data.preferredCodec : codecModeRef.current;
+              await createPeer(data.clientId, true, pref);
+            } else if (data.type === "VIEWER_LEFT") {
+              const pc = peers.get(data.clientId);
+              if (pc) {
+                pc.close();
+                peers.delete(data.clientId);
+              }
+              pendingIce.delete(data.clientId);
+              setViewerCount(Number(data.viewerCount || 0));
+            } else if (data.type === "OFFER" && !isHost) {
+              const pc = await createPeer(data.fromClientId, false, codecModeRef.current);
               await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
+              preferCompatibleVideoCodecs(pc, false, codecModeRef.current);
               await flushIce(data.fromClientId, pc);
-            }
-          } else if (data.type === "ICE") {
-            const pc = peers.get(data.fromClientId);
-            if (pc && data.candidate) {
-              if (!pc.remoteDescription) {
+              const answer = await pc.createAnswer();
+              await pc.setLocalDescription(answer);
+              ws.send(JSON.stringify({ type: "ANSWER", streamId, targetClientId: data.fromClientId, sdp: pc.localDescription }));
+            } else if (data.type === "REQUEST_OFFER" && isHost && data.fromClientId) {
+              const pref = ["vp8", "h264", "vp9", "auto"].includes(data.preferredCodec) ? data.preferredCodec : codecModeRef.current;
+              await createPeer(data.fromClientId, true, pref);
+            } else if (data.type === "ANSWER" && isHost) {
+              const pc = peers.get(data.fromClientId);
+              if (pc) {
+                await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
+                await flushIce(data.fromClientId, pc);
+              }
+            } else if (data.type === "ICE") {
+              const pc = peers.get(data.fromClientId);
+              if (pc && data.candidate) {
+                if (!pc.remoteDescription) {
+                  const list = pendingIce.get(data.fromClientId) || [];
+                  list.push(data.candidate);
+                  pendingIce.set(data.fromClientId, list);
+                } else {
+                  try { await pc.addIceCandidate(new RTCIceCandidate(data.candidate)); } catch (err) { console.warn("ICE error:", err); }
+                }
+              } else if (!pc && data.candidate && data.fromClientId) {
                 const list = pendingIce.get(data.fromClientId) || [];
                 list.push(data.candidate);
                 pendingIce.set(data.fromClientId, list);
-              } else {
-                try { await pc.addIceCandidate(new RTCIceCandidate(data.candidate)); } catch (err) { console.warn("ICE error:", err); }
               }
-            } else if (!pc && data.candidate && data.fromClientId) {
-              const list = pendingIce.get(data.fromClientId) || [];
-              list.push(data.candidate);
-              pendingIce.set(data.fromClientId, list);
+            } else if (data.type === "CHAT") {
+              setMessages((prev) => [...prev, { id: data.id || Date.now(), user: data.user, text: data.text }]);
+            } else if (data.type === "INTERACT" && data.action === "LIKE") {
+              setLikes((l) => (typeof data.likes_count === "number" ? data.likes_count : l + 1));
+            } else if (data.type === "INTERACT" && data.action === "GIFT") {
+              if (typeof data.likes_count === "number") setLikes(data.likes_count);
+              setMessages((prev) => [...prev, { id: Date.now(), user: "✨ Blessing", text: `${data.sender || "A God"} gifted ${data.amount} DP (+${data.recipient_credit || data.amount * 10} DP)!` }]);
+            } else if (data.type === "STREAM_ENDED" && !isHost) {
+              cancelled = true;
+              setConnStatus("Stream Ended");
+              setOverlayMsg("Host disconnected — broadcast ended.");
+              notify("The host ended this live broadcast.");
             }
-          } else if (data.type === "CHAT") {
-            setMessages((prev) => [...prev, { id: data.id || Date.now(), user: data.user, text: data.text }]);
-          } else if (data.type === "INTERACT" && data.action === "LIKE") {
-            setLikes((l) => (typeof data.likes_count === "number" ? data.likes_count : l + 1));
-          } else if (data.type === "INTERACT" && data.action === "GIFT") {
-            if (typeof data.likes_count === "number") setLikes(data.likes_count);
-            setMessages((prev) => [...prev, { id: Date.now(), user: "✨ Blessing", text: `${data.sender || "A God"} gifted ${data.amount} DP (+${data.recipient_credit || data.amount * 10} DP)!` }]);
-          } else if (data.type === "STREAM_ENDED" && !isHost) {
-            setConnStatus("Stream Ended");
-            notify("The host ended this live broadcast.");
+          } catch (err) {
+            lastErrRef.current = err?.message || String(err);
+            console.warn("Live signaling error:", err);
           }
-        } catch (err) {
-          lastErrRef.current = err?.message || String(err);
-          console.warn("Live signaling error:", err);
-        }
-      };
+        };
 
-      ws.onerror = () => setConnStatus("Signaling offline");
+        ws.onerror = () => setConnStatus("Signaling offline");
+        ws.onclose = () => {
+          stopHostFramePump();
+          if (cancelled) return;
+          setConnStatus("Reconnecting…");
+          if (reconnectTimer) clearTimeout(reconnectTimer);
+          reconnectTimer = setTimeout(connectWs, 2500);
+        };
+      }
+
+      connectWs();
     }
 
     start();
 
     return () => {
       cancelled = true;
+      if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
       stopHostFramePump();
       clearInterval(statsTimer);
       pendingIce.clear();

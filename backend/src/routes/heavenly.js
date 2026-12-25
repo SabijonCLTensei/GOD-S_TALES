@@ -1,6 +1,7 @@
 const express = require("express");
 const { pool, withTransaction } = require("../config/db");
 const { getPolicy } = require("../config/policy");
+const { logActivity } = require("../config/activity");
 const { requireAuth, optionalAuth } = require("../middleware/auth");
 
 const router = express.Router();
@@ -591,6 +592,17 @@ router.post("/posts", requireAuth, async (req, res) => {
         }
       }
 
+      await logActivity({
+        actorGodId: req.god.god_id,
+        category: hasEcho ? "ECHO" : "POST",
+        actionType: hasEcho ? "POST_ECHOED" : `POST_CREATED_${type}`,
+        targetType: "HEAVENLY_POST",
+        targetId: ins.rows[0].post_id,
+        targetOwnerGodId: req.god.god_id,
+        title: (title || (hasEcho ? "Echoed dispatch" : `New ${type} post`)).trim().slice(0, 180),
+        summary: (body || "").trim().slice(0, 200)
+      }, client);
+
       return { post: ins.rows[0], dpEarned };
     });
 
@@ -674,6 +686,15 @@ router.post("/posts/:postId/react", requireAuth, async (req, res) => {
         "INSERT INTO heavenly_post_reaction (post_id, god_id, reaction_type) VALUES ($1, $2, $3)",
         [postId, req.god.god_id, reactionType]
       );
+      await logActivity({
+        actorGodId: req.god.god_id,
+        category: "LIKE",
+        actionType: `POST_REACT_${reactionType}`,
+        targetType: "HEAVENLY_POST",
+        targetId: postId,
+        targetOwnerGodId: pRes.rows[0].author_god_id,
+        title: `Reacted (${reactionType}) to Heavenly Post`
+      }, client);
       const upd = await client.query("UPDATE heavenly_post SET likes_count = likes_count + 1 WHERE post_id = $1 RETURNING likes_count", [postId]);
       let dpRewarded = 0;
       if (pRes.rows[0].author_god_id !== req.god.god_id) {
@@ -737,6 +758,15 @@ router.post("/posts/:postId/comments", requireAuth, async (req, res) => {
       "INSERT INTO heavenly_post_comment (post_id, author_god_id, body) VALUES ($1, $2, $3) RETURNING *",
       [req.params.postId, req.god.god_id, body.trim()]
     );
+    await logActivity({
+      actorGodId: req.god.god_id,
+      category: "COMMENT",
+      actionType: "POST_COMMENTED",
+      targetType: "HEAVENLY_POST",
+      targetId: req.params.postId,
+      title: "Commented on Heavenly Post",
+      summary: body.trim().slice(0, 200)
+    });
     return res.status(201).json({ comment: { ...ins.rows[0], author_label: req.god.godname } });
   } catch (err) {
     return res.status(500).json({ error: "Failed to add comment." });

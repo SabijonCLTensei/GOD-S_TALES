@@ -587,6 +587,14 @@ CREATE TABLE IF NOT EXISTS live_stream_comment (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS live_stream_participant (
+    participant_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    stream_id UUID NOT NULL REFERENCES live_stream(stream_id) ON DELETE CASCADE,
+    god_id UUID NOT NULL REFERENCES god(god_id) ON DELETE CASCADE,
+    joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (stream_id, god_id)
+);
+
 CREATE INDEX IF NOT EXISTS idx_live_stream_active ON live_stream(status, started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_live_comment_stream ON live_stream_comment(stream_id, created_at ASC);
 
@@ -616,4 +624,68 @@ CREATE TABLE IF NOT EXISTS god_story_view (
 );
 
 CREATE INDEX IF NOT EXISTS idx_god_story_active ON god_story(expires_at DESC, created_at DESC);
+
+-- 23. SOCIAL PLATFORM EXPANSION: PRIVACY, ACTIVITY HISTORY, LIVE ANALYTICS & ARCADE SESSIONS
+ALTER TABLE god_profile ADD COLUMN IF NOT EXISTS video_visibility VARCHAR(20) NOT NULL DEFAULT 'PUBLIC';
+ALTER TABLE god_profile ADD COLUMN IF NOT EXISTS liked_visibility VARCHAR(20) NOT NULL DEFAULT 'PRIVATE';
+ALTER TABLE god_profile ADD COLUMN IF NOT EXISTS echo_visibility VARCHAR(20) NOT NULL DEFAULT 'PUBLIC';
+ALTER TABLE god_profile ADD COLUMN IF NOT EXISTS following_visibility VARCHAR(20) NOT NULL DEFAULT 'PUBLIC';
+ALTER TABLE god_profile ADD COLUMN IF NOT EXISTS comment_visibility VARCHAR(20) NOT NULL DEFAULT 'PUBLIC';
+ALTER TABLE god_profile ADD COLUMN IF NOT EXISTS activity_visibility VARCHAR(20) NOT NULL DEFAULT 'PRIVATE';
+
+CREATE TABLE IF NOT EXISTS user_activity (
+    activity_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    actor_god_id UUID NOT NULL REFERENCES god(god_id) ON DELETE CASCADE,
+    category VARCHAR(32) NOT NULL,
+    action_type VARCHAR(48) NOT NULL,
+    target_type VARCHAR(32) NOT NULL DEFAULT '',
+    target_id VARCHAR(80) NOT NULL DEFAULT '',
+    target_owner_god_id UUID NULL REFERENCES god(god_id) ON DELETE SET NULL,
+    title VARCHAR(200) NOT NULL DEFAULT '',
+    summary TEXT NOT NULL DEFAULT '',
+    metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_activity_actor ON user_activity(actor_god_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_user_activity_cat ON user_activity(actor_god_id, category, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_user_activity_target ON user_activity(target_type, target_id);
+
+CREATE TABLE IF NOT EXISTS live_interaction_log (
+    interaction_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    stream_id UUID NOT NULL REFERENCES live_stream(stream_id) ON DELETE CASCADE,
+    host_god_id UUID NOT NULL REFERENCES god(god_id) ON DELETE CASCADE,
+    actor_god_id UUID NOT NULL REFERENCES god(god_id) ON DELETE CASCADE,
+    interaction_type VARCHAR(24) NOT NULL,
+    gift_type VARCHAR(40) NULL,
+    dp_spent NUMERIC(14, 2) NOT NULL DEFAULT 0.00,
+    body TEXT NOT NULL DEFAULT '',
+    metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_live_log_stream ON live_interaction_log(stream_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_live_log_host ON live_interaction_log(host_god_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_live_log_actor ON live_interaction_log(actor_god_id, created_at DESC);
+
+ALTER TABLE paas_game ADD COLUMN IF NOT EXISTS category VARCHAR(32) NOT NULL DEFAULT 'CASUAL';
+ALTER TABLE paas_game ADD COLUMN IF NOT EXISTS orientation VARCHAR(20) NOT NULL DEFAULT 'RESPONSIVE';
+ALTER TABLE paas_game ADD COLUMN IF NOT EXISTS controls_hint TEXT NOT NULL DEFAULT '';
+ALTER TABLE paas_game ADD COLUMN IF NOT EXISTS version VARCHAR(24) NOT NULL DEFAULT '1.0.0';
+ALTER TABLE paas_game ADD COLUMN IF NOT EXISTS thumbnail_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE paas_game ADD COLUMN IF NOT EXISTS manifest JSONB NOT NULL DEFAULT '{}'::jsonb;
+
+CREATE TABLE IF NOT EXISTS paas_game_session (
+    session_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    game_id UUID NOT NULL REFERENCES paas_game(game_id) ON DELETE CASCADE,
+    player_god_id UUID NOT NULL REFERENCES god(god_id) ON DELETE CASCADE,
+    nonce VARCHAR(64) NOT NULL UNIQUE,
+    status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'COMPLETED', 'EXPIRED')),
+    score INT NOT NULL DEFAULT 0,
+    dp_awarded NUMERIC(10, 2) NOT NULL DEFAULT 0.00,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    completed_at TIMESTAMPTZ NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_game_session_player ON paas_game_session(player_god_id, created_at DESC);
 

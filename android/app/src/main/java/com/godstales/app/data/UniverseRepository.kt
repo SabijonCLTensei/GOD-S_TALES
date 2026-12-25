@@ -522,10 +522,20 @@ class UniverseRepository {
         }
     }
 
-    suspend fun recordGameWin(gameId: String, score: Int = 100): String {
+    suspend fun startGameSession(gameId: String): GameSessionItem? {
+        if (!isLiveMode.value) return null
+        return runCatching { ApiClient.service.startGameSession(gameId).session }.getOrNull()
+    }
+
+    suspend fun recordGameWin(gameId: String, score: Int = 100, session: GameSessionItem? = null): String {
         if (!isLiveMode.value) return "Sandbox Victory!"
         return try {
-            val res = ApiClient.service.recordGameWin(gameId, mapOf("outcome" to "WON", "score" to score))
+            val payload = mutableMapOf<String, Any>("outcome" to "WON", "score" to score)
+            if (session != null && session.sessionId.isNotBlank() && session.nonce.isNotBlank()) {
+                payload["session_id"] = session.sessionId
+                payload["nonce"] = session.nonce
+            }
+            val res = ApiClient.service.recordGameWin(gameId, payload)
             refreshAllLive()
             res.message
         } catch (e: Exception) {

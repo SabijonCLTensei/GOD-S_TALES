@@ -30,6 +30,12 @@ export default function DomainView({
   const [worldVis, setWorldVis] = useState(god.world_visibility || "PUBLIC");
   const [followerVis, setFollowerVis] = useState(god.follower_visibility || "PUBLIC");
   const [allowPm, setAllowPm] = useState(god.allow_pm_from || "EVERYONE");
+  const [videoVis, setVideoVis] = useState(god.video_visibility || "PUBLIC");
+  const [likedVis, setLikedVis] = useState(god.liked_visibility || "PRIVATE");
+  const [echoVis, setEchoVis] = useState(god.echo_visibility || "PUBLIC");
+  const [followingVis, setFollowingVis] = useState(god.following_visibility || "PUBLIC");
+  const [commentVis, setCommentVis] = useState(god.comment_visibility || "PUBLIC");
+  const [activityVis, setActivityVis] = useState(god.activity_visibility || "PRIVATE");
   const [invAvatarName, setInvAvatarName] = useState("");
   const [previewBookmark, setPreviewBookmark] = useState(null);
 
@@ -57,7 +63,13 @@ export default function DomainView({
         concept_visibility: conceptVis,
         world_visibility: worldVis,
         follower_visibility: followerVis,
-        allow_pm_from: allowPm
+        allow_pm_from: allowPm,
+        video_visibility: videoVis,
+        liked_visibility: likedVis,
+        echo_visibility: echoVis,
+        following_visibility: followingVis,
+        comment_visibility: commentVis,
+        activity_visibility: activityVis
       });
       notify("Domain profile, visuals & privacy settings saved.");
       await onRefresh();
@@ -385,6 +397,54 @@ export default function DomainView({
               <option value="EVERYONE">Everyone</option>
               <option value="NEIGHBORS">Neighbors Only</option>
               <option value="NONE">None</option>
+            </select>
+          </div>
+          <div>
+            <label className="label">Videos Visibility</label>
+            <select className="select" value={videoVis} onChange={(e) => setVideoVis(e.target.value)}>
+              <option value="PUBLIC">Public</option>
+              <option value="NEIGHBORS">Followers/Neighbors</option>
+              <option value="PRIVATE">Private</option>
+            </select>
+          </div>
+          <div>
+            <label className="label">Liked Content Visibility</label>
+            <select className="select" value={likedVis} onChange={(e) => setLikedVis(e.target.value)}>
+              <option value="PRIVATE">Private (Default)</option>
+              <option value="NEIGHBORS">Followers/Neighbors</option>
+              <option value="PUBLIC">Public</option>
+            </select>
+          </div>
+          <div>
+            <label className="label">Echoes / Reposts Visibility</label>
+            <select className="select" value={echoVis} onChange={(e) => setEchoVis(e.target.value)}>
+              <option value="PUBLIC">Public</option>
+              <option value="NEIGHBORS">Followers/Neighbors</option>
+              <option value="PRIVATE">Private</option>
+            </select>
+          </div>
+          <div>
+            <label className="label">Following Visibility</label>
+            <select className="select" value={followingVis} onChange={(e) => setFollowingVis(e.target.value)}>
+              <option value="PUBLIC">Public</option>
+              <option value="NEIGHBORS">Followers/Neighbors</option>
+              <option value="PRIVATE">Private</option>
+            </select>
+          </div>
+          <div>
+            <label className="label">Public Comments Visibility</label>
+            <select className="select" value={commentVis} onChange={(e) => setCommentVis(e.target.value)}>
+              <option value="PUBLIC">Public</option>
+              <option value="NEIGHBORS">Followers/Neighbors</option>
+              <option value="PRIVATE">Private</option>
+            </select>
+          </div>
+          <div>
+            <label className="label">Activity Visibility</label>
+            <select className="select" value={activityVis} onChange={(e) => setActivityVis(e.target.value)}>
+              <option value="PRIVATE">Private (Default)</option>
+              <option value="NEIGHBORS">Followers/Neighbors</option>
+              <option value="PUBLIC">Public</option>
             </select>
           </div>
         </div>

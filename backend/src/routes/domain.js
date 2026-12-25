@@ -14,6 +14,7 @@ router.get("/dashboard", requireAuth, async (req, res) => {
         pool.query(
           `SELECT g.god_id, g.email, g.godname, g.domain_name, g.domain_rename_count, g.is_admin, g.admin_aspect, g.created_at,
                   p.bio, p.avatar_url, p.cover_url, p.aura_theme, p.profile_visibility, p.concept_visibility, p.world_visibility, p.follower_visibility, p.allow_pm_from,
+                  p.video_visibility, p.liked_visibility, p.echo_visibility, p.following_visibility, p.comment_visibility, p.activity_visibility,
                   dp.balance AS dp_balance, dp.total_earned, dp.total_spent
            FROM god g
            JOIN god_profile p ON p.god_id = g.god_id
@@ -218,7 +219,13 @@ router.patch("/profile", requireAuth, async (req, res) => {
       concept_visibility,
       world_visibility,
       follower_visibility,
-      allow_pm_from
+      allow_pm_from,
+      video_visibility,
+      liked_visibility,
+      echo_visibility,
+      following_visibility,
+      comment_visibility,
+      activity_visibility
     } = req.body;
     const result = await pool.query(
       `UPDATE god_profile
@@ -231,8 +238,14 @@ router.patch("/profile", requireAuth, async (req, res) => {
            world_visibility = COALESCE($7, world_visibility),
            follower_visibility = COALESCE($8, follower_visibility),
            allow_pm_from = COALESCE($9, allow_pm_from),
+           video_visibility = COALESCE($10, video_visibility),
+           liked_visibility = COALESCE($11, liked_visibility),
+           echo_visibility = COALESCE($12, echo_visibility),
+           following_visibility = COALESCE($13, following_visibility),
+           comment_visibility = COALESCE($14, comment_visibility),
+           activity_visibility = COALESCE($15, activity_visibility),
            updated_at = NOW()
-       WHERE god_id = $10
+       WHERE god_id = $16
        RETURNING *`,
       [
         bio,
@@ -244,6 +257,12 @@ router.patch("/profile", requireAuth, async (req, res) => {
         world_visibility,
         follower_visibility,
         allow_pm_from,
+        video_visibility,
+        liked_visibility,
+        echo_visibility,
+        following_visibility,
+        comment_visibility,
+        activity_visibility,
         req.god.god_id
       ]
     );

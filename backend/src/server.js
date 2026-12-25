@@ -24,6 +24,7 @@ const gameRoutes = require("./routes/games");
 const vaultRoutes = require("./routes/vault");
 const liveRoutes = require("./routes/live");
 const storiesRoutes = require("./routes/stories");
+const activityRoutes = require("./routes/activity");
 
 function createApp() {
   const app = express();
@@ -109,6 +110,7 @@ function createApp() {
   app.use("/api/vault", vaultRoutes);
   app.use("/api/live", liveRoutes);
   app.use("/api/stories", storiesRoutes);
+  app.use("/api/activity", activityRoutes);
   app.use("/api", uploadRoutes);
   app.use("/api", godsRoutes);
 

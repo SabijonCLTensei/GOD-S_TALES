@@ -1,6 +1,7 @@
 const express = require("express");
 const { pool, withTransaction } = require("../config/db");
 const { getPolicy } = require("../config/policy");
+const { logActivity } = require("../config/activity");
 const { requireAuth } = require("../middleware/auth");
 
 const router = express.Router();
@@ -294,6 +295,17 @@ router.post("/angels/follow", requireAuth, async (req, res) => {
         ]
       );
 
+      await logActivity({
+        actorGodId: angelGodId,
+        category: "FOLLOW",
+        actionType: "ANGEL_FOLLOWED",
+        targetType: "GOD",
+        targetId: target_god_id,
+        targetOwnerGodId: target_god_id,
+        title: "Followed God as Angel",
+        summary: `Paid ${dpCost} DP${contributedConcept ? ` • Linked ${contributedConcept.name}` : ""}`
+      }, client);
+
       return { follow, contributedConcept, dpCost };
     });
 
@@ -323,6 +335,15 @@ router.post("/angels/unfollow", requireAuth, async (req, res) => {
            WHERE follow_id = $1 AND is_active = TRUE`,
           [upd.rows[0].follow_id]
         );
+        await logActivity({
+          actorGodId: req.god.god_id,
+          category: "FOLLOW",
+          actionType: "ANGEL_UNFOLLOWED",
+          targetType: "GOD",
+          targetId: target_god_id,
+          targetOwnerGodId: target_god_id,
+          title: "Unfollowed God"
+        }, client);
       }
     });
     return res.json({ message: "Unfollowed God. Active concept link deactivated while historical record is preserved." });
