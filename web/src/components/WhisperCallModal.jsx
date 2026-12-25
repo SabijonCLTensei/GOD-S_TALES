@@ -29,15 +29,15 @@ export default function WhisperCallModal({
 
   const peer = isOutgoing
     ? {
-        god_id: call.recipient_god_id,
-        godname: call.recipient_godname || "Recipient",
-        avatar_url: call.recipient_avatar_url || ""
-      }
+      god_id: call.recipient_god_id,
+      godname: call.recipient_godname || "Recipient",
+      avatar_url: call.recipient_avatar_url || ""
+    }
     : {
-        god_id: call.caller_god_id,
-        godname: call.caller_godname || "Caller",
-        avatar_url: call.caller_avatar_url || ""
-      };
+      god_id: call.caller_god_id,
+      godname: call.caller_godname || "Caller",
+      avatar_url: call.caller_avatar_url || ""
+    };
 
   const [uiState, setUiState] = useState(
     call.status === "BUSY" ? "BUSY" : isOutgoing ? "OUTGOING" : "INCOMING"
@@ -46,8 +46,8 @@ export default function WhisperCallModal({
     call.status === "BUSY"
       ? `${peer.godname} is busy on another call.`
       : isOutgoing
-      ? "Ringing…"
-      : `Incoming ${isVideoCall ? "Video" : "Voice"} Call`
+        ? "Ringing…"
+        : `Incoming ${isVideoCall ? "Video" : "Voice"} Call`
   );
   const [micOn, setMicOn] = useState(true);
   const [camOn, setCamOn] = useState(isVideoCall);
@@ -69,6 +69,30 @@ export default function WhisperCallModal({
   const endedRef = useRef(false);
   const offerCreatedRef = useRef(false);
 
+  const [remoteVideoFit, setRemoteVideoFit] = useState(
+    () => localStorage.getItem("whisper_remote_video_fit") || "contain"
+  );
+
+  const [localVideoFit, setLocalVideoFit] = useState(
+    () => localStorage.getItem("whisper_local_video_fit") || "contain"
+  );
+
+  const toggleRemoteVideoFit = () => {
+    setRemoteVideoFit((current) => {
+      const next = current === "contain" ? "cover" : "contain";
+      localStorage.setItem("whisper_remote_video_fit", next);
+      return next;
+    });
+  };
+
+  const toggleLocalVideoFit = () => {
+    setLocalVideoFit((current) => {
+      const next = current === "contain" ? "cover" : "contain";
+      localStorage.setItem("whisper_local_video_fit", next);
+      return next;
+    });
+  };
+
   const cleanupMedia = () => {
     if (durationTimerRef.current) {
       clearInterval(durationTimerRef.current);
@@ -79,7 +103,7 @@ export default function WhisperCallModal({
       statsTimerRef.current = null;
     }
     if (pcRef.current) {
-      try { pcRef.current.close(); } catch {}
+      try { pcRef.current.close(); } catch { }
       pcRef.current = null;
     }
     if (localStreamRef.current) {
@@ -98,7 +122,7 @@ export default function WhisperCallModal({
     try {
       callClient.send({ type: finalState === "DECLINED" ? "CALL_DECLINE" : "CALL_END", callId });
       await api.updateCallStatus(callId, { status: persistStatus, end_reason: finalState });
-    } catch {}
+    } catch { }
     setTimeout(() => onClose(), 1800);
   };
 
@@ -112,7 +136,7 @@ export default function WhisperCallModal({
       localStreamRef.current = stream;
       if (localVideoRef.current) {
         localVideoRef.current.srcObject = stream;
-        localVideoRef.current.play().catch(() => {});
+        localVideoRef.current.play().catch(() => { });
       }
       return stream;
     } catch (err) {
@@ -163,7 +187,7 @@ export default function WhisperCallModal({
           if (rtt !== null && rtt < 120 && lossPct < 2) setQuality("GOOD");
           else if (rtt !== null && rtt < 300 && lossPct < 8) setQuality("FAIR");
           else if (rtt !== null) setQuality("POOR");
-        } catch {}
+        } catch { }
       }, 2500);
     }
   };
@@ -176,7 +200,7 @@ export default function WhisperCallModal({
       if (Array.isArray(cfg.iceServers) && cfg.iceServers.length > 0) {
         iceServers = cfg.iceServers;
       }
-    } catch {}
+    } catch { }
 
     const pc = new RTCPeerConnection({ iceServers });
     pcRef.current = pc;
@@ -194,7 +218,7 @@ export default function WhisperCallModal({
       evt.streams[0]?.getTracks().forEach((t) => remoteStream.addTrack(t));
       if (remoteVideoRef.current) {
         remoteVideoRef.current.srcObject = remoteStream;
-        remoteVideoRef.current.play().catch(() => {});
+        remoteVideoRef.current.play().catch(() => { });
       }
     };
 
@@ -210,12 +234,12 @@ export default function WhisperCallModal({
         setUiState("ACTIVE");
         setStatusNote("Connected");
         startTimers();
-        api.updateCallStatus(callId, { status: "ACTIVE" }).catch(() => {});
+        api.updateCallStatus(callId, { status: "ACTIVE" }).catch(() => { });
       } else if (st === "disconnected") {
         setUiState("RECONNECTING");
         setStatusNote("Connection unstable — reconnecting…");
         if (isOutgoing && typeof pc.restartIce === "function") {
-          try { pc.restartIce(); } catch {}
+          try { pc.restartIce(); } catch { }
         }
       } else if (st === "failed") {
         finishCall("FAILED", "Connection failed.", "FAILED");
@@ -228,7 +252,7 @@ export default function WhisperCallModal({
   const flushPendingIce = async (pc) => {
     const queue = pendingIceRef.current.splice(0);
     for (const cand of queue) {
-      try { await pc.addIceCandidate(new RTCIceCandidate(cand)); } catch {}
+      try { await pc.addIceCandidate(new RTCIceCandidate(cand)); } catch { }
     }
   };
 
@@ -288,13 +312,13 @@ export default function WhisperCallModal({
         try {
           await pcRef.current.setRemoteDescription(new RTCSessionDescription(msg.sdp));
           await flushPendingIce(pcRef.current);
-        } catch {}
+        } catch { }
         return;
       }
 
       if (msg.type === "CALL_ICE" && msg.candidate) {
         if (pcRef.current && pcRef.current.remoteDescription) {
-          try { await pcRef.current.addIceCandidate(new RTCIceCandidate(msg.candidate)); } catch {}
+          try { await pcRef.current.addIceCandidate(new RTCIceCandidate(msg.candidate)); } catch { }
         } else {
           pendingIceRef.current.push(msg.candidate);
         }
@@ -398,9 +422,31 @@ export default function WhisperCallModal({
             </div>
           </div>
         </div>
-        <button className="btn btn-pill" onClick={() => setFullscreen((f) => !f)} title="Toggle Fullscreen">
-          {fullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
-        </button>
+        <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+          <button
+            className="btn btn-pill"
+            onClick={toggleRemoteVideoFit}
+            title="Change remote video display"
+          >
+            Remote: {remoteVideoFit === "contain" ? "FIT" : "FILL"}
+          </button>
+
+          <button
+            className="btn btn-pill"
+            onClick={toggleLocalVideoFit}
+            title="Change your video display"
+          >
+            Mine: {localVideoFit === "contain" ? "FIT" : "FILL"}
+          </button>
+
+          <button
+            className="btn btn-pill"
+            onClick={() => setFullscreen((f) => !f)}
+            title="Toggle Fullscreen"
+          >
+            {fullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+          </button>
+        </div>
       </div>
 
       {/* Main Video Stage */}
@@ -413,7 +459,7 @@ export default function WhisperCallModal({
           style={{
             width: "100%",
             height: "100%",
-            objectFit: "cover",
+            objectFit: remoteVideoFit,
             display: uiState === "ACTIVE" && peerCamOn ? "block" : "none"
           }}
         />
@@ -436,7 +482,13 @@ export default function WhisperCallModal({
             autoPlay
             playsInline
             muted
-            style={{ width: "100%", height: "100%", objectFit: "cover", transform: "scaleX(-1)", display: camOn ? "block" : "none" }}
+            style={{
+              width: "100%",
+              height: "100%",
+              objectFit: localVideoFit,
+              transform: "scaleX(-1)",
+              display: camOn ? "block" : "none"
+            }}
           />
           {!camOn && (
             <div style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center", flexDirection: "column", gap: 6 }}>
