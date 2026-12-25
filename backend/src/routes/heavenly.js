@@ -204,6 +204,7 @@ router.get("/fyp", optionalAuth, async (req, res) => {
         `SELECT t.tale_id, t.world_id, t.title, t.summary, t.canon_status, t.likes_count, t.created_at,
                 w.name AS world_name, c.concept_id AS primary_concept_id, c.name AS primary_concept_name,
                 (SELECT COUNT(*)::int FROM tale_comment tc WHERE tc.tale_id = t.tale_id) AS comments_count,
+                ($1::uuid IS NOT NULL AND EXISTS (SELECT 1 FROM tale_reaction tr WHERE tr.tale_id = t.tale_id AND tr.god_id = $1::uuid)) AS is_liked,
                 (SELECT ch.title FROM tale_chapter ch WHERE ch.tale_id = t.tale_id ORDER BY ch.chapter_number ASC LIMIT 1) AS chapter_title,
                 (SELECT LEFT(ch.content, 360) FROM tale_chapter ch WHERE ch.tale_id = t.tale_id ORDER BY ch.chapter_number ASC LIMIT 1) AS excerpt,
                 CASE
@@ -222,13 +223,15 @@ router.get("/fyp", optionalAuth, async (req, res) => {
          LEFT JOIN avatar a ON a.avatar_id = t.author_avatar_id
          WHERE w.visibility = 'PUBLIC' AND w.status IN ('PUBLISHED', 'ACTIVE')
          ORDER BY t.created_at DESC
-         LIMIT 20`
+         LIMIT 50`,
+        [viewerGodId]
       ),
       pool.query(
         `SELECT m.media_id, m.world_id, m.title, m.description, m.category, m.media_type, m.file_url,
                 m.allow_download, m.likes_count, m.created_at,
                 w.name AS world_name, c.concept_id AS primary_concept_id, c.name AS primary_concept_name,
                 (SELECT COUNT(*)::int FROM media_comment mc WHERE mc.media_id = m.media_id) AS comments_count,
+                ($1::uuid IS NOT NULL AND EXISTS (SELECT 1 FROM media_reaction mr WHERE mr.media_id = m.media_id AND mr.god_id = $1::uuid)) AS is_liked,
                 CASE
                   WHEN m.uploader_avatar_id IS NULL THEN g.godname || ' (Creator)'
                   WHEN a.is_identity_revealed = TRUE THEN COALESCE(a.avatar_name, 'Avatar') || ' (' || g.godname || ')'
@@ -245,7 +248,8 @@ router.get("/fyp", optionalAuth, async (req, res) => {
          LEFT JOIN avatar a ON a.avatar_id = m.uploader_avatar_id
          WHERE w.visibility = 'PUBLIC' AND w.status IN ('PUBLISHED', 'ACTIVE')
          ORDER BY m.created_at DESC
-         LIMIT 20`
+         LIMIT 50`,
+        [viewerGodId]
       ),
       pool.query(
         `SELECT hp.*, g.godname AS author_godname, g.domain_name, gp.avatar_url AS author_avatar_url,
@@ -270,7 +274,7 @@ router.get("/fyp", optionalAuth, async (req, res) => {
              )
            )
          ORDER BY hp.created_at DESC
-         LIMIT 30`,
+         LIMIT 100`,
         [viewerGodId]
       ),
       viewerGodId
@@ -412,19 +416,29 @@ router.get("/leaderboard", async (req, res) => {
   }
 });
 
-// GET /api/heavenly/messages — Private God-to-God Messages
+// GET /api/heavenly/messages — Private God-to-God Messages (supports ?q= search)
 router.get("/messages", requireAuth, async (req, res) => {
   try {
     const godId = req.god.god_id;
+    const q = String(req.query.q || "").trim();
+    const params = [godId];
+    let filterSql = "";
+    if (q) {
+      params.push(`%${q}%`);
+      filterSql = ` AND pm.is_deleted = FALSE AND pm.body ILIKE $${params.length}`;
+    }
     const msgs = await pool.query(
-      `SELECT pm.*, s.godname AS sender_godname, r.godname AS recipient_godname
+      `SELECT pm.*, s.godname AS sender_godname, r.godname AS recipient_godname,
+              rp.body AS reply_to_body, rs.godname AS reply_to_sender_godname
        FROM private_message pm
        JOIN god s ON s.god_id = pm.sender_god_id
        JOIN god r ON r.god_id = pm.recipient_god_id
-       WHERE pm.sender_god_id = $1 OR pm.recipient_god_id = $1
+       LEFT JOIN private_message rp ON rp.pm_id = pm.reply_to_pm_id
+       LEFT JOIN god rs ON rs.god_id = rp.sender_god_id
+       WHERE (pm.sender_god_id = $1 OR pm.recipient_god_id = $1)${filterSql}
        ORDER BY pm.created_at DESC
        LIMIT 100`,
-      [godId]
+      params
     );
     return res.json({ messages: msgs.rows });
   } catch (err) {
@@ -435,7 +449,7 @@ router.get("/messages", requireAuth, async (req, res) => {
 // POST /api/heavenly/messages — Send Private God-to-God Message (enforces allow_pm_from and god_block)
 router.post("/messages", requireAuth, async (req, res) => {
   try {
-    const { recipient_god_id, body } = req.body;
+    const { recipient_god_id, body, reply_to_pm_id } = req.body;
     if (!recipient_god_id || !body || !body.trim() || recipient_god_id === req.god.god_id) {
       return res.status(400).json({ error: "Valid recipient God and message text are required." });
     }
@@ -471,10 +485,20 @@ router.post("/messages", requireAuth, async (req, res) => {
       }
     }
 
+    let validReplyId = null;
+    if (reply_to_pm_id) {
+      const rpCheck = await pool.query(
+        `SELECT pm_id FROM private_message
+         WHERE pm_id = $1 AND (sender_god_id = $2 OR recipient_god_id = $2)`,
+        [reply_to_pm_id, req.god.god_id]
+      );
+      if (rpCheck.rows.length > 0) validReplyId = rpCheck.rows[0].pm_id;
+    }
+
     const ins = await pool.query(
-      `INSERT INTO private_message (sender_god_id, recipient_god_id, body)
-       VALUES ($1, $2, $3) RETURNING *`,
-      [req.god.god_id, recipient_god_id, body.trim()]
+      `INSERT INTO private_message (sender_god_id, recipient_god_id, body, reply_to_pm_id)
+       VALUES ($1, $2, $3, $4) RETURNING *`,
+      [req.god.god_id, recipient_god_id, body.trim(), validReplyId]
     );
     await pool.query(
       `INSERT INTO notification (god_id, category, title, body, target_tab, target_id)
@@ -487,6 +511,94 @@ router.post("/messages", requireAuth, async (req, res) => {
   }
 });
 
+// PATCH /api/heavenly/messages/:pmId — Sender edits own whisper
+router.patch("/messages/:pmId", requireAuth, async (req, res) => {
+  try {
+    const body = String(req.body?.body || "").trim();
+    if (!body) return res.status(400).json({ error: "Updated message text is required." });
+    const upd = await pool.query(
+      `UPDATE private_message
+       SET body = $1, edited_at = NOW()
+       WHERE pm_id = $2 AND sender_god_id = $3 AND is_deleted = FALSE
+       RETURNING *`,
+      [body, req.params.pmId, req.god.god_id]
+    );
+    if (upd.rows.length === 0) return res.status(404).json({ error: "Message not found or not editable." });
+    return res.json({ message_item: upd.rows[0] });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to edit private message." });
+  }
+});
+
+// DELETE /api/heavenly/messages/:pmId — Sender soft-deletes own whisper
+router.delete("/messages/:pmId", requireAuth, async (req, res) => {
+  try {
+    const upd = await pool.query(
+      `UPDATE private_message
+       SET is_deleted = TRUE, body = '[Message removed]', edited_at = NOW()
+       WHERE pm_id = $1 AND sender_god_id = $2
+       RETURNING *`,
+      [req.params.pmId, req.god.god_id]
+    );
+    if (upd.rows.length === 0) return res.status(404).json({ error: "Message not found or unauthorized." });
+    return res.json({ message: "Message deleted.", message_item: upd.rows[0] });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to delete private message." });
+  }
+});
+
+// POST /api/heavenly/messages/:pmId/react — Toggle emoji reaction on a whisper
+router.post("/messages/:pmId/react", requireAuth, async (req, res) => {
+  try {
+    const emoji = String(req.body?.emoji || "❤️").trim().slice(0, 8);
+    if (!emoji) return res.status(400).json({ error: "Reaction emoji is required." });
+    const rowRes = await pool.query(
+      `SELECT pm_id, reactions FROM private_message
+       WHERE pm_id = $1 AND (sender_god_id = $2 OR recipient_god_id = $2) AND is_deleted = FALSE`,
+      [req.params.pmId, req.god.god_id]
+    );
+    if (rowRes.rows.length === 0) return res.status(404).json({ error: "Message not found." });
+    const reactions = rowRes.rows[0].reactions && typeof rowRes.rows[0].reactions === "object"
+      ? { ...rowRes.rows[0].reactions }
+      : {};
+    if (reactions[req.god.god_id] === emoji) {
+      delete reactions[req.god.god_id];
+    } else {
+      reactions[req.god.god_id] = emoji;
+    }
+    const upd = await pool.query(
+      "UPDATE private_message SET reactions = $1::jsonb WHERE pm_id = $2 RETURNING *",
+      [JSON.stringify(reactions), req.params.pmId]
+    );
+    return res.json({ message_item: upd.rows[0] });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to react to message." });
+  }
+});
+
+// POST /api/heavenly/messages/read — Mark messages from a partner as read (read receipts)
+router.post("/messages/read", requireAuth, async (req, res) => {
+  try {
+    const partnerGodId = String(req.body?.partner_god_id || "").trim();
+    const params = [req.god.god_id];
+    let partnerSql = "";
+    if (partnerGodId) {
+      params.push(partnerGodId);
+      partnerSql = ` AND sender_god_id = $${params.length}`;
+    }
+    const upd = await pool.query(
+      `UPDATE private_message
+       SET is_read = TRUE, read_at = COALESCE(read_at, NOW())
+       WHERE recipient_god_id = $1 AND is_read = FALSE${partnerSql}
+       RETURNING pm_id`,
+      params
+    );
+    return res.json({ marked_read: upd.rows.length });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to update read receipts." });
+  }
+});
+
 // GET /api/heavenly/notifications
 router.get("/notifications", requireAuth, async (req, res) => {
   try {
@@ -496,6 +608,7 @@ router.get("/notifications", requireAuth, async (req, res) => {
     );
     return res.json({ notifications: notes.rows });
   } catch (err) {
+    console.error("[GET /api/heavenly/notifications]", err);
     return res.status(500).json({ error: "Failed to load notifications." });
   }
 });
@@ -617,6 +730,53 @@ router.post("/posts", requireAuth, async (req, res) => {
   }
 });
 
+// GET /api/heavenly/posts/:postId — Single post lookup for deep linking (respects visibility & blocks)
+router.get("/posts/:postId", optionalAuth, async (req, res) => {
+  try {
+    const viewerGodId = req.god?.god_id || null;
+    const pRes = await pool.query(
+      `SELECT hp.*, g.godname AS author_godname, p.avatar_url AS author_avatar_url,
+              c.name AS primary_concept_name,
+              (SELECT COUNT(*)::int FROM heavenly_post_comment hpc WHERE hpc.post_id = hp.post_id) AS comments_count
+       FROM heavenly_post hp
+       JOIN god g ON g.god_id = hp.author_god_id
+       LEFT JOIN god_profile p ON p.god_id = hp.author_god_id
+       LEFT JOIN concept c ON c.concept_id = hp.concept_id
+       WHERE hp.post_id = $1 AND g.status = 'ACTIVE'`,
+      [req.params.postId]
+    );
+    if (pRes.rows.length === 0) return res.status(404).json({ error: "Post not found or deleted." });
+    const post = pRes.rows[0];
+    if (post.visibility === "NEIGHBORS" && post.author_god_id !== viewerGodId) {
+      if (!viewerGodId) return res.status(403).json({ error: "This post is restricted to Neighbors." });
+      const nb = await pool.query(
+        `SELECT 1 FROM neighbor
+         WHERE ((requester_god_id = $1 AND addressee_god_id = $2) OR (requester_god_id = $2 AND addressee_god_id = $1))
+           AND status = 'ACCEPTED'`,
+        [viewerGodId, post.author_god_id]
+      );
+      if (nb.rows.length === 0) return res.status(403).json({ error: "This post is restricted to Neighbors." });
+    }
+    const [commentsRes, countsMap] = await Promise.all([
+      pool.query(
+        `SELECT c.comment_id, c.post_id, c.author_god_id, g.godname AS author_label, c.body, c.created_at
+         FROM heavenly_post_comment c
+         JOIN god g ON g.god_id = c.author_god_id
+         WHERE c.post_id = $1
+         ORDER BY c.created_at ASC`,
+        [post.post_id]
+      ),
+      getReactionCountsMap([post.post_id])
+    ]);
+    return res.json({
+      post: { ...post, reaction_counts: countsMap.get(post.post_id) || { LIKE: 0, FIRE: 0, COSMIC: 0, CROWN: 0 } },
+      comments: commentsRes.rows
+    });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to load post." });
+  }
+});
+
 // PATCH /api/heavenly/posts/:postId — Author or Admin updates a Heavenly post
 router.patch("/posts/:postId", requireAuth, async (req, res) => {
   try {
@@ -640,6 +800,15 @@ router.patch("/posts/:postId", requireAuth, async (req, res) => {
       ]
     );
     if (upd.rows.length === 0) return res.status(404).json({ error: "Post not found or not authorized." });
+    await logActivity({
+      actorGodId: req.god.god_id,
+      category: "POST",
+      actionType: "POST_UPDATED",
+      targetType: "HEAVENLY_POST",
+      targetId: upd.rows[0].post_id,
+      targetOwnerGodId: upd.rows[0].author_god_id,
+      title: upd.rows[0].title || "Updated Heavenly Post"
+    });
     return res.json({ message: "Heavenly post updated.", post: upd.rows[0] });
   } catch (err) {
     return res.status(500).json({ error: "Failed to update Heavenly post." });
@@ -754,6 +923,8 @@ router.post("/posts/:postId/comments", requireAuth, async (req, res) => {
   try {
     const { body } = req.body || {};
     if (!body || !body.trim()) return res.status(400).json({ error: "Comment text is required." });
+    const postRes = await pool.query("SELECT author_god_id, title FROM heavenly_post WHERE post_id = $1", [req.params.postId]);
+    if (postRes.rows.length === 0) return res.status(404).json({ error: "Post not found." });
     const ins = await pool.query(
       "INSERT INTO heavenly_post_comment (post_id, author_god_id, body) VALUES ($1, $2, $3) RETURNING *",
       [req.params.postId, req.god.god_id, body.trim()]
@@ -764,8 +935,10 @@ router.post("/posts/:postId/comments", requireAuth, async (req, res) => {
       actionType: "POST_COMMENTED",
       targetType: "HEAVENLY_POST",
       targetId: req.params.postId,
-      title: "Commented on Heavenly Post",
-      summary: body.trim().slice(0, 200)
+      targetOwnerGodId: postRes.rows[0].author_god_id,
+      title: `Commented on ${postRes.rows[0].title || "Heavenly Post"}`,
+      summary: body.trim().slice(0, 200),
+      metadata: { comment_id: ins.rows[0].comment_id }
     });
     return res.status(201).json({ comment: { ...ins.rows[0], author_label: req.god.godname } });
   } catch (err) {
@@ -777,10 +950,18 @@ router.post("/posts/:postId/comments", requireAuth, async (req, res) => {
 router.delete("/posts/:postId", requireAuth, async (req, res) => {
   try {
     const del = await pool.query(
-      "DELETE FROM heavenly_post WHERE post_id = $1 AND (author_god_id = $2 OR $3 = TRUE) RETURNING post_id",
+      "DELETE FROM heavenly_post WHERE post_id = $1 AND (author_god_id = $2 OR $3 = TRUE) RETURNING post_id, title",
       [req.params.postId, req.god.god_id, Boolean(req.god.is_admin)]
     );
     if (del.rows.length === 0) return res.status(404).json({ error: "Post not found or not authorized." });
+    await logActivity({
+      actorGodId: req.god.god_id,
+      category: "POST",
+      actionType: "POST_DELETED",
+      targetType: "HEAVENLY_POST",
+      targetId: del.rows[0].post_id,
+      title: `Deleted ${del.rows[0].title || "Heavenly Post"}`
+    });
     return res.json({ message: "Heavenly post deleted." });
   } catch (err) {
     return res.status(500).json({ error: "Failed to delete post." });

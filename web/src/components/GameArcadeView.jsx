@@ -36,7 +36,7 @@ const STARTER_GAME_HTML = `<!DOCTYPE html>
 </body>
 </html>`;
 
-export default function GameArcadeView({ activeGod, onRefreshDashboard, notify }) {
+export default function GameArcadeView({ activeGod, initialGameId = null, onRefreshDashboard, notify }) {
   const [games, setGames] = useState([]);
   const [highScores, setHighScores] = useState([]);
   const [concepts, setConcepts] = useState([]);
@@ -82,7 +82,11 @@ export default function GameArcadeView({ activeGod, onRefreshDashboard, notify }
       const usableConcepts = (cRes.concepts || []).filter((c) => !c.is_admin_only);
       setConcepts(usableConcepts);
       if (!conceptId && usableConcepts.length > 0) setConceptId(usableConcepts[0].concept_id);
-      if (!activeGame) {
+      if (initialGameId) {
+        const target = list.find((g) => g.game_id === initialGameId);
+        if (target) setActiveGame(target);
+        else notify("Referenced game is no longer available.");
+      } else if (!activeGame) {
         const firstApproved = list.find((g) => g.status === "APPROVED");
         if (firstApproved) setActiveGame(firstApproved);
       } else {
@@ -96,7 +100,7 @@ export default function GameArcadeView({ activeGod, onRefreshDashboard, notify }
 
   useEffect(() => {
     loadAll(categoryFilter, searchQuery);
-  }, [categoryFilter, leaderPeriod]);
+  }, [categoryFilter, leaderPeriod, initialGameId]);
 
   // Issue single-use server game session nonce when active approved game changes
   useEffect(() => {
@@ -300,6 +304,14 @@ export default function GameArcadeView({ activeGod, onRefreshDashboard, notify }
                   <label className="label">Daily Win Cap / Player</label>
                   <input className="input" type="number" min={1} max={20} value={dailyCap} onChange={(e) => setDailyCap(e.target.value)} />
                 </div>
+                <div>
+                  <label className="label">Version</label>
+                  <input className="input" value={version} onChange={(e) => setVersion(e.target.value)} placeholder="1.0.0" />
+                </div>
+                <div>
+                  <label className="label">Controls Hint</label>
+                  <input className="input" value={controlsHint} onChange={(e) => setControlsHint(e.target.value)} placeholder="Tap / Arrow Keys" />
+                </div>
               </div>
             </div>
           </div>
@@ -337,10 +349,18 @@ export default function GameArcadeView({ activeGod, onRefreshDashboard, notify }
             </div>
           )}
 
-          {runtimeType === "EXTERNAL_URL" && (
+          {(runtimeType === "EXTERNAL_URL" || runtimeType === "WASM_WEB" || runtimeType === "UNITY_WEBGL" || runtimeType === "GODOT_HTML5") && (
             <div style={{ marginTop: "0.85rem" }}>
-              <label className="label">Hosted Game URL (HTTPS)</label>
-              <input className="input" value={appUrl} onChange={(e) => setAppUrl(e.target.value)} placeholder="https://your-game-host.example" required />
+              <label className="label">
+                {runtimeType === "WASM_WEB"
+                  ? "WebAssembly / Compiled Web Export URL (HTTPS)"
+                  : runtimeType === "UNITY_WEBGL"
+                  ? "Unity WebGL index.html URL (HTTPS)"
+                  : runtimeType === "GODOT_HTML5"
+                  ? "Godot HTML5 Export URL (HTTPS)"
+                  : "Hosted Game URL (HTTPS)"}
+              </label>
+              <input className="input" value={appUrl} onChange={(e) => setAppUrl(e.target.value)} placeholder="https://your-game-host.example/index.html" required />
             </div>
           )}
 
@@ -370,9 +390,25 @@ export default function GameArcadeView({ activeGod, onRefreshDashboard, notify }
                 <button
                   className="btn btn-primary"
                   onClick={async () => {
-                    const res = await api.recordGameWin(activeGame.game_id, { outcome: "WON", score: 100 });
-                    notify(res.message);
-                    await Promise.all([loadAll(), onRefreshDashboard()]);
+                    try {
+                      let sess = activeSession;
+                      if (!sess) {
+                        const sr = await api.startGameSession(activeGame.game_id);
+                        sess = sr.session;
+                      }
+                      const res = await api.recordGameWin(activeGame.game_id, {
+                        outcome: "WON",
+                        score: 100,
+                        session_id: sess?.session_id,
+                        nonce: sess?.nonce
+                      });
+                      notify(res.message);
+                      setActiveSession(null);
+                      api.startGameSession(activeGame.game_id).then((r) => setActiveSession(r.session || null)).catch(() => {});
+                      await Promise.all([loadAll(), onRefreshDashboard()]);
+                    } catch (err) {
+                      notify(err.message);
+                    }
                   }}
                 >
                   Claim External Win (+{Number(activeGame.dp_reward_per_win)} DP)

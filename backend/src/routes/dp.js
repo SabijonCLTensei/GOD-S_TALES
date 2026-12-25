@@ -150,6 +150,18 @@ router.post("/gift", requireAuth, async (req, res) => {
         metadata: { spend, recipient_credit: recipientCredit, newly_issued: newlyIssued }
       }, client);
 
+      await logActivity({
+        actorGodId: recipient_god_id,
+        category: "GIFT",
+        actionType: "GIFT_10X_RECEIVED",
+        targetType: "GOD",
+        targetId: senderGodId,
+        targetOwnerGodId: senderGodId,
+        title: `Received +${recipientCredit} DP Blessing`,
+        summary: `${req.god.godname} gifted ${spend} DP (multiplied 10x)`,
+        metadata: { spend, recipient_credit: recipientCredit, newly_issued: newlyIssued }
+      }, client);
+
       return ins.rows[0];
     });
 

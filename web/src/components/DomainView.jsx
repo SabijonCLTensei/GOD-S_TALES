@@ -1,9 +1,10 @@
 import React, { useState } from "react";
-import { Bookmark, ExternalLink, Image as ImageIcon, X } from "lucide-react";
+import { Bookmark, ExternalLink, Image as ImageIcon, Play, X } from "lucide-react";
 import { api, resolveMediaUrl } from "../api";
 import MediaUploadPicker from "./MediaUploadPicker";
 import DeveloperServerCard from "./DeveloperServerCard";
-import { getAuraBannerStyle, getConceptGradient, getInitials } from "../utils/cosmicArt";
+import VideoPlayer from "./VideoPlayer";
+import { formatRelativeTime, getAuraBannerStyle, getConceptGradient, getInitials } from "../utils/cosmicArt";
 
 export default function DomainView({
   dashboard,
@@ -37,6 +38,7 @@ export default function DomainView({
   const [commentVis, setCommentVis] = useState(god.comment_visibility || "PUBLIC");
   const [activityVis, setActivityVis] = useState(god.activity_visibility || "PRIVATE");
   const [invAvatarName, setInvAvatarName] = useState("");
+  const [vaultFilter, setVaultFilter] = useState("ALL");
   const [previewBookmark, setPreviewBookmark] = useState(null);
 
   const handleRename = async () => {
@@ -93,31 +95,50 @@ export default function DomainView({
   };
 
   const handleOpenBookmark = async (bm) => {
+    if (bm.is_unavailable) {
+      setPreviewBookmark(bm);
+      return;
+    }
     if (bm.target_type === "GAME") {
       if (onOpenGames) onOpenGames();
       return;
     }
-    if (bm.target_type === "TALE" || bm.target_type === "MEDIA") {
-      try {
-        const fyp = await api.getFyp();
-        const tale = (fyp.recent_tales || []).find((t) => t.tale_id === bm.target_id);
-        const media = (fyp.recent_media || []).find((m) => m.media_id === bm.target_id);
-        const worldId = tale?.world_id || media?.world_id;
-        if (worldId && onOpenWorld) {
-          onOpenWorld(worldId);
-          return;
-        }
-      } catch (_) {}
+    if (bm.target_type === "TALE") {
+      if (bm.world_id && onOpenWorld) {
+        onOpenWorld(bm.world_id);
+        return;
+      }
+      setPreviewBookmark(bm);
+      return;
+    }
+    // Saved Videos & Images (both HEAVENLY_POST and MEDIA) play directly inside GOD'S TALES!
+    if (bm.media_url && (bm.media_type === "VIDEO" || bm.media_type === "IMAGE")) {
+      setPreviewBookmark(bm);
+      return;
     }
     if (bm.target_type === "HEAVENLY_POST") {
       try {
-        const fyp = await api.getFyp();
-        const post = (fyp.heavenly_posts || []).find((p) => p.post_id === bm.target_id);
-        if (post) {
-          setPreviewBookmark({ ...bm, post });
+        const res = await api.getHeavenlyPost(bm.target_id);
+        if (res.post) {
+          setPreviewBookmark({
+            ...bm,
+            title: res.post.title || bm.title,
+            body: res.post.body || bm.body,
+            media_type: res.post.post_type || bm.media_type,
+            media_url: res.post.media_url || bm.media_url,
+            author_godname: res.post.author_godname || bm.author_godname,
+            author_avatar_url: res.post.author_avatar_url || bm.author_avatar_url
+          });
           return;
         }
-      } catch (_) {}
+      } catch (err) {
+        setPreviewBookmark({
+          ...bm,
+          is_unavailable: true,
+          unavailable_reason: err.message || "This saved post is unavailable or private."
+        });
+        return;
+      }
     }
     setPreviewBookmark(bm);
   };
@@ -260,36 +281,104 @@ export default function DomainView({
         </div>
       )}
 
-      {/* COSMIC VAULT (BOOKMARKS) */}
+      {/* COSMIC VAULT (BOOKMARKS & SAVED VIDEOS) */}
       <div className="card">
-        <h3 style={{ marginTop: 0 }}><Bookmark size={16} color="var(--gold)" /> Cosmic Vault — Saved Lore & Videos ({bookmarks.length})</h3>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.5rem", marginBottom: "0.75rem" }}>
+          <h3 style={{ margin: 0 }}><Bookmark size={16} color="var(--gold)" /> Cosmic Vault — Saved Videos & Lore ({bookmarks.length})</h3>
+          <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap" }}>
+            {[
+              ["ALL", "All"],
+              ["VIDEO", "Videos"],
+              ["IMAGE", "Photos"],
+              ["HEAVENLY_POST", "Posts"],
+              ["MEDIA", "World Media"],
+              ["TALE", "Tales"],
+              ["GAME", "Games"]
+            ].map(([k, lbl]) => (
+              <button
+                key={k}
+                type="button"
+                className={`btn btn-pill ${vaultFilter === k ? "btn-primary" : ""}`}
+                style={{ padding: "0.24rem 0.65rem", fontSize: "0.75rem" }}
+                onClick={() => setVaultFilter(k)}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+        </div>
         {bookmarks.length === 0 ? (
           <p style={{ color: "var(--text-muted)", margin: 0 }}>Use the Save button on any feed post or Short to bookmark it here.</p>
         ) : (
           <div className="grid-2">
-            {bookmarks.map((bm) => (
-              <div key={bm.bookmark_id} className="card" style={{ background: "var(--bg-elevated)", marginBottom: 0, display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem" }}>
-                <div style={{ cursor: "pointer", flex: 1 }} onClick={() => handleOpenBookmark(bm)}>
-                  <span className="badge badge-cyan">{bm.target_type}</span>
-                  <div style={{ fontWeight: 700, marginTop: "0.25rem", color: "var(--gold)" }}>{bm.title}</div>
-                  <div style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>{bm.subtitle}</div>
-                </div>
-                <div style={{ display: "flex", gap: "0.35rem" }}>
-                  <button className="btn btn-primary" onClick={() => handleOpenBookmark(bm)} title="Open saved item">
-                    <ExternalLink size={14} /> Open
-                  </button>
-                  <button
-                    className="btn"
-                    onClick={async () => {
-                      await api.toggleBookmark({ target_type: bm.target_type, target_id: bm.target_id });
-                      await onRefresh();
-                    }}
-                  >
-                    Remove
-                  </button>
-                </div>
-              </div>
-            ))}
+            {bookmarks
+              .filter((bm) => {
+                if (vaultFilter === "ALL") return true;
+                if (vaultFilter === "VIDEO" || vaultFilter === "IMAGE") return String(bm.media_type || "").toUpperCase() === vaultFilter;
+                return String(bm.target_type || "").toUpperCase() === vaultFilter;
+              })
+              .map((bm) => {
+                const isVideo = !bm.is_unavailable && String(bm.media_type || "").toUpperCase() === "VIDEO" && Boolean(bm.media_url);
+                const isImage = !bm.is_unavailable && String(bm.media_type || "").toUpperCase() === "IMAGE" && Boolean(bm.media_url);
+                const thumbSrc = resolveMediaUrl(bm.media_url);
+                return (
+                  <div key={bm.bookmark_id} className="card" style={{ background: "var(--bg-elevated)", marginBottom: 0, display: "flex", flexDirection: "column", gap: "0.55rem" }}>
+                    <div style={{ display: "flex", gap: "0.75rem", alignItems: "center", cursor: "pointer" }} onClick={() => handleOpenBookmark(bm)}>
+                      <div
+                        style={{
+                          width: 92,
+                          height: 68,
+                          borderRadius: 10,
+                          overflow: "hidden",
+                          background: "#000",
+                          flexShrink: 0,
+                          position: "relative",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "center"
+                        }}
+                      >
+                        {isVideo && (
+                          <>
+                            <video src={thumbSrc} muted preload="metadata" playsInline style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                            <div style={{ position: "absolute", inset: 0, background: "rgba(0,0,0,0.32)", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                              <Play size={22} color="#fff" fill="#fff" />
+                            </div>
+                          </>
+                        )}
+                        {isImage && <img src={thumbSrc} alt={bm.title} style={{ width: "100%", height: "100%", objectFit: "cover" }} />}
+                        {!isVideo && !isImage && <Bookmark size={22} color={bm.is_unavailable ? "var(--rose)" : "var(--gold)"} />}
+                      </div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap", alignItems: "center" }}>
+                          <span className="badge badge-cyan">{bm.media_type || bm.target_type}</span>
+                          {bm.is_unavailable && <span className="badge badge-rose">Unavailable</span>}
+                        </div>
+                        <div style={{ fontWeight: 700, marginTop: "0.2rem", color: "var(--gold)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{bm.title}</div>
+                        <div style={{ fontSize: "0.76rem", color: "var(--text-muted)" }}>
+                          {bm.author_godname ? `@${bm.author_godname}` : bm.subtitle}
+                          {bm.world_name ? ` • ${bm.world_name}` : ""}
+                          {bm.created_at ? ` • Saved ${formatRelativeTime(bm.created_at)}` : ""}
+                        </div>
+                      </div>
+                    </div>
+                    <div style={{ display: "flex", gap: "0.35rem", justifyContent: "flex-end" }}>
+                      <button className="btn btn-primary" onClick={() => handleOpenBookmark(bm)} title="Open saved item">
+                        {isVideo ? <><Play size={14} /> Watch Video</> : <><ExternalLink size={14} /> Open</>}
+                      </button>
+                      <button
+                        className="btn"
+                        onClick={async () => {
+                          await api.toggleBookmark({ target_type: bm.target_type, target_id: bm.target_id });
+                          await onRefresh();
+                        }}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
           </div>
         )}
       </div>
@@ -453,17 +542,63 @@ export default function DomainView({
 
       {previewBookmark && (
         <div className="modal-backdrop" onClick={() => setPreviewBookmark(null)}>
-          <div className="card modal-card" onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <span className="badge badge-cyan">{previewBookmark.target_type}</span>
+          <div className="card modal-card" style={{ maxWidth: 760 }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.5rem" }}>
+              <div style={{ display: "flex", gap: "0.4rem", alignItems: "center" }}>
+                <span className="badge badge-cyan">{previewBookmark.media_type || previewBookmark.target_type}</span>
+                {previewBookmark.author_godname && <strong style={{ color: "var(--gold)", fontSize: "0.86rem" }}>@{previewBookmark.author_godname}</strong>}
+              </div>
               <button className="btn" onClick={() => setPreviewBookmark(null)}><X size={15} /></button>
             </div>
-            <h3 style={{ marginTop: "0.5rem" }}>{previewBookmark.title}</h3>
-            <div style={{ fontSize: "0.82rem", color: "var(--text-muted)", marginBottom: "0.6rem" }}>{previewBookmark.subtitle}</div>
-            {previewBookmark.post?.body && <p style={{ lineHeight: 1.6 }}>{previewBookmark.post.body}</p>}
-            {previewBookmark.post?.media_url && (
-              <div style={{ fontSize: "0.82rem", color: "var(--cyan)" }}>Media: {previewBookmark.post.media_url}</div>
+            <h3 style={{ margin: "0.25rem 0" }}>{previewBookmark.title}</h3>
+            <div style={{ fontSize: "0.8rem", color: "var(--text-muted)", marginBottom: "0.75rem" }}>
+              {previewBookmark.world_name ? `${previewBookmark.world_name} • ` : ""}
+              {previewBookmark.created_at ? `Saved ${formatRelativeTime(previewBookmark.created_at)}` : previewBookmark.subtitle}
+            </div>
+            {previewBookmark.is_unavailable ? (
+              <div className="card" style={{ background: "rgba(251,113,133,0.12)", borderColor: "var(--rose)", textAlign: "center" }}>
+                {previewBookmark.unavailable_reason || "This saved content has been deleted or made private."}
+              </div>
+            ) : (
+              <>
+                {String(previewBookmark.media_type || "").toUpperCase() === "VIDEO" && previewBookmark.media_url && (
+                  <div style={{ width: "100%", height: "min(62vh, 460px)", borderRadius: 12, overflow: "hidden", background: "#000", marginBottom: "0.75rem" }}>
+                    <VideoPlayer
+                      url={previewBookmark.media_url}
+                      title={previewBookmark.title}
+                      description={previewBookmark.body}
+                      variant="theater"
+                      muted={false}
+                    />
+                  </div>
+                )}
+                {String(previewBookmark.media_type || "").toUpperCase() === "IMAGE" && previewBookmark.media_url && (
+                  <img
+                    src={resolveMediaUrl(previewBookmark.media_url)}
+                    alt={previewBookmark.title}
+                    style={{ width: "100%", maxHeight: "62vh", objectFit: "contain", borderRadius: 12, background: "#000", marginBottom: "0.75rem" }}
+                  />
+                )}
+                {previewBookmark.body && <p style={{ lineHeight: 1.6, marginBottom: "0.5rem" }}>{previewBookmark.body}</p>}
+              </>
             )}
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "0.65rem" }}>
+              {previewBookmark.world_id && onOpenWorld ? (
+                <button className="btn" onClick={() => { const w = previewBookmark.world_id; setPreviewBookmark(null); onOpenWorld(w); }}>
+                  <ExternalLink size={14} /> Open World
+                </button>
+              ) : <span />}
+              <button
+                className="btn"
+                onClick={async () => {
+                  await api.toggleBookmark({ target_type: previewBookmark.target_type, target_id: previewBookmark.target_id });
+                  setPreviewBookmark(null);
+                  await onRefresh();
+                }}
+              >
+                Remove from Saved
+              </button>
+            </div>
           </div>
         </div>
       )}

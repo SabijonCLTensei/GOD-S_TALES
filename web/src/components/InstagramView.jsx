@@ -90,7 +90,7 @@ export default function InstagramView({
         isVideo: p.post_type === "VIDEO",
         likesCount: Number(p.likes_count || 0),
         commentsCount: Number(p.comments_count || 0),
-        isLiked: p.my_reaction === "LIKE",
+        isLiked: Boolean(p.my_reaction),
         createdAt: p.created_at
       };
     });
@@ -109,7 +109,7 @@ export default function InstagramView({
       isVideo: m.media_type === "VIDEO",
       likesCount: Number(m.likes_count || 0),
       commentsCount: Number(m.comments_count || 0),
-      isLiked: false,
+      isLiked: Boolean(m.is_liked),
       createdAt: m.created_at
     }));
     return [...hp, ...media].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));

@@ -22,7 +22,9 @@ import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -39,6 +41,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.godstales.app.data.UniverseRepository
 import com.godstales.app.model.GameHistoryItem
+import com.godstales.app.model.GameLeaderboardEntry
 import com.godstales.app.model.GameSessionItem
 import com.godstales.app.model.PaasGameItem
 import com.godstales.app.network.ApiClient
@@ -96,6 +99,7 @@ private class PaasGameBridge(private val onWin: (Int) -> Unit) {
 @Composable
 fun SandboxedGameWebView(
     game: PaasGameItem,
+    isPaused: Boolean = false,
     onWinScore: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -124,6 +128,10 @@ fun SandboxedGameWebView(
         }
         lifecycleOwner.lifecycle.addObserver(obs)
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+
+    LaunchedEffect(isPaused, webViewRef) {
+        if (isPaused) webViewRef?.onPause() else webViewRef?.onResume()
     }
 
     DisposableEffect(Unit) {
@@ -219,22 +227,46 @@ fun SandboxedGameWebView(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun GameArcadeScreen(repo: UniverseRepository, onNotify: (String) -> Unit) {
+fun GameArcadeScreen(
+    repo: UniverseRepository,
+    initialGameId: String? = null,
+    onNotify: (String) -> Unit
+) {
     val scope = rememberCoroutineScope()
     var showForge by remember { mutableStateOf(false) }
     var showLeaders by remember { mutableStateOf(false) }
     var showHistory by remember { mutableStateOf(false) }
     var isFullscreen by remember { mutableStateOf(false) }
+    var isPaused by remember { mutableStateOf(false) }
     var categoryFilter by remember { mutableStateOf("ALL") }
+    var searchQuery by remember { mutableStateOf("") }
+    var leaderPeriod by remember { mutableStateOf("all") }
+    var periodLeaders by remember { mutableStateOf<List<GameLeaderboardEntry>>(emptyList()) }
     var activeSession by remember { mutableStateOf<GameSessionItem?>(null) }
     var gameHistory by remember { mutableStateOf<List<GameHistoryItem>>(emptyList()) }
     var activeGame by remember { mutableStateOf(repo.games.firstOrNull { it.status == "APPROVED" } ?: repo.games.firstOrNull()) }
 
+    LaunchedEffect(initialGameId, repo.games.size) {
+        if (!initialGameId.isNullOrBlank()) {
+            val found = repo.games.find { it.gameId == initialGameId }
+            if (found != null) activeGame = found
+        }
+    }
+
     LaunchedEffect(activeGame?.gameId) {
+        isPaused = false
         val gm = activeGame
         activeSession = if (gm != null && gm.status == "APPROVED") {
             repo.startGameSession(gm.gameId)
         } else null
+    }
+
+    LaunchedEffect(showLeaders, leaderPeriod, activeGame?.gameId) {
+        if (showLeaders) {
+            runCatching {
+                periodLeaders = ApiClient.service.getGameLeaderboards(leaderPeriod, activeGame?.gameId).leaderboard
+            }
+        }
     }
 
     LaunchedEffect(showHistory) {
@@ -254,6 +286,9 @@ fun GameArcadeScreen(repo: UniverseRepository, onNotify: (String) -> Unit) {
     var title by remember { mutableStateOf("") }
     var desc by remember { mutableStateOf("") }
     var runtimeType by remember { mutableStateOf("SANDBOX_HTML") }
+    var forgeCategory by remember { mutableStateOf("CASUAL") }
+    var forgeOrientation by remember { mutableStateOf("RESPONSIVE") }
+    var controlsHint by remember { mutableStateOf("") }
     var appUrl by remember { mutableStateOf("") }
     var htmlBundle by remember { mutableStateOf(ANDROID_STARTER_GAME_HTML) }
     var dpReward by remember { mutableStateOf("5") }
@@ -292,6 +327,17 @@ fun GameArcadeScreen(repo: UniverseRepository, onNotify: (String) -> Unit) {
                     }
                 }
                 Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Search Arcade games…") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = TuxColors.TextTertiary) },
+                    singleLine = true,
+                    colors = tuxTextFieldColors(),
+                    shape = RoundedCornerShape(TuxRadius.pill),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(6.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(listOf("ALL", "ACTION", "PUZZLE", "CASUAL", "STRATEGY", "MULTIPLAYER", "ARCADE", "COMMUNITY")) { cat ->
                         FilterChip(
@@ -320,6 +366,7 @@ fun GameArcadeScreen(repo: UniverseRepository, onNotify: (String) -> Unit) {
                         }
                     }
                 }
+            }
 
         activeGame?.let { gm ->
             item {
@@ -368,6 +415,7 @@ fun GameArcadeScreen(repo: UniverseRepository, onNotify: (String) -> Unit) {
                     Spacer(Modifier.height(10.dp))
                     SandboxedGameWebView(
                         game = gm,
+                        isPaused = isPaused,
                         onWinScore = { score ->
                             if (gm.status != "APPROVED") {
                                 onNotify("Preview win! Needs GOD approval for DP rewards.")
@@ -392,23 +440,50 @@ fun GameArcadeScreen(repo: UniverseRepository, onNotify: (String) -> Unit) {
                         Text(gm.description, style = MaterialTheme.typography.bodySmall, color = TuxColors.TextSecondary)
                     }
 
+                    if (gm.controlsHint.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text("Controls: ${gm.controlsHint}", style = MaterialTheme.typography.labelSmall, color = TuxColors.AccentCyan)
+                    }
+
                     val leaders = repo.gameHighScores.filter { it.gameId == gm.gameId }.take(5)
-                    if (leaders.isNotEmpty()) {
-                        Spacer(Modifier.height(6.dp))
-                        TextButton(
-                            onClick = { showLeaders = !showLeaders },
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
-                        ) {
-                            Icon(Icons.Default.EmojiEvents, contentDescription = null, tint = TuxColors.AccentGold, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                if (showLeaders) "Hide Champions" else "Top Champions (${leaders.size})",
-                                color = TuxColors.AccentGold,
-                                style = MaterialTheme.typography.labelMedium
-                            )
+                    Spacer(Modifier.height(6.dp))
+                    TextButton(
+                        onClick = { showLeaders = !showLeaders },
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
+                    ) {
+                        Icon(Icons.Default.EmojiEvents, contentDescription = null, tint = TuxColors.AccentGold, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            if (showLeaders) "Hide Leaderboard" else "Leaderboard (${leaders.size})",
+                            color = TuxColors.AccentGold,
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                    if (showLeaders) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(listOf("daily" to "Daily", "weekly" to "Weekly", "monthly" to "Monthly", "all" to "All-Time")) { (k, lbl) ->
+                                FilterChip(
+                                    selected = leaderPeriod == k,
+                                    onClick = { leaderPeriod = k },
+                                    label = { Text(lbl) }
+                                )
+                            }
                         }
-                        if (showLeaders) {
-                            leaders.forEachIndexed { idx, h ->
+                        Spacer(Modifier.height(4.dp))
+                        val shown = periodLeaders.ifEmpty {
+                            leaders.map {
+                                GameLeaderboardEntry(
+                                    gameId = it.gameId,
+                                    playerGodname = it.playerGodname,
+                                    topScore = it.topScore,
+                                    wins = it.wins
+                                )
+                            }
+                        }
+                        if (shown.isEmpty()) {
+                            Text("No victories recorded for this period yet.", style = MaterialTheme.typography.bodySmall, color = TuxColors.TextTertiary)
+                        } else {
+                            shown.take(10).forEachIndexed { idx, h ->
                                 Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text("#${idx + 1} ${h.playerGodname}", style = MaterialTheme.typography.bodySmall, color = TuxColors.TextHigh)
                                     Text("${h.topScore} pts • ${h.wins}W", style = MaterialTheme.typography.labelSmall, color = TuxColors.AccentCyan)
@@ -428,7 +503,12 @@ fun GameArcadeScreen(repo: UniverseRepository, onNotify: (String) -> Unit) {
             )
         }
 
-        val filteredGames = repo.games.filter { categoryFilter == "ALL" || it.category.equals(categoryFilter, ignoreCase = true) }
+        val filteredGames = repo.games.filter { gm ->
+            (categoryFilter == "ALL" || gm.category.equals(categoryFilter, ignoreCase = true)) &&
+                (searchQuery.isBlank() ||
+                    gm.title.contains(searchQuery.trim(), ignoreCase = true) ||
+                    gm.description.contains(searchQuery.trim(), ignoreCase = true))
+        }
         items(filteredGames) { gm ->
             TuxCard(modifier = Modifier.fillMaxWidth(), onClick = { activeGame = gm }) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -480,11 +560,25 @@ fun GameArcadeScreen(repo: UniverseRepository, onNotify: (String) -> Unit) {
                 OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Game Title") }, colors = tuxTextFieldColors(), modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text("Description") }, colors = tuxTextFieldColors(), modifier = Modifier.fillMaxWidth())
 
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(listOf("SANDBOX_HTML" to "HTML5", "UPLOADED_HTML" to "Upload", "WASM_WEB" to "WASM", "UNITY_WEBGL" to "Unity", "GODOT_HTML5" to "Godot", "EXTERNAL_URL" to "URL")) { (k, lbl) ->
+                        FilterChip(selected = runtimeType == k, onClick = { runtimeType = k }, label = { Text(lbl) })
+                    }
+                }
+
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(listOf("CASUAL", "ACTION", "PUZZLE", "STRATEGY", "MULTIPLAYER", "ARCADE", "COMMUNITY")) { cat ->
+                        FilterChip(selected = forgeCategory == cat, onClick = { forgeCategory = cat }, label = { Text(cat) })
+                    }
+                }
+
                 TuxSegmentedPillRow(
-                    options = listOf("SANDBOX_HTML" to "HTML5", "UPLOADED_HTML" to "Upload", "EXTERNAL_URL" to "URL"),
-                    selectedKey = runtimeType,
-                    onSelect = { runtimeType = it }
+                    options = listOf("RESPONSIVE" to "Auto", "PORTRAIT" to "Portrait", "LANDSCAPE" to "Landscape"),
+                    selectedKey = forgeOrientation,
+                    onSelect = { forgeOrientation = it }
                 )
+
+                OutlinedTextField(value = controlsHint, onValueChange = { controlsHint = it }, label = { Text("Controls Hint (e.g. Tap / Joystick)") }, colors = tuxTextFieldColors(), modifier = Modifier.fillMaxWidth())
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = dpReward, onValueChange = { dpReward = it }, label = { Text("DP / Win") }, colors = tuxTextFieldColors(), modifier = Modifier.weight(1f))
@@ -533,7 +627,10 @@ fun GameArcadeScreen(repo: UniverseRepository, onNotify: (String) -> Unit) {
                                 appUrl = appUrl.trim(),
                                 htmlBundle = htmlBundle,
                                 dpReward = dpReward.toDoubleOrNull() ?: 5.0,
-                                dailyCap = dailyCap.toIntOrNull() ?: 5
+                                dailyCap = dailyCap.toIntOrNull() ?: 5,
+                                category = forgeCategory,
+                                orientation = forgeOrientation,
+                                controlsHint = controlsHint.trim()
                             )
                             onNotify(msg)
                             title = ""
@@ -555,12 +652,13 @@ fun GameArcadeScreen(repo: UniverseRepository, onNotify: (String) -> Unit) {
     if (isFullscreen && activeGame != null) {
         val gm = activeGame!!
         Dialog(
-            onDismissRequest = { isFullscreen = false },
+            onDismissRequest = { isFullscreen = false; isPaused = false },
             properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
         ) {
             Box(Modifier.fillMaxSize().background(Color.Black)) {
                 SandboxedGameWebView(
                     game = gm,
+                    isPaused = isPaused,
                     onWinScore = { score ->
                         if (gm.status == "APPROVED") {
                             scope.launch {
@@ -572,15 +670,29 @@ fun GameArcadeScreen(repo: UniverseRepository, onNotify: (String) -> Unit) {
                     },
                     modifier = Modifier.fillMaxSize()
                 )
-                IconButton(
-                    onClick = { isFullscreen = false },
+                Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .statusBarsPadding()
-                        .padding(12.dp)
-                        .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(999.dp))
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Default.FullscreenExit, contentDescription = "Exit fullscreen", tint = Color.White)
+                    IconButton(
+                        onClick = { isPaused = !isPaused },
+                        modifier = Modifier.background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(999.dp))
+                    ) {
+                        Icon(
+                            if (isPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                            contentDescription = if (isPaused) "Resume" else "Pause",
+                            tint = Color.White
+                        )
+                    }
+                    IconButton(
+                        onClick = { isFullscreen = false; isPaused = false },
+                        modifier = Modifier.background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(999.dp))
+                    ) {
+                        Icon(Icons.Default.FullscreenExit, contentDescription = "Exit fullscreen", tint = Color.White)
+                    }
                 }
             }
         }

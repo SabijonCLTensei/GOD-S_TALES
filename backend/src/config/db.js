@@ -39,7 +39,14 @@ async function ensureSchemaUpgrades(executor) {
     "ALTER TABLE paas_game ADD COLUMN IF NOT EXISTS version VARCHAR(24) NOT NULL DEFAULT '1.0.0'",
     "ALTER TABLE paas_game ADD COLUMN IF NOT EXISTS thumbnail_url TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE paas_game ADD COLUMN IF NOT EXISTS manifest JSONB NOT NULL DEFAULT '{}'::jsonb",
-    "CREATE TABLE IF NOT EXISTS paas_game_session (session_id UUID PRIMARY KEY DEFAULT gen_random_uuid(), game_id UUID NOT NULL, player_god_id UUID NOT NULL, nonce VARCHAR(64) NOT NULL UNIQUE, status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE', score INT NOT NULL DEFAULT 0, dp_awarded NUMERIC(10, 2) NOT NULL DEFAULT 0.00, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), completed_at TIMESTAMPTZ NULL)"
+    "CREATE TABLE IF NOT EXISTS paas_game_session (session_id UUID PRIMARY KEY DEFAULT gen_random_uuid(), game_id UUID NOT NULL, player_god_id UUID NOT NULL, nonce VARCHAR(64) NOT NULL UNIQUE, status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE', score INT NOT NULL DEFAULT 0, dp_awarded NUMERIC(10, 2) NOT NULL DEFAULT 0.00, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), completed_at TIMESTAMPTZ NULL)",
+    "ALTER TABLE paas_game DROP CONSTRAINT IF EXISTS paas_game_runtime_type_check",
+    "ALTER TABLE paas_game ADD CONSTRAINT paas_game_runtime_type_check CHECK (runtime_type IN ('SANDBOX_HTML', 'EXTERNAL_URL', 'UPLOADED_HTML', 'WASM_WEB', 'UNITY_WEBGL', 'GODOT_HTML5'))",
+    "ALTER TABLE private_message ADD COLUMN IF NOT EXISTS reply_to_pm_id UUID NULL",
+    "ALTER TABLE private_message ADD COLUMN IF NOT EXISTS edited_at TIMESTAMPTZ NULL",
+    "ALTER TABLE private_message ADD COLUMN IF NOT EXISTS read_at TIMESTAMPTZ NULL",
+    "ALTER TABLE private_message ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN NOT NULL DEFAULT FALSE",
+    "ALTER TABLE private_message ADD COLUMN IF NOT EXISTS reactions JSONB NOT NULL DEFAULT '{}'::jsonb"
   ];
   for (const sql of statements) {
     await executor.query(sql);
@@ -72,10 +79,16 @@ async function initEmbeddedDb(dataDir = process.env.EMBEDDED_DB_DIR || undefined
 
 function getEmbeddedDb() {
   if (!embeddedReadyPromise) {
-    embeddedReadyPromise = initEmbeddedDb().then((db) => {
-      embeddedInstance = db;
-      return db;
-    });
+    embeddedReadyPromise = initEmbeddedDb()
+      .then((db) => {
+        embeddedInstance = db;
+        return db;
+      })
+      .catch((err) => {
+        embeddedReadyPromise = null;
+        console.error("[DB] Failed to initialize embedded PGlite:", err);
+        throw err;
+      });
   }
   return embeddedReadyPromise;
 }

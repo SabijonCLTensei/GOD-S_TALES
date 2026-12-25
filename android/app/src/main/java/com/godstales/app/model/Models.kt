@@ -212,6 +212,7 @@ data class FypTaleItem(
     @SerializedName("revealed_author_god_id") val revealedAuthorGodId: String? = null,
     @SerializedName("likes_count") val likesCount: Int = 0,
     @SerializedName("comments_count") val commentsCount: Int = 0,
+    @SerializedName("is_liked") val isLiked: Boolean = false,
     @SerializedName("recommendation_reason") val recommendationReason: String = "",
     @SerializedName("created_at") val createdAt: String = ""
 )
@@ -229,6 +230,7 @@ data class RecentMediaItem(
     @SerializedName("revealed_uploader_god_id") val revealedUploaderGodId: String? = null,
     @SerializedName("likes_count") val likesCount: Int = 0,
     @SerializedName("comments_count") val commentsCount: Int = 0,
+    @SerializedName("is_liked") val isLiked: Boolean = false,
     @SerializedName("recommendation_reason") val recommendationReason: String = "",
     @SerializedName("created_at") val createdAt: String = ""
 )
@@ -300,7 +302,21 @@ data class BookmarkItem(
     @SerializedName("target_type") val targetType: String = "",
     @SerializedName("target_id") val targetId: String = "",
     val title: String = "",
-    val subtitle: String = ""
+    val subtitle: String = "",
+    @SerializedName("media_type") val mediaType: String = "",
+    @SerializedName("media_url") val mediaUrl: String = "",
+    val body: String = "",
+    @SerializedName("author_god_id") val authorGodId: String? = null,
+    @SerializedName("author_godname") val authorGodname: String = "",
+    @SerializedName("author_avatar_url") val authorAvatarUrl: String = "",
+    @SerializedName("world_id") val worldId: String? = null,
+    @SerializedName("world_name") val worldName: String = "",
+    @SerializedName("likes_count") val likesCount: Int = 0,
+    @SerializedName("comments_count") val commentsCount: Int = 0,
+    @SerializedName("is_liked") val isLiked: Boolean = false,
+    @SerializedName("is_unavailable") val isUnavailable: Boolean = false,
+    @SerializedName("unavailable_reason") val unavailableReason: String = "",
+    @SerializedName("created_at") val createdAt: String = ""
 )
 
 data class CheckinStatus(
@@ -379,6 +395,12 @@ data class GodProfileResponse(
     @SerializedName("angel_contributed_concepts") val angelContributedConcepts: List<Map<String, Any>> = emptyList(),
     val worlds: List<WorldItem> = emptyList(),
     @SerializedName("heavenly_posts") val heavenlyPosts: List<HeavenlyPostItem> = emptyList(),
+    val videos: List<HeavenlyPostItem> = emptyList(),
+    val echoes: List<HeavenlyPostItem> = emptyList(),
+    @SerializedName("liked_posts") val likedPosts: List<HeavenlyPostItem> = emptyList(),
+    @SerializedName("public_comments") val publicComments: List<PostCommentItem> = emptyList(),
+    val games: List<PaasGameItem> = emptyList(),
+    val privacy: Map<String, String> = emptyMap(),
     val relationship: GodProfileRelationship = GodProfileRelationship()
 )
 
@@ -551,4 +573,41 @@ data class GameHistoryItem(
 
 data class GameHistoryResponse(
     val history: List<GameHistoryItem> = emptyList()
+)
+
+data class GameLeaderboardEntry(
+    @SerializedName("game_id") val gameId: String = "",
+    @SerializedName("game_title") val gameTitle: String = "",
+    @SerializedName("player_god_id") val playerGodId: String = "",
+    @SerializedName("player_godname") val playerGodname: String = "",
+    @SerializedName("top_score") val topScore: Int = 0,
+    val wins: Int = 0,
+    @SerializedName("total_dp_earned") val totalDpEarned: Double = 0.0
+)
+
+data class GameLeaderboardsResponse(
+    val period: String = "all",
+    val leaderboard: List<GameLeaderboardEntry> = emptyList()
+)
+
+data class ContentStorySummary(
+    @SerializedName("story_id") val storyId: String = "",
+    @SerializedName("media_type") val mediaType: String = "IMAGE",
+    val caption: String = "",
+    @SerializedName("view_count") val viewCount: Int = 0,
+    @SerializedName("created_at") val createdAt: String = ""
+)
+
+data class ContentActivityResponse(
+    val posts: List<HeavenlyPostItem> = emptyList(),
+    val videos: List<HeavenlyPostItem> = emptyList(),
+    val echoes: List<HeavenlyPostItem> = emptyList(),
+    val stories: List<ContentStorySummary> = emptyList(),
+    val games: List<PaasGameItem> = emptyList(),
+    val comments: List<PostCommentItem> = emptyList()
+)
+
+data class SinglePostResponse(
+    val post: HeavenlyPostItem? = null,
+    val comments: List<PostCommentItem> = emptyList()
 )

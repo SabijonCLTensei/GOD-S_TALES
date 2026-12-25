@@ -94,7 +94,7 @@ export default function HeavenlyView({
       body: p.body || "",
       likesCount: Number(p.likes_count || 0),
       commentsCount: Number(p.comments_count || 0),
-      isLiked: p.my_reaction === "LIKE",
+      isLiked: Boolean(p.my_reaction),
       media_type: p.post_type,
       mediaType: p.post_type,
       file_url: p.media_url,
@@ -114,6 +114,7 @@ export default function HeavenlyView({
       body: t.excerpt || t.summary || "",
       likesCount: Number(t.likes_count || 0),
       commentsCount: Number(t.comments_count || 0),
+      isLiked: Boolean(t.is_liked),
       mediaType: "TALE",
       ...t
     }));
@@ -130,6 +131,7 @@ export default function HeavenlyView({
       body: m.description || "",
       likesCount: Number(m.likes_count || 0),
       commentsCount: Number(m.comments_count || 0),
+      isLiked: Boolean(m.is_liked),
       mediaType: m.media_type,
       videoUrl: m.file_url,
       ...m

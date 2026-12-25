@@ -22,6 +22,18 @@ const ALLOWED_CATEGORIES = new Set([
 
 const ALLOWED_ORIENTATIONS = new Set(["RESPONSIVE", "PORTRAIT", "LANDSCAPE"]);
 
+function isSafeGameUrl(raw) {
+  const value = String(raw || "").trim();
+  if (!value) return false;
+  if (value.startsWith("/api/uploads/")) return true;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
 // GET /api/games — List approved PaaS mini-games + caller's own submissions (searchable/filterable)
 router.get("/", optionalAuth, async (req, res) => {
   try {
@@ -167,6 +179,9 @@ router.post("/", requireAuth, async (req, res) => {
     if (mode !== "SANDBOX_HTML" && (!app_url || !app_url.trim())) {
       return res.status(400).json({ error: "App URL or uploaded package file is required for this runtime." });
     }
+    if (mode !== "SANDBOX_HTML" && !isSafeGameUrl(app_url)) {
+      return res.status(400).json({ error: "Invalid game URL. Only http(s) URLs or /api/uploads/ paths are allowed." });
+    }
 
     const cleanCategory = ALLOWED_CATEGORIES.has(String(category || "CASUAL").toUpperCase())
       ? String(category || "CASUAL").toUpperCase()
@@ -281,24 +296,27 @@ router.post("/:gameId/win", requireAuth, async (req, res) => {
         throw err;
       }
 
-      // Single-use server-issued session validation prevents replay farming when provided
-      if (sessionId || nonce) {
-        const sRes = await client.query(
-          `SELECT * FROM paas_game_session
-           WHERE session_id = $1 AND game_id = $2 AND player_god_id = $3 AND nonce = $4
-           FOR UPDATE`,
-          [sessionId, gameId, req.god.god_id, nonce]
-        );
-        if (sRes.rows.length === 0) {
-          const err = new Error("Invalid game session identifier.");
-          err.status = 403;
-          throw err;
-        }
-        if (sRes.rows[0].status !== "ACTIVE") {
-          const err = new Error("Game session already claimed (replay rejected).");
-          err.status = 409;
-          throw err;
-        }
+      // Require single-use server-issued session nonce to prevent replay farming
+      if (!sessionId || !nonce) {
+        const err = new Error("A server-issued game session_id and nonce are required. Call POST /api/games/:gameId/session first.");
+        err.status = 400;
+        throw err;
+      }
+      const sRes = await client.query(
+        `SELECT * FROM paas_game_session
+         WHERE session_id = $1 AND game_id = $2 AND player_god_id = $3 AND nonce = $4
+         FOR UPDATE`,
+        [sessionId, gameId, req.god.god_id, nonce]
+      );
+      if (sRes.rows.length === 0) {
+        const err = new Error("Invalid game session identifier.");
+        err.status = 403;
+        throw err;
+      }
+      if (sRes.rows[0].status !== "ACTIVE") {
+        const err = new Error("Game session already claimed (replay rejected).");
+        err.status = 409;
+        throw err;
       }
 
       let dpAwarded = 0;

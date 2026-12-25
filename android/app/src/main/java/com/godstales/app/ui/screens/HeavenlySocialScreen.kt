@@ -110,6 +110,7 @@ fun HeavenlySocialScreen(
                 mediaType = t.canonStatus,
                 likesCount = t.likesCount,
                 commentsCount = t.commentsCount,
+                myReaction = if (t.isLiked) "LIKE" else null,
                 recommendationReason = t.recommendationReason,
                 createdAt = t.createdAt
             )
@@ -130,6 +131,7 @@ fun HeavenlySocialScreen(
                 mediaUrl = m.fileUrl,
                 likesCount = m.likesCount,
                 commentsCount = m.commentsCount,
+                myReaction = if (m.isLiked) "LIKE" else null,
                 recommendationReason = m.recommendationReason,
                 createdAt = m.createdAt
             )

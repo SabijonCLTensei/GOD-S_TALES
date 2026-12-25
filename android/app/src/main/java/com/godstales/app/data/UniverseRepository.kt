@@ -500,7 +500,11 @@ class UniverseRepository {
         appUrl: String,
         htmlBundle: String,
         dpReward: Double,
-        dailyCap: Int
+        dailyCap: Int,
+        category: String = "CASUAL",
+        orientation: String = "RESPONSIVE",
+        controlsHint: String = "",
+        version: String = "1.0.0"
     ): String {
         if (!isLiveMode.value) return "Deployed in Sandbox!"
         return try {
@@ -511,7 +515,11 @@ class UniverseRepository {
                 "app_url" to appUrl,
                 "html_bundle" to htmlBundle,
                 "dp_reward_per_win" to dpReward,
-                "daily_win_cap" to dailyCap
+                "daily_win_cap" to dailyCap,
+                "category" to category,
+                "orientation" to orientation,
+                "controls_hint" to controlsHint,
+                "version" to version
             )
             if (!conceptId.isNullOrBlank()) payload["concept_id"] = conceptId
             val res = ApiClient.service.deployGame(payload)
@@ -530,10 +538,15 @@ class UniverseRepository {
     suspend fun recordGameWin(gameId: String, score: Int = 100, session: GameSessionItem? = null): String {
         if (!isLiveMode.value) return "Sandbox Victory!"
         return try {
+            val activeSess = if (session != null && session.sessionId.isNotBlank() && session.nonce.isNotBlank()) {
+                session
+            } else {
+                startGameSession(gameId)
+            }
             val payload = mutableMapOf<String, Any>("outcome" to "WON", "score" to score)
-            if (session != null && session.sessionId.isNotBlank() && session.nonce.isNotBlank()) {
-                payload["session_id"] = session.sessionId
-                payload["nonce"] = session.nonce
+            if (activeSess != null && activeSess.sessionId.isNotBlank() && activeSess.nonce.isNotBlank()) {
+                payload["session_id"] = activeSess.sessionId
+                payload["nonce"] = activeSess.nonce
             }
             val res = ApiClient.service.recordGameWin(gameId, payload)
             refreshAllLive()
@@ -583,7 +596,20 @@ class UniverseRepository {
         }
     }
 
-    suspend fun updateDomainProfile(bio: String, avatarUrl: String, coverUrl: String, auraTheme: String, profileVis: String, allowPm: String): String {
+    suspend fun updateDomainProfile(
+        bio: String,
+        avatarUrl: String,
+        coverUrl: String,
+        auraTheme: String,
+        profileVis: String,
+        allowPm: String,
+        videoVis: String = "PUBLIC",
+        likedVis: String = "PRIVATE",
+        echoVis: String = "PUBLIC",
+        followingVis: String = "PUBLIC",
+        commentVis: String = "PUBLIC",
+        activityVis: String = "PRIVATE"
+    ): String {
         if (!isLiveMode.value) return "Updated in Sandbox!"
         return try {
             ApiClient.service.updateProfile(
@@ -593,11 +619,17 @@ class UniverseRepository {
                     "cover_url" to coverUrl,
                     "aura_theme" to auraTheme,
                     "profile_visibility" to profileVis,
-                    "allow_pm_from" to allowPm
+                    "allow_pm_from" to allowPm,
+                    "video_visibility" to videoVis,
+                    "liked_visibility" to likedVis,
+                    "echo_visibility" to echoVis,
+                    "following_visibility" to followingVis,
+                    "comment_visibility" to commentVis,
+                    "activity_visibility" to activityVis
                 )
             )
             refreshAllLive()
-            "Domain profile saved!"
+            "Domain profile & privacy settings saved!"
         } catch (e: Exception) {
             e.message ?: "Failed to save profile"
         }

@@ -21,7 +21,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -208,7 +210,7 @@ fun ExoVideoPlayer(
                 Spacer(Modifier.height(6.dp))
                 Text("$title — Cosmic Reel", fontWeight = FontWeight.SemiBold, color = TuxColors.AccentGold)
                 Text(
-                    resolved.ifBlank { "No stream URL" },
+                    text = "This media format is unavailable for in-app playback.",
                     style = MaterialTheme.typography.bodySmall,
                     color = TuxColors.TextTertiary
                 )
@@ -218,6 +220,8 @@ fun ExoVideoPlayer(
     }
 
     var videoAspect by remember(resolved) { mutableStateOf<Float?>(null) }
+    var isBuffering by remember(resolved) { mutableStateOf(true) }
+    var playbackError by remember(resolved) { mutableStateOf<String?>(null) }
 
     val player = remember(resolved) {
         ExoPlayer.Builder(context).build().apply {
@@ -234,6 +238,18 @@ fun ExoVideoPlayer(
                     val par = if (videoSize.pixelWidthHeightRatio > 0f) videoSize.pixelWidthHeightRatio else 1f
                     videoAspect = (videoSize.width * par) / videoSize.height
                 }
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                isBuffering = playbackState == Player.STATE_BUFFERING || playbackState == Player.STATE_IDLE
+                if (playbackState == Player.STATE_READY) {
+                    playbackError = null
+                }
+            }
+
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                isBuffering = false
+                playbackError = "Unable to play this video. It may be unavailable, deleted, or unsupported."
             }
         }
         player.addListener(listener)
@@ -277,25 +293,65 @@ fun ExoVideoPlayer(
         modifier
     }
 
-    AndroidView(
-        factory = { ctx ->
-            PlayerView(ctx).apply {
-                this.player = player
-                this.useController = useController
-                this.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                layoutParams = FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
+    Box(
+        modifier = sizedModifier.clip(RoundedCornerShape(TuxRadius.md)).background(TuxColors.CanvasBlack),
+        contentAlignment = Alignment.Center
+    ) {
+        AndroidView(
+            factory = { ctx ->
+                PlayerView(ctx).apply {
+                    this.player = player
+                    this.useController = useController
+                    this.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    layoutParams = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                }
+            },
+            update = { view ->
+                view.player = player
+                view.useController = useController
+                view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+        if (isBuffering && playbackError == null) {
+            CircularProgressIndicator(
+                color = TuxColors.AccentGold,
+                strokeWidth = 2.5.dp,
+                modifier = Modifier.size(30.dp)
+            )
+        }
+        playbackError?.let { msg ->
+            Surface(
+                color = Color(0xDD090B14),
+                shape = RoundedCornerShape(TuxRadius.md),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(16.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = TuxColors.WarningCoral, modifier = Modifier.size(30.dp))
+                    Spacer(Modifier.height(6.dp))
+                    Text(msg, style = MaterialTheme.typography.bodySmall, color = TuxColors.TextHigh)
+                    Spacer(Modifier.height(8.dp))
+                    TextButton(onClick = {
+                        playbackError = null
+                        isBuffering = true
+                        player.prepare()
+                        player.playWhenReady = autoPlay
+                    }) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, tint = TuxColors.AccentGold, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Retry", color = TuxColors.AccentGold)
+                    }
+                }
             }
-        },
-        update = { view ->
-            view.player = player
-            view.useController = useController
-            view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-        },
-        modifier = sizedModifier.clip(RoundedCornerShape(TuxRadius.md)).background(TuxColors.CanvasBlack)
-    )
+        }
+    }
 }
 
 @Composable

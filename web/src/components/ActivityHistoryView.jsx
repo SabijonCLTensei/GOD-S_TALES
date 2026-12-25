@@ -20,6 +20,7 @@ export default function ActivityHistoryView({
   onOpenGod,
   onOpenWorld,
   onOpenGames,
+  onOpenPost,
   onOpenHeavenly,
   notify
 }) {
@@ -100,12 +101,26 @@ export default function ActivityHistoryView({
   const openDeepLink = (item) => {
     const tType = String(item.target_type || "").toUpperCase();
     const tId = item.target_id || "";
+    const meta = item.metadata && typeof item.metadata === "object" ? item.metadata : {};
     if (tType === "GOD" && tId) return onOpenGod?.(tId);
-    if (tType === "GAME") return onOpenGames?.();
+    if (tType === "GAME") return onOpenGames?.(tId || null);
     if (tType === "WORLD" && tId) return onOpenWorld?.(tId);
+    if (tType === "HEAVENLY_POST" && tId) return onOpenPost?.(tId, meta.comment_id || null);
     if (tType === "LIVE_STREAM" && item.host_god_id) return onOpenGod?.(item.host_god_id);
     if (tType === "LIVE_STREAM" && item.target_owner_god_id) return onOpenGod?.(item.target_owner_god_id);
     return onOpenHeavenly?.();
+  };
+
+  const handleDeleteContent = async (kind, id) => {
+    try {
+      if (kind === "post") await api.deleteHeavenlyPost(id);
+      else if (kind === "story") await api.deleteStory(id);
+      else if (kind === "game") await api.deleteGame(id);
+      notify?.("Deleted successfully.");
+      await loadSection(1, false);
+    } catch (err) {
+      notify?.(err.message || "Failed to delete item.");
+    }
   };
 
   const renderBadgeIcon = (cat) => {
@@ -216,9 +231,13 @@ export default function ActivityHistoryView({
             {myContent.posts.length === 0 ? <p style={{ color: "var(--text-muted)" }}>No published posts yet.</p> : (
               myContent.posts.map((p) => (
                 <div key={p.post_id} style={{ padding: "0.55rem 0", borderBottom: "1px solid var(--border-subtle)" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", gap: "0.5rem" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", gap: "0.5rem", alignItems: "center" }}>
                     <strong>{p.title || p.post_type}</strong>
-                    <span className="badge">{p.post_type}</span>
+                    <div style={{ display: "flex", gap: "0.35rem", alignItems: "center" }}>
+                      <span className="badge">{p.post_type}</span>
+                      <button className="btn" onClick={() => onOpenPost?.(p.post_id, null)}>Open</button>
+                      <button className="btn" onClick={() => handleDeleteContent("post", p.post_id)}>Delete</button>
+                    </div>
                   </div>
                   {p.body && <div style={{ fontSize: "0.82rem", color: "var(--text-muted)" }}>{p.body.slice(0, 120)}</div>}
                   <div style={{ fontSize: "0.75rem", color: "var(--gold)", marginTop: "0.2rem" }}>❤️ {p.likes_count} • {formatRelativeTime(p.created_at)}</div>
@@ -229,14 +248,18 @@ export default function ActivityHistoryView({
           <div className="card">
             <h3 style={{ marginTop: 0 }}>Stories ({myContent.stories.length}) & Games ({myContent.games.length})</h3>
             {myContent.games.map((g) => (
-              <div key={g.game_id} style={{ padding: "0.5rem 0", borderBottom: "1px solid var(--border-subtle)", display: "flex", justifyContent: "space-between" }}>
+              <div key={g.game_id} style={{ padding: "0.5rem 0", borderBottom: "1px solid var(--border-subtle)", display: "flex", justifyContent: "space-between", gap: "0.4rem", alignItems: "center" }}>
                 <span><strong>{g.title}</strong> ({g.status})</span>
-                <button className="btn" onClick={() => onOpenGames?.()}>Open</button>
+                <div style={{ display: "flex", gap: "0.35rem" }}>
+                  <button className="btn" onClick={() => onOpenGames?.(g.game_id)}>Open</button>
+                  <button className="btn" onClick={() => handleDeleteContent("game", g.game_id)}>Delete</button>
+                </div>
               </div>
             ))}
             {myContent.stories.map((s) => (
-              <div key={s.story_id} style={{ padding: "0.5rem 0", borderBottom: "1px solid var(--border-subtle)" }}>
-                <strong>{s.caption || s.media_type}</strong> — {s.view_count} views • {formatRelativeTime(s.created_at)}
+              <div key={s.story_id} style={{ padding: "0.5rem 0", borderBottom: "1px solid var(--border-subtle)", display: "flex", justifyContent: "space-between", gap: "0.4rem", alignItems: "center" }}>
+                <span><strong>{s.caption || s.media_type}</strong> — {s.view_count} views • {formatRelativeTime(s.created_at)}</span>
+                <button className="btn" onClick={() => handleDeleteContent("story", s.story_id)}>Delete</button>
               </div>
             ))}
             {myContent.games.length === 0 && myContent.stories.length === 0 && (

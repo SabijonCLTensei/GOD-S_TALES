@@ -192,7 +192,7 @@ fun LoginOrRegisterScreen(repo: UniverseRepository) {
 @Composable
 fun UniverseHomeScaffold(repo: UniverseRepository) {
     val scope = rememberCoroutineScope()
-    // 0: Heavenly, 1: Worlds, 2: Arcade, 3: Social, 4: Domain, 5: DP Ledger, 6: Admin, 7: Settings
+    // 0: Heavenly, 1: Worlds, 2: Arcade, 3: Social, 4: Domain, 5: DP Ledger, 6: Admin, 7: Settings, 8: Activity History
     var tabIndex by remember { mutableIntStateOf(0) }
     var heavenlySubMode by remember { mutableStateOf("FEED") }
     var statusMessage by remember { mutableStateOf<String?>(null) }
@@ -201,6 +201,8 @@ fun UniverseHomeScaffold(repo: UniverseRepository) {
     var showNotifications by remember { mutableStateOf(false) }
     var showOverflow by remember { mutableStateOf(false) }
     var profileGodId by remember { mutableStateOf<String?>(null) }
+    var deepLinkGameId by remember { mutableStateOf<String?>(null) }
+    var deepLinkPostId by remember { mutableStateOf<String?>(null) }
     var activeLiveSession by remember { mutableStateOf<Map<String, Any>?>(null) }
 
     // Full-screen edge-to-edge Live Room (checked before me ?: return so it never drops/crashes)
@@ -330,6 +332,11 @@ fun UniverseHomeScaffold(repo: UniverseRepository) {
                                         )
                                     }
                                     DropdownMenuItem(
+                                        text = { Text("Activity History & Analytics") },
+                                        leadingIcon = { Icon(Icons.Default.History, null, tint = TuxColors.AccentCyan) },
+                                        onClick = { showOverflow = false; tabIndex = 8 }
+                                    )
+                                    DropdownMenuItem(
                                         text = { Text("Appearance Settings") },
                                         leadingIcon = { Icon(Icons.Default.Settings, null) },
                                         onClick = { showOverflow = false; tabIndex = 7 }
@@ -413,7 +420,7 @@ fun UniverseHomeScaffold(repo: UniverseRepository) {
                     onNotify = { statusMessage = it }
                 )
                 1 -> WorldsEnhancedScreen(repo) { statusMessage = it }
-                2 -> GameArcadeScreen(repo) { statusMessage = it }
+                2 -> GameArcadeScreen(repo, initialGameId = deepLinkGameId) { statusMessage = it }
                 3 -> SocialScreen(repo, onOpenGod = { profileGodId = it }) { statusMessage = it }
                 4 -> DomainTab(
                     repo = repo,
@@ -427,7 +434,21 @@ fun UniverseHomeScaffold(repo: UniverseRepository) {
                 )
                 5 -> DivinePowerTab(repo, onBack = { tabIndex = 4 }) { statusMessage = it }
                 6 -> if (me.isAdmin) AdminGovernanceScreen(repo) { statusMessage = it }
-                7 -> AdvancedSettingsTab(repo) { statusMessage = it }
+                7 -> AdvancedSettingsTab(repo, onOpenActivityHistory = { tabIndex = 8 }, onOpenPrivacy = { tabIndex = 4 }) { statusMessage = it }
+                8 -> ActivityHistoryScreen(
+                    onOpenGod = { gId -> profileGodId = gId },
+                    onOpenWorld = { wId ->
+                        scope.launch { repo.loadWorldLive(wId) }
+                        tabIndex = 1
+                    },
+                    onOpenArcade = { gameId ->
+                        deepLinkGameId = gameId
+                        tabIndex = 2
+                    },
+                    onOpenPost = { postId -> deepLinkPostId = postId },
+                    onClose = { tabIndex = 7 },
+                    onNotify = { statusMessage = it }
+                )
             }
 
             // Floating TUX Status Pill Toast
@@ -490,6 +511,14 @@ fun UniverseHomeScaffold(repo: UniverseRepository) {
         )
     }
 
+    deepLinkPostId?.let { pId ->
+        DeepLinkPostDialog(
+            postId = pId,
+            onDismiss = { deepLinkPostId = null },
+            onOpenGod = { gId -> deepLinkPostId = null; profileGodId = gId }
+        )
+    }
+
     profileGodId?.let { gId ->
         GodProfileDialog(
             repo = repo,
@@ -526,7 +555,14 @@ fun DomainTab(
     var coverUrl by remember(me.coverUrl) { mutableStateOf(me.coverUrl) }
     var auraTheme by remember(me.auraTheme) { mutableStateOf(me.auraTheme) }
     var profileVis by remember(me.profileVisibility) { mutableStateOf(me.profileVisibility) }
+    var videoVis by remember(me.videoVisibility) { mutableStateOf(me.videoVisibility) }
+    var likedVis by remember(me.likedVisibility) { mutableStateOf(me.likedVisibility) }
+    var echoVis by remember(me.echoVisibility) { mutableStateOf(me.echoVisibility) }
+    var followingVis by remember(me.followingVisibility) { mutableStateOf(me.followingVisibility) }
+    var commentVis by remember(me.commentVisibility) { mutableStateOf(me.commentVisibility) }
+    var activityVis by remember(me.activityVisibility) { mutableStateOf(me.activityVisibility) }
     var allowPm by remember(me.allowPmFrom) { mutableStateOf(me.allowPmFrom) }
+    var vaultFilter by remember { mutableStateOf("ALL") }
     var previewBookmark by remember { mutableStateOf<BookmarkItem?>(null) }
 
     Column(modifier = Modifier.fillMaxSize().background(TuxColors.BaseSurface)) {
@@ -595,21 +631,43 @@ fun DomainTab(
         ) {
             when (subTab) {
                 0 -> {
-                    if (repo.bookmarks.isEmpty()) {
-                        item { Text("Tap Save on any Feed post or Short to store it in your Vault.", color = TuxColors.TextTertiary) }
+                    item {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(listOf("ALL" to "All", "VIDEO" to "Videos", "IMAGE" to "Photos", "HEAVENLY_POST" to "Posts", "MEDIA" to "World Media", "TALE" to "Tales", "GAME" to "Games")) { (k, lbl) ->
+                                FilterChip(
+                                    selected = vaultFilter == k,
+                                    onClick = { vaultFilter = k },
+                                    label = { Text(lbl, fontSize = 11.sp) }
+                                )
+                            }
+                        }
+                    }
+                    val shownBookmarks = repo.bookmarks.filter { bm ->
+                        when (vaultFilter) {
+                            "ALL" -> true
+                            "VIDEO", "IMAGE" -> bm.mediaType.equals(vaultFilter, ignoreCase = true)
+                            else -> bm.targetType.equals(vaultFilter, ignoreCase = true)
+                        }
+                    }
+                    if (shownBookmarks.isEmpty()) {
+                        item {
+                            Text(
+                                if (repo.bookmarks.isEmpty()) "Tap Save on any Feed post or Short to store it in your Vault."
+                                else "No saved items match this filter.",
+                                color = TuxColors.TextTertiary
+                            )
+                        }
                     } else {
-                        items(repo.bookmarks) { bm ->
+                        items(shownBookmarks, key = { it.bookmarkId.ifBlank { "${it.targetType}:${it.targetId}" } }) { bm ->
+                            val isVideo = !bm.isUnavailable && bm.mediaType.equals("VIDEO", ignoreCase = true) && bm.mediaUrl.isNotBlank()
                             TuxCard(
                                 modifier = Modifier.fillMaxWidth(),
                                 onClick = {
-                                    when (bm.targetType) {
-                                        "GAME" -> onOpenArcade()
-                                        "TALE" -> {
-                                            val wId = repo.fypTales.find { it.taleId == bm.targetId }?.worldId
-                                            if (wId != null) onOpenWorld(wId) else previewBookmark = bm
-                                        }
-                                        "MEDIA" -> {
-                                            val wId = repo.fypMedia.find { it.mediaId == bm.targetId }?.worldId
+                                    when {
+                                        bm.isUnavailable -> previewBookmark = bm
+                                        bm.targetType == "GAME" -> onOpenArcade()
+                                        bm.targetType == "TALE" -> {
+                                            val wId = bm.worldId ?: repo.fypTales.find { it.taleId == bm.targetId }?.worldId
                                             if (wId != null) onOpenWorld(wId) else previewBookmark = bm
                                         }
                                         else -> previewBookmark = bm
@@ -618,14 +676,38 @@ fun DomainTab(
                             ) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
-                                        TuxBadge(text = bm.targetType, textColor = TuxColors.AccentGold, containerColor = TuxColors.AccentGoldDim)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            TuxBadge(
+                                                text = bm.mediaType.ifBlank { bm.targetType },
+                                                textColor = if (isVideo) TuxColors.AccentCyan else TuxColors.AccentGold,
+                                                containerColor = if (isVideo) TuxColors.AccentCyanDim else TuxColors.AccentGoldDim
+                                            )
+                                            if (bm.isUnavailable) {
+                                                TuxBadge(text = "Unavailable", textColor = TuxColors.WarningCoral, containerColor = TuxColors.FillSubtle)
+                                            }
+                                        }
                                         Spacer(Modifier.height(4.dp))
                                         Text(bm.title, fontWeight = FontWeight.SemiBold, color = TuxColors.TextPrimary)
-                                        Text(bm.subtitle, style = MaterialTheme.typography.labelSmall, color = TuxColors.TextTertiary)
+                                        Text(
+                                            buildString {
+                                                if (bm.authorGodname.isNotBlank()) append("@${bm.authorGodname}")
+                                                else append(bm.subtitle)
+                                                if (bm.worldName.isNotBlank()) append(" • ${bm.worldName}")
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TuxColors.TextTertiary
+                                        )
                                     }
-                                    TextButton(onClick = {
-                                        scope.launch { onNotify(repo.toggleBookmark(bm.targetType, bm.targetId, bm.title, bm.subtitle)) }
-                                    }) { Text("Remove", color = TuxColors.AccentCrimson) }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (isVideo) {
+                                            IconButton(onClick = { previewBookmark = bm }) {
+                                                Icon(Icons.Default.PlayArrow, contentDescription = "Watch video", tint = TuxColors.AccentGold)
+                                            }
+                                        }
+                                        TextButton(onClick = {
+                                            scope.launch { onNotify(repo.toggleBookmark(bm.targetType, bm.targetId, bm.title, bm.subtitle)) }
+                                        }) { Text("Remove", color = TuxColors.AccentCrimson) }
+                                    }
                                 }
                             }
                         }
@@ -702,14 +784,63 @@ fun DomainTab(
                                     selectedKey = allowPm,
                                     onSelect = { allowPm = it }
                                 )
+                                Text("Profile Visibility", style = MaterialTheme.typography.labelSmall, color = TuxColors.TextSecondary)
+                                TuxSegmentedPillRow(
+                                    options = listOf("PUBLIC" to "Public", "NEIGHBORS" to "Neighbors", "PRIVATE" to "Private"),
+                                    selectedKey = profileVis,
+                                    onSelect = { profileVis = it }
+                                )
+                                Text("Videos Visibility", style = MaterialTheme.typography.labelSmall, color = TuxColors.TextSecondary)
+                                TuxSegmentedPillRow(
+                                    options = listOf("PUBLIC" to "Public", "NEIGHBORS" to "Followers", "PRIVATE" to "Private"),
+                                    selectedKey = videoVis,
+                                    onSelect = { videoVis = it }
+                                )
+                                Text("Liked Content Visibility (Default: Private)", style = MaterialTheme.typography.labelSmall, color = TuxColors.TextSecondary)
+                                TuxSegmentedPillRow(
+                                    options = listOf("PRIVATE" to "Private", "NEIGHBORS" to "Followers", "PUBLIC" to "Public"),
+                                    selectedKey = likedVis,
+                                    onSelect = { likedVis = it }
+                                )
+                                Text("Echoes / Reposts Visibility", style = MaterialTheme.typography.labelSmall, color = TuxColors.TextSecondary)
+                                TuxSegmentedPillRow(
+                                    options = listOf("PUBLIC" to "Public", "NEIGHBORS" to "Followers", "PRIVATE" to "Private"),
+                                    selectedKey = echoVis,
+                                    onSelect = { echoVis = it }
+                                )
+                                Text("Following Visibility", style = MaterialTheme.typography.labelSmall, color = TuxColors.TextSecondary)
+                                TuxSegmentedPillRow(
+                                    options = listOf("PUBLIC" to "Public", "NEIGHBORS" to "Followers", "PRIVATE" to "Private"),
+                                    selectedKey = followingVis,
+                                    onSelect = { followingVis = it }
+                                )
+                                Text("Comments Visibility", style = MaterialTheme.typography.labelSmall, color = TuxColors.TextSecondary)
+                                TuxSegmentedPillRow(
+                                    options = listOf("PUBLIC" to "Public", "NEIGHBORS" to "Followers", "PRIVATE" to "Private"),
+                                    selectedKey = commentVis,
+                                    onSelect = { commentVis = it }
+                                )
+                                Text("Activity Visibility (Default: Private)", style = MaterialTheme.typography.labelSmall, color = TuxColors.TextSecondary)
+                                TuxSegmentedPillRow(
+                                    options = listOf("PRIVATE" to "Private", "NEIGHBORS" to "Followers", "PUBLIC" to "Public"),
+                                    selectedKey = activityVis,
+                                    onSelect = { activityVis = it }
+                                )
                                 Button(
                                     onClick = {
-                                        scope.launch { onNotify(repo.updateDomainProfile(editBio, avatarUrl, coverUrl, auraTheme, profileVis, allowPm)) }
+                                        scope.launch {
+                                            onNotify(
+                                                repo.updateDomainProfile(
+                                                    editBio, avatarUrl, coverUrl, auraTheme, profileVis, allowPm,
+                                                    videoVis, likedVis, echoVis, followingVis, commentVis, activityVis
+                                                )
+                                            )
+                                        }
                                     },
                                     shape = RoundedCornerShape(TuxRadius.pill),
                                     colors = ButtonDefaults.buttonColors(containerColor = TuxColors.AccentGold, contentColor = TuxColors.CanvasBlack),
                                     modifier = Modifier.fillMaxWidth().height(TuxSpacing.ButtonHeight)
-                                ) { Text("Save Profile Settings", fontWeight = FontWeight.Bold) }
+                                ) { Text("Save Profile & Privacy", fontWeight = FontWeight.Bold) }
                             }
                         }
                     }
@@ -719,13 +850,20 @@ fun DomainTab(
     }
 
     previewBookmark?.let { bm ->
-        val post = repo.heavenlyPosts.find { it.postId == bm.targetId }
-        AlertDialog(
-            onDismissRequest = { previewBookmark = null },
-            containerColor = TuxColors.ElevatedCard,
-            title = { Text(bm.title) },
-            text = { Text(post?.body ?: bm.subtitle, color = TuxColors.TextHigh) },
-            confirmButton = { TextButton(onClick = { previewBookmark = null }) { Text("Close") } }
+        SavedBookmarkPlayerDialog(
+            bookmark = bm,
+            repo = repo,
+            onDismiss = { previewBookmark = null },
+            onOpenWorld = { wId ->
+                previewBookmark = null
+                onOpenWorld(wId)
+            },
+            onRemove = {
+                scope.launch {
+                    onNotify(repo.toggleBookmark(bm.targetType, bm.targetId, bm.title, bm.subtitle))
+                    previewBookmark = null
+                }
+            }
         )
     }
 }
@@ -953,6 +1091,7 @@ fun GodProfileDialog(
 ) {
     val scope = rememberCoroutineScope()
     var profile by remember { mutableStateOf<GodProfileResponse?>(null) }
+    var profileTab by remember { mutableStateOf("OVERVIEW") }
     var pmText by remember { mutableStateOf("") }
 
     LaunchedEffect(godId) {
@@ -1078,17 +1217,73 @@ fun GodProfileDialog(
                         }
                     }
 
-                    if (data.worlds.isNotEmpty()) {
-                        item { Text("Public Worlds", fontWeight = FontWeight.Bold, color = TuxColors.AccentCyan) }
-                        items(data.worlds) { w ->
-                            Text("• ${w.name}", color = TuxColors.AccentCyan, modifier = Modifier.clickable { onOpenWorld(w.id) })
+                    item {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(listOf(
+                                "OVERVIEW" to "Overview",
+                                "VIDEOS" to "Videos (${data.videos.size})",
+                                "ECHOES" to "Echoes (${data.echoes.size})",
+                                "LIKED" to "Liked (${data.likedPosts.size})",
+                                "COMMENTS" to "Comments (${data.publicComments.size})",
+                                "GAMES" to "Games (${data.games.size})"
+                            )) { (k, lbl) ->
+                                FilterChip(selected = profileTab == k, onClick = { profileTab = k }, label = { Text(lbl, fontSize = 11.sp) })
+                            }
                         }
                     }
 
-                    if (data.heavenlyPosts.isNotEmpty()) {
-                        item { Text("Recent Dispatches", fontWeight = FontWeight.Bold, color = TuxColors.AccentGold) }
-                        items(data.heavenlyPosts.take(5)) { hp ->
-                            Text("• ${hp.title.ifBlank { hp.body.take(60) }} (❤️ ${hp.likesCount})", style = MaterialTheme.typography.bodySmall, color = TuxColors.TextHigh)
+                    when (profileTab) {
+                        "OVERVIEW" -> {
+                            if (data.worlds.isNotEmpty()) {
+                                item { Text("Public Worlds", fontWeight = FontWeight.Bold, color = TuxColors.AccentCyan) }
+                                items(data.worlds) { w ->
+                                    Text("• ${w.name}", color = TuxColors.AccentCyan, modifier = Modifier.clickable { onOpenWorld(w.id) })
+                                }
+                            }
+                            if (data.heavenlyPosts.isNotEmpty()) {
+                                item { Text("Recent Dispatches", fontWeight = FontWeight.Bold, color = TuxColors.AccentGold) }
+                                items(data.heavenlyPosts.take(5)) { hp ->
+                                    Text("• ${hp.title.ifBlank { hp.body.take(60) }} (❤️ ${hp.likesCount})", style = MaterialTheme.typography.bodySmall, color = TuxColors.TextHigh)
+                                }
+                            }
+                        }
+                        "VIDEOS" -> {
+                            if (data.videos.isEmpty()) item { Text("No public videos yet.", color = TuxColors.TextTertiary) }
+                            items(data.videos) { v ->
+                                Text("🎬 ${v.title.ifBlank { "Video" }} • ❤️ ${v.likesCount}", style = MaterialTheme.typography.bodySmall, color = TuxColors.TextHigh)
+                            }
+                        }
+                        "ECHOES" -> {
+                            if (data.echoes.isEmpty()) item { Text("No echoed posts visible.", color = TuxColors.TextTertiary) }
+                            items(data.echoes) { e ->
+                                Text("🔁 ${e.title.ifBlank { e.body.take(60) }}", style = MaterialTheme.typography.bodySmall, color = TuxColors.TextHigh)
+                            }
+                        }
+                        "LIKED" -> {
+                            if (data.likedPosts.isEmpty()) {
+                                item {
+                                    Text(
+                                        if (data.privacy["liked_visibility"] == "PRIVATE" && !data.relationship.isSelf) "Liked content is private."
+                                        else "No liked content to display.",
+                                        color = TuxColors.TextTertiary
+                                    )
+                                }
+                            }
+                            items(data.likedPosts) { lp ->
+                                Text("❤️ ${lp.title.ifBlank { lp.postType }}", style = MaterialTheme.typography.bodySmall, color = TuxColors.TextHigh)
+                            }
+                        }
+                        "COMMENTS" -> {
+                            if (data.publicComments.isEmpty()) item { Text("No public comments visible.", color = TuxColors.TextTertiary) }
+                            items(data.publicComments) { cm ->
+                                Text("💬 ${cm.body}", style = MaterialTheme.typography.bodySmall, color = TuxColors.TextHigh)
+                            }
+                        }
+                        "GAMES" -> {
+                            if (data.games.isEmpty()) item { Text("No published Arcade games yet.", color = TuxColors.TextTertiary) }
+                            items(data.games) { gm ->
+                                Text("🎮 ${gm.title} (+${gm.dpRewardPerWin.toInt()} DP)", style = MaterialTheme.typography.bodySmall, color = TuxColors.AccentGold)
+                            }
                         }
                     }
 
@@ -1140,7 +1335,12 @@ fun GodProfileDialog(
 }
 
 @Composable
-fun AdvancedSettingsTab(repo: UniverseRepository, onNotify: (String) -> Unit) {
+fun AdvancedSettingsTab(
+    repo: UniverseRepository,
+    onOpenActivityHistory: () -> Unit = {},
+    onOpenPrivacy: () -> Unit = {},
+    onNotify: (String) -> Unit
+) {
     val scope = rememberCoroutineScope()
     var showUpdateDialog by remember { mutableStateOf(false) }
     var latestVersionTag by remember { mutableStateOf("v2.1.0") }
@@ -1164,8 +1364,35 @@ fun AdvancedSettingsTab(repo: UniverseRepository, onNotify: (String) -> Unit) {
         verticalArrangement = Arrangement.spacedBy(TuxSpacing.md)
     ) {
         item {
-            Text("Appearance & Controls", style = MaterialTheme.typography.displaySmall, color = TuxColors.TextPrimary)
-            Text("Typography scale, high contrast, motion, and release updates.", style = MaterialTheme.typography.bodySmall, color = TuxColors.TextSecondary)
+            Text("Settings & Controls", style = MaterialTheme.typography.displaySmall, color = TuxColors.TextPrimary)
+            Text("Account, Privacy, Activity History, Appearance & Release Updates.", style = MaterialTheme.typography.bodySmall, color = TuxColors.TextSecondary)
+        }
+
+        item {
+            TuxCard(modifier = Modifier.fillMaxWidth()) {
+                Text("Account, Privacy & Activity", style = MaterialTheme.typography.titleSmall, color = TuxColors.AccentGold)
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = onOpenActivityHistory,
+                        shape = RoundedCornerShape(TuxRadius.pill),
+                        colors = ButtonDefaults.buttonColors(containerColor = TuxColors.AccentGold, contentColor = TuxColors.CanvasBlack),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Activity History", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                    OutlinedButton(
+                        onClick = onOpenPrivacy,
+                        shape = RoundedCornerShape(TuxRadius.pill),
+                        border = BorderStroke(1.dp, TuxColors.BorderControl),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Privacy Settings", fontSize = 12.sp)
+                    }
+                }
+            }
         }
 
         item {
@@ -1488,6 +1715,7 @@ fun TikTokFeedForRepo(
     onGift10x: (ShortTaleItem) -> Unit = {},
     onOpenWorld: (String) -> Unit = {}
 ) {
+    val scope = rememberCoroutineScope()
     val items = repo.worlds.flatMap { world ->
         world.tales.map { tale ->
             ShortTaleItem(
@@ -1504,8 +1732,260 @@ fun TikTokFeedForRepo(
 
     TikTokFeedScreen(
         items = items,
-        onLikeToggle = {},
+        onLikeToggle = { taleId ->
+            val worldId = repo.worlds.firstOrNull { w -> w.tales.any { it.taleId == taleId } }?.id
+            if (worldId != null) {
+                scope.launch { repo.likeTale(worldId, taleId) }
+            }
+        },
         onGift10x = onGift10x,
         onOpenWorld = onOpenWorld
+    )
+}
+
+@Composable
+fun SavedBookmarkPlayerDialog(
+    bookmark: BookmarkItem,
+    repo: UniverseRepository,
+    onDismiss: () -> Unit,
+    onOpenWorld: (String) -> Unit,
+    onRemove: () -> Unit
+) {
+    var resolvedType by remember(bookmark.bookmarkId, bookmark.targetId) { mutableStateOf(bookmark.mediaType) }
+    var resolvedUrl by remember(bookmark.bookmarkId, bookmark.targetId) { mutableStateOf(bookmark.mediaUrl) }
+    var resolvedBody by remember(bookmark.bookmarkId, bookmark.targetId) { mutableStateOf(bookmark.body) }
+    var resolvedAuthor by remember(bookmark.bookmarkId, bookmark.targetId) { mutableStateOf(bookmark.authorGodname) }
+    var unavailable by remember(bookmark.bookmarkId, bookmark.targetId) { mutableStateOf(bookmark.isUnavailable) }
+    var unavailableMsg by remember(bookmark.bookmarkId, bookmark.targetId) { mutableStateOf(bookmark.unavailableReason) }
+    var isFullscreen by remember { mutableStateOf(false) }
+
+    // Fallback lookup against repo cache or single-post endpoint if backend did not enrich mediaUrl yet
+    LaunchedEffect(bookmark.targetId, bookmark.targetType) {
+        if (resolvedUrl.isNotBlank() || unavailable) return@LaunchedEffect
+        when (bookmark.targetType) {
+            "HEAVENLY_POST" -> {
+                val cached = repo.heavenlyPosts.find { it.postId == bookmark.targetId }
+                if (cached != null) {
+                    resolvedType = cached.postType
+                    resolvedUrl = cached.mediaUrl
+                    if (resolvedBody.isBlank()) resolvedBody = cached.body
+                    if (resolvedAuthor.isBlank()) resolvedAuthor = cached.authorGodname
+                } else {
+                    runCatching { ApiClient.service.getHeavenlyPost(bookmark.targetId) }
+                        .onSuccess { res ->
+                            val p = res.post
+                            if (p != null) {
+                                resolvedType = p.postType
+                                resolvedUrl = p.mediaUrl
+                                resolvedBody = p.body
+                                resolvedAuthor = p.authorGodname
+                            } else {
+                                unavailable = true
+                                unavailableMsg = "This saved post has been deleted."
+                            }
+                        }
+                        .onFailure {
+                            unavailable = true
+                            unavailableMsg = "This saved post is unavailable or private."
+                        }
+                }
+            }
+            "MEDIA" -> {
+                val cached = repo.fypMedia.find { it.mediaId == bookmark.targetId }
+                if (cached != null) {
+                    resolvedType = cached.mediaType
+                    resolvedUrl = cached.fileUrl
+                    if (resolvedBody.isBlank()) resolvedBody = cached.description
+                    if (resolvedAuthor.isBlank()) resolvedAuthor = cached.uploaderLabel
+                }
+            }
+        }
+    }
+
+    val isVideo = !unavailable && resolvedType.equals("VIDEO", ignoreCase = true) && resolvedUrl.isNotBlank()
+    val isImage = !unavailable && resolvedType.equals("IMAGE", ignoreCase = true) && resolvedUrl.isNotBlank()
+
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(
+            usePlatformDefaultWidth = !isFullscreen,
+            decorFitsSystemWindows = !isFullscreen
+        )
+    ) {
+        if (isFullscreen && isVideo) {
+            Box(Modifier.fillMaxSize().background(Color.Black)) {
+                ExoVideoPlayer(
+                    url = resolvedUrl,
+                    title = bookmark.title,
+                    autoPlay = true,
+                    useController = true,
+                    preserveAspectRatio = false,
+                    modifier = Modifier.fillMaxSize()
+                )
+                IconButton(
+                    onClick = { isFullscreen = false },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .statusBarsPadding()
+                        .padding(12.dp)
+                        .background(Color.Black.copy(alpha = 0.65f), CircleShape)
+                ) {
+                    Icon(Icons.Default.FullscreenExit, contentDescription = "Exit fullscreen", tint = Color.White)
+                }
+            }
+        } else {
+            Surface(
+                color = TuxColors.ElevatedCard,
+                shape = RoundedCornerShape(TuxRadius.lg),
+                modifier = Modifier.fillMaxWidth().padding(12.dp)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            TuxBadge(text = resolvedType.ifBlank { bookmark.targetType }, textColor = TuxColors.AccentCyan, containerColor = TuxColors.AccentCyanDim)
+                            if (resolvedAuthor.isNotBlank()) {
+                                Text("@$resolvedAuthor", style = MaterialTheme.typography.labelSmall, color = TuxColors.AccentGold)
+                            }
+                        }
+                        Row {
+                            if (isVideo) {
+                                IconButton(onClick = { isFullscreen = true }) {
+                                    Icon(Icons.Default.Fullscreen, contentDescription = "Fullscreen", tint = TuxColors.AccentGold)
+                                }
+                            }
+                            IconButton(onClick = onDismiss) {
+                                Icon(Icons.Default.Close, contentDescription = "Close", tint = TuxColors.TextPrimary)
+                            }
+                        }
+                    }
+
+                    Text(bookmark.title, style = MaterialTheme.typography.titleMedium, color = TuxColors.TextPrimary)
+                    if (bookmark.worldName.isNotBlank()) {
+                        Text("World: ${bookmark.worldName}", style = MaterialTheme.typography.labelSmall, color = TuxColors.TextTertiary)
+                    }
+
+                    when {
+                        unavailable -> {
+                            Text(
+                                unavailableMsg.ifBlank { "This saved content has been deleted or made private." },
+                                color = TuxColors.WarningCoral,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                        isVideo -> {
+                            ExoVideoPlayer(
+                                url = resolvedUrl,
+                                title = bookmark.title,
+                                autoPlay = true,
+                                useController = true,
+                                preserveAspectRatio = true,
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 220.dp, max = 380.dp)
+                            )
+                        }
+                        isImage -> {
+                            AsyncImage(
+                                model = ApiClient.resolveMediaUrl(resolvedUrl),
+                                contentDescription = bookmark.title,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp).clip(RoundedCornerShape(TuxRadius.md)).background(Color.Black)
+                            )
+                        }
+                    }
+
+                    if (!unavailable && resolvedBody.isNotBlank()) {
+                        Text(resolvedBody, style = MaterialTheme.typography.bodySmall, color = TuxColors.TextHigh)
+                    }
+
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        if (!bookmark.worldId.isNullOrBlank()) {
+                            TextButton(onClick = { onOpenWorld(bookmark.worldId) }) {
+                                Text("Open World", color = TuxColors.AccentCyan)
+                            }
+                        } else {
+                            Spacer(Modifier.width(1.dp))
+                        }
+                        TextButton(onClick = onRemove) {
+                            Text("Remove Saved", color = TuxColors.AccentCrimson)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun DeepLinkPostDialog(
+    postId: String,
+    onDismiss: () -> Unit,
+    onOpenGod: (String) -> Unit
+) {
+    var loading by remember(postId) { mutableStateOf(true) }
+    var error by remember(postId) { mutableStateOf<String?>(null) }
+    var postData by remember(postId) { mutableStateOf<com.godstales.app.model.SinglePostResponse?>(null) }
+
+    LaunchedEffect(postId) {
+        loading = true
+        error = null
+        runCatching { ApiClient.service.getHeavenlyPost(postId) }
+            .onSuccess { postData = it }
+            .onFailure { error = it.message ?: "Post unavailable, deleted, or private." }
+        loading = false
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = TuxColors.ElevatedCard,
+        title = { Text(postData?.post?.title?.ifBlank { "Heavenly Post" } ?: "Post Destination") },
+        text = {
+            when {
+                loading -> Text("Loading post…", color = TuxColors.TextSecondary)
+                error != null -> Text(error ?: "Unavailable", color = TuxColors.WarningCoral)
+                postData?.post != null -> {
+                    val p = postData!!.post!!
+                    LazyColumn(modifier = Modifier.heightIn(max = 340.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item {
+                            Text(
+                                "@${p.authorGodname}",
+                                color = TuxColors.AccentCyan,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.clickable { onOpenGod(p.authorGodId) }
+                            )
+                            if (p.postType.equals("VIDEO", ignoreCase = true) && p.mediaUrl.isNotBlank()) {
+                                Spacer(Modifier.height(6.dp))
+                                ExoVideoPlayer(
+                                    url = p.mediaUrl,
+                                    title = p.title.ifBlank { "Video" },
+                                    autoPlay = true,
+                                    useController = true,
+                                    preserveAspectRatio = true,
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 200.dp, max = 320.dp)
+                                )
+                            } else if (p.postType.equals("IMAGE", ignoreCase = true) && p.mediaUrl.isNotBlank()) {
+                                Spacer(Modifier.height(6.dp))
+                                AsyncImage(
+                                    model = ApiClient.resolveMediaUrl(p.mediaUrl),
+                                    contentDescription = p.title,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxWidth().heightIn(max = 300.dp).clip(RoundedCornerShape(TuxRadius.md)).background(Color.Black)
+                                )
+                            }
+                            if (p.body.isNotBlank()) Text(p.body, style = MaterialTheme.typography.bodySmall, color = TuxColors.TextHigh)
+                            Text("❤️ ${p.likesCount} • ${p.postType}", style = MaterialTheme.typography.labelSmall, color = TuxColors.AccentGold)
+                        }
+                        if (postData!!.comments.isNotEmpty()) {
+                            item { Text("Comments (${postData!!.comments.size})", fontWeight = FontWeight.Bold, color = TuxColors.TextPrimary) }
+                            items(postData!!.comments) { cm ->
+                                Text("💬 ${cm.authorLabel}: ${cm.body}", style = MaterialTheme.typography.bodySmall, color = TuxColors.TextSecondary)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
     )
 }

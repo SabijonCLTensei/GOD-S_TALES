@@ -106,6 +106,7 @@ router.get("/dashboard", requireAuth, async (req, res) => {
       policies
     });
   } catch (err) {
+    console.error("[GET /api/domain/dashboard]", err);
     return res.status(500).json({ error: "Failed to load Domain dashboard." });
   }
 });

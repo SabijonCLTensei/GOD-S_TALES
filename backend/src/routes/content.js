@@ -1,5 +1,6 @@
 const express = require("express");
 const { pool, withTransaction } = require("../config/db");
+const { logActivity } = require("../config/activity");
 const { getPolicy } = require("../config/policy");
 const { requireAuth, optionalAuth } = require("../middleware/auth");
 
@@ -189,6 +190,16 @@ router.post("/:worldId/tales", requireAuth, async (req, res) => {
       );
 
       const dpEarned = await grantPostReward(client, req.god.god_id, "TEXT", `Published Tale: ${title.trim()}`);
+      await logActivity({
+        actorGodId: req.god.god_id,
+        category: "POST",
+        actionType: "TALE_PUBLISHED",
+        targetType: "WORLD",
+        targetId: worldId,
+        title: `Published Tale "${title.trim()}"`,
+        summary: (summary || "").slice(0, 180),
+        metadata: { tale_id: tale.tale_id, world_id: worldId }
+      }, client);
       return { tale, chapter, dpEarned, actor };
     });
 
@@ -366,6 +377,16 @@ router.post("/:worldId/tales/:taleId/like", requireAuth, async (req, res) => {
         return { already_liked: true, likes_count: tale.likes_count, dp_rewarded: 0 };
       }
       const upd = await client.query("UPDATE tale SET likes_count = likes_count + 1 WHERE tale_id = $1 RETURNING likes_count", [taleId]);
+      await logActivity({
+        actorGodId: req.god.god_id,
+        category: "LIKE",
+        actionType: "TALE_LIKED",
+        targetType: "WORLD",
+        targetId: req.params.worldId,
+        targetOwnerGodId: tale.author_god_id,
+        title: `Liked Tale "${tale.title}"`,
+        metadata: { tale_id: taleId, world_id: req.params.worldId }
+      }, client);
       let dpRewarded = 0;
       if (tale.author_god_id !== req.god.god_id) {
         const policy = await getPolicy("OD-04_POST_REWARD", client);
@@ -412,6 +433,16 @@ router.post("/:worldId/tales/:taleId/comments", requireAuth, async (req, res) =>
          VALUES ($1, $2, $3, $4) RETURNING *`,
         [taleId, actor.displayName, actor.avatarId, body.trim()]
       );
+      await logActivity({
+        actorGodId: req.god.god_id,
+        category: "COMMENT",
+        actionType: "TALE_COMMENTED",
+        targetType: "WORLD",
+        targetId: worldId,
+        title: "Commented on World Tale",
+        summary: body.trim().slice(0, 180),
+        metadata: { tale_id: taleId, comment_id: ins.rows[0].comment_id, world_id: worldId }
+      }, client);
       return ins.rows[0];
     });
     return res.status(201).json({ comment });

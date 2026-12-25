@@ -520,7 +520,7 @@ CREATE TABLE paas_game (
     slug VARCHAR(120) NOT NULL UNIQUE,
     description TEXT NOT NULL DEFAULT '',
     concept_id UUID NULL REFERENCES concept(concept_id) ON DELETE SET NULL,
-    runtime_type VARCHAR(24) NOT NULL DEFAULT 'SANDBOX_HTML' CHECK (runtime_type IN ('SANDBOX_HTML', 'EXTERNAL_URL', 'UPLOADED_HTML')),
+    runtime_type VARCHAR(24) NOT NULL DEFAULT 'SANDBOX_HTML' CHECK (runtime_type IN ('SANDBOX_HTML', 'EXTERNAL_URL', 'UPLOADED_HTML', 'WASM_WEB', 'UNITY_WEBGL', 'GODOT_HTML5')),
     app_url TEXT NOT NULL DEFAULT '',
     html_bundle TEXT NOT NULL DEFAULT '',
     dp_reward_per_win NUMERIC(10, 2) NOT NULL DEFAULT 5.00 CHECK (dp_reward_per_win >= 0),
@@ -688,4 +688,12 @@ CREATE TABLE IF NOT EXISTS paas_game_session (
 );
 
 CREATE INDEX IF NOT EXISTS idx_game_session_player ON paas_game_session(player_god_id, created_at DESC);
+
+-- 24. MESSENGER ENHANCEMENTS (REPLIES, EDITS, SOFT-DELETE, READ RECEIPTS, REACTIONS)
+ALTER TABLE private_message ADD COLUMN IF NOT EXISTS reply_to_pm_id UUID NULL REFERENCES private_message(pm_id) ON DELETE SET NULL;
+ALTER TABLE private_message ADD COLUMN IF NOT EXISTS edited_at TIMESTAMPTZ NULL;
+ALTER TABLE private_message ADD COLUMN IF NOT EXISTS read_at TIMESTAMPTZ NULL;
+ALTER TABLE private_message ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE private_message ADD COLUMN IF NOT EXISTS reactions JSONB NOT NULL DEFAULT '{}'::jsonb;
+CREATE INDEX IF NOT EXISTS idx_private_message_pair ON private_message(sender_god_id, recipient_god_id, created_at DESC);
 

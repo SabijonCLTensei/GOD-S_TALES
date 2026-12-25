@@ -165,12 +165,21 @@ describe("GOD'S TALES V3 Features — Video Upload, Direct Heavenly Posts, PaaS 
     assert.equal(approve.status, 200);
     assert.equal(approve.body.game.status, "APPROVED");
 
-    // Player wins and gets +7 DP
+    // Player wins with server-issued session nonce and gets +7 DP
     const beforeBal = Number((await loginAs("Nerissa Tide")).god.dp_balance);
+    const sess = await request(app)
+      .post(`/api/games/${gameId}/session`)
+      .set("Authorization", `Bearer ${nerissa.token}`);
+    assert.equal(sess.status, 201);
     const win = await request(app)
       .post(`/api/games/${gameId}/win`)
       .set("Authorization", `Bearer ${nerissa.token}`)
-      .send({ outcome: "WON", score: 120 });
+      .send({
+        outcome: "WON",
+        score: 120,
+        session_id: sess.body.session.session_id,
+        nonce: sess.body.session.nonce
+      });
     assert.equal(win.status, 201);
     assert.equal(win.body.dp_awarded, 7);
 

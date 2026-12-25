@@ -190,6 +190,18 @@ interface GodsTalesApi {
     @GET("games/history")
     suspend fun getGameHistory(@Query("limit") limit: Int = 30): GameHistoryResponse
 
+    @GET("games/leaderboards")
+    suspend fun getGameLeaderboards(
+        @Query("period") period: String = "all",
+        @Query("game_id") gameId: String? = null
+    ): GameLeaderboardsResponse
+
+    @DELETE("games/{gameId}")
+    suspend fun deleteGame(@Path("gameId") gameId: String): Map<String, @JvmSuppressWildcards Any>
+
+    @GET("heavenly/posts/{postId}")
+    suspend fun getHeavenlyPost(@Path("postId") postId: String): SinglePostResponse
+
     @POST("games/{gameId}/session")
     suspend fun startGameSession(@Path("gameId") gameId: String): GameSessionResponse
 
@@ -205,8 +217,13 @@ interface GodsTalesApi {
         @Query("page") page: Int = 1,
         @Query("limit") limit: Int = 25,
         @Query("category") category: String? = null,
-        @Query("q") q: String? = null
+        @Query("q") q: String? = null,
+        @Query("from") from: String? = null,
+        @Query("to") to: String? = null
     ): ActivityResponse
+
+    @GET("activity/content")
+    suspend fun getMyContentActivity(): ContentActivityResponse
 
     @GET("activity/live/mine")
     suspend fun getMyLiveActivity(
@@ -290,6 +307,9 @@ interface GodsTalesApi {
 
     @POST("stories/{storyId}/view")
     suspend fun viewStory(@Path("storyId") storyId: String): Map<String, @JvmSuppressWildcards Any>
+
+    @DELETE("stories/{storyId}")
+    suspend fun deleteStory(@Path("storyId") storyId: String): Map<String, @JvmSuppressWildcards Any>
 
     @POST("admin/dp/adjust")
     suspend fun adjustDp(@Body body: Map<String, @JvmSuppressWildcards Any>): Map<String, @JvmSuppressWildcards Any>

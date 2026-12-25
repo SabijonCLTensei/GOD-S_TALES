@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Film, Volume2, VolumeX, Play, Pause } from "lucide-react";
+import { Film, Volume2, VolumeX, Play, RotateCcw, AlertCircle } from "lucide-react";
 import { resolveMediaUrl } from "../api";
 import { extractYouTubeEmbedUrl, getConceptGradient } from "../utils/cosmicArt";
 
@@ -15,6 +15,9 @@ export default function VideoPlayer({
 }) {
   const videoRef = useRef(null);
   const [paused, setPaused] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState(null);
+  const [retryKey, setRetryKey] = useState(0);
 
   const resolvedUrl = resolveMediaUrl(url);
   const ytEmbed = extractYouTubeEmbedUrl(resolvedUrl);
@@ -24,6 +27,11 @@ export default function VideoPlayer({
     !resolvedUrl.startsWith("cosmic-reel://") &&
     !resolvedUrl.startsWith("lore://")
   );
+
+  useEffect(() => {
+    setErrorMsg(null);
+    setLoading(isPlayableFile);
+  }, [resolvedUrl, retryKey, isPlayableFile]);
 
   useEffect(() => {
     if (variant !== "short" || !videoRef.current) return;
@@ -93,10 +101,47 @@ export default function VideoPlayer({
     );
   }
 
+  if (errorMsg) {
+    return (
+      <div
+        className="card"
+        style={{
+          background: "#090b14",
+          borderColor: "rgba(251,113,133,0.45)",
+          textAlign: "center",
+          padding: variant === "theater" ? "2.5rem 1.5rem" : "1.2rem",
+          marginBottom: 0,
+          width: "100%",
+          height: variant === "theater" ? "100%" : undefined,
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: "0.5rem"
+        }}
+      >
+        <AlertCircle size={30} color="var(--rose)" />
+        <div style={{ fontWeight: 700, color: "#fff" }}>Unable to play video</div>
+        <div style={{ fontSize: "0.82rem", color: "var(--text-muted)", maxWidth: 380 }}>{errorMsg}</div>
+        <button
+          type="button"
+          className="btn btn-primary"
+          onClick={() => {
+            setErrorMsg(null);
+            setRetryKey((k) => k + 1);
+          }}
+        >
+          <RotateCcw size={14} /> Retry Playback
+        </button>
+      </div>
+    );
+  }
+
   if (variant === "short") {
     return (
       <div className="short-video-wrapper" onClick={togglePlay}>
         <video
+          key={retryKey}
           ref={videoRef}
           src={resolvedUrl}
           playsInline
@@ -104,8 +149,18 @@ export default function VideoPlayer({
           muted={muted}
           preload="metadata"
           className="short-video-el"
+          onLoadStart={() => setLoading(true)}
+          onCanPlay={() => setLoading(false)}
+          onPlaying={() => { setLoading(false); setPaused(false); }}
+          onWaiting={() => setLoading(true)}
+          onError={() => { setLoading(false); setErrorMsg("This video file is unavailable, unsupported, or could not be streamed."); }}
         />
-        {paused && (
+        {loading && (
+          <div className="short-play-indicator" style={{ pointerEvents: "none" }}>
+            <span style={{ fontSize: "0.78rem", color: "#fff" }}>Loading…</span>
+          </div>
+        )}
+        {!loading && paused && (
           <div className="short-play-indicator">
             <Play size={30} color="#fff" />
           </div>
@@ -125,21 +180,35 @@ export default function VideoPlayer({
   }
 
   return (
-    <video
-      controls
-      playsInline
-      preload="metadata"
-      autoPlay={variant === "theater"}
-      src={resolvedUrl}
-      style={{
-        width: "100%",
-        maxHeight: variant === "feed" ? "75vh" : "100%",
-        height: variant === "theater" ? "100%" : "auto",
-        objectFit: "contain",
-        borderRadius: 12,
-        background: "#000",
-        display: "block"
-      }}
-    />
+    <div style={{ position: "relative", width: "100%", height: variant === "theater" ? "100%" : "auto", background: "#000", borderRadius: 12, overflow: "hidden" }}>
+      <video
+        key={retryKey}
+        ref={videoRef}
+        controls
+        playsInline
+        preload="metadata"
+        autoPlay={variant === "theater"}
+        src={resolvedUrl}
+        onLoadStart={() => setLoading(true)}
+        onCanPlay={() => setLoading(false)}
+        onPlaying={() => setLoading(false)}
+        onWaiting={() => setLoading(true)}
+        onError={() => { setLoading(false); setErrorMsg("This video file is unavailable, unsupported, or could not be streamed."); }}
+        style={{
+          width: "100%",
+          maxHeight: variant === "feed" ? "75vh" : "100%",
+          height: variant === "theater" ? "100%" : "auto",
+          objectFit: "contain",
+          borderRadius: 12,
+          background: "#000",
+          display: "block"
+        }}
+      />
+      {loading && (
+        <div style={{ position: "absolute", top: 10, right: 10, background: "rgba(0,0,0,0.68)", color: "#fff", padding: "0.2rem 0.55rem", borderRadius: 999, fontSize: "0.74rem", pointerEvents: "none" }}>
+          Buffering…
+        </div>
+      )}
+    </div>
   );
 }

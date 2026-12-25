@@ -1,5 +1,6 @@
 const express = require("express");
 const { pool } = require("../config/db");
+const { logActivity } = require("../config/activity");
 const { requireAuth, optionalAuth } = require("../middleware/auth");
 
 const router = express.Router();
@@ -89,6 +90,17 @@ router.post("/", requireAuth, async (req, res) => {
       ]
     );
 
+    await logActivity({
+      actorGodId: req.god.god_id,
+      category: "POST",
+      actionType: "STORY_CREATED",
+      targetType: "STORY",
+      targetId: ins.rows[0].story_id,
+      targetOwnerGodId: req.god.god_id,
+      title: `Published 24h ${type} Story`,
+      summary: String(caption || "").trim().slice(0, 180)
+    });
+
     return res.status(201).json({ message: "Story posted (live for 24 hours)!", story: ins.rows[0] });
   } catch (err) {
     return res.status(500).json({ error: "Failed to post story." });
@@ -123,6 +135,14 @@ router.delete("/:storyId", requireAuth, async (req, res) => {
       [req.params.storyId, req.god.god_id, Boolean(req.god.is_admin)]
     );
     if (del.rows.length === 0) return res.status(404).json({ error: "Story not found or unauthorized." });
+    await logActivity({
+      actorGodId: req.god.god_id,
+      category: "POST",
+      actionType: "STORY_DELETED",
+      targetType: "STORY",
+      targetId: req.params.storyId,
+      title: "Deleted 24h Story"
+    });
     return res.json({ message: "Story deleted." });
   } catch (err) {
     return res.status(500).json({ error: "Failed to delete story." });

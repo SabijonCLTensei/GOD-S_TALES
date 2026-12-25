@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   Crown, Globe, Sparkles, Users, Coins, Compass, Shield, LogOut, Gamepad2, History
 } from "lucide-react";
-import { api, getToken, setToken } from "./api";
+import { api, getToken, setToken, resolveMediaUrl } from "./api";
 import AuthView from "./components/AuthView";
 import TopUtilityBar from "./components/TopUtilityBar";
 import GodProfileModal from "./components/GodProfileModal";
@@ -18,6 +18,7 @@ import ActivityHistoryView from "./components/ActivityHistoryView";
 import YouTubeMusicPlayer from "./components/YouTubeMusicPlayer";
 import LiveStreamModal from "./components/LiveStreamModal";
 import InstagramView from "./components/InstagramView";
+import VideoPlayer from "./components/VideoPlayer";
 import DemoSandbox from "./DemoSandbox";
 
 const VALID_TABS = new Set(["DOMAIN", "HEAVENLY", "WORLDS", "GAMES", "ACTIVITY", "SOCIAL", "CONCEPTS", "DP", "ADMIN"]);
@@ -25,16 +26,19 @@ const VALID_TABS = new Set(["DOMAIN", "HEAVENLY", "WORLDS", "GAMES", "ACTIVITY",
 function parseHashRoute() {
   try {
     const raw = (window.location.hash || "").replace(/^#/, "");
-    if (!raw) return { tab: "HEAVENLY", worldId: null };
+    if (!raw) return { tab: "HEAVENLY", worldId: null, gameId: null, postId: null, commentId: null, godId: null };
     const params = new URLSearchParams(raw);
     const tab = (params.get("tab") || "HEAVENLY").toUpperCase();
-    const worldId = params.get("world") || null;
     return {
       tab: VALID_TABS.has(tab) ? tab : "HEAVENLY",
-      worldId
+      worldId: params.get("world") || null,
+      gameId: params.get("game") || null,
+      postId: params.get("post") || null,
+      commentId: params.get("comment") || null,
+      godId: params.get("god") || null
     };
   } catch {
-    return { tab: "HEAVENLY", worldId: null };
+    return { tab: "HEAVENLY", worldId: null, gameId: null, postId: null, commentId: null, godId: null };
   }
 }
 
@@ -44,7 +48,12 @@ export default function App() {
   const [activeTab, setActiveTab] = useState(initialRoute.tab);
   const [heavenlySubModeReq, setHeavenlySubModeReq] = useState(null);
   const [selectedWorldId, setSelectedWorldId] = useState(initialRoute.worldId);
-  const [profileModalGodId, setProfileModalGodId] = useState(null);
+  const [selectedGameId, setSelectedGameId] = useState(initialRoute.gameId);
+  const [profileModalGodId, setProfileModalGodId] = useState(initialRoute.godId);
+  const [deepLinkPost, setDeepLinkPost] = useState(
+    initialRoute.postId ? { postId: initialRoute.postId, commentId: initialRoute.commentId } : null
+  );
+  const [deepLinkData, setDeepLinkData] = useState({ loading: false, error: null, post: null, comments: [] });
 
   const [dashboard, setDashboard] = useState(null);
   const [notifications, setNotifications] = useState([]);
@@ -96,8 +105,19 @@ export default function App() {
   const navigateTo = (tab, opts = {}) => {
     if (VALID_TABS.has(tab)) setActiveTab(tab);
     if (opts.worldId) setSelectedWorldId(opts.worldId);
+    if (opts.gameId !== undefined) setSelectedGameId(opts.gameId || null);
+    if (opts.postId) setDeepLinkPost({ postId: opts.postId, commentId: opts.commentId || null });
+    if (opts.godId) setProfileModalGodId(opts.godId);
     if (opts.heavenlySubMode) setHeavenlySubModeReq({ mode: opts.heavenlySubMode, ts: Date.now() });
   };
+
+  useEffect(() => {
+    if (!deepLinkPost?.postId || !dashboard?.god) return;
+    setDeepLinkData({ loading: true, error: null, post: null, comments: [] });
+    api.getHeavenlyPost(deepLinkPost.postId)
+      .then((res) => setDeepLinkData({ loading: false, error: null, post: res.post, comments: res.comments || [] }))
+      .catch((err) => setDeepLinkData({ loading: false, error: err.message || "Content unavailable or private.", post: null, comments: [] }));
+  }, [deepLinkPost?.postId, dashboard?.god?.god_id]);
 
   useEffect(() => {
     const params = new URLSearchParams();
@@ -105,17 +125,30 @@ export default function App() {
     if (activeTab === "WORLDS" && selectedWorldId) {
       params.set("world", selectedWorldId);
     }
+    if (activeTab === "GAMES" && selectedGameId) {
+      params.set("game", selectedGameId);
+    }
+    if (deepLinkPost?.postId) {
+      params.set("post", deepLinkPost.postId);
+      if (deepLinkPost.commentId) params.set("comment", deepLinkPost.commentId);
+    }
+    if (profileModalGodId) {
+      params.set("god", profileModalGodId);
+    }
     const nextHash = `#${params.toString()}`;
     if (window.location.hash !== nextHash) {
       window.history.replaceState(null, "", nextHash);
     }
-  }, [activeTab, selectedWorldId]);
+  }, [activeTab, selectedWorldId, selectedGameId, deepLinkPost, profileModalGodId]);
 
   useEffect(() => {
     const onHashChange = () => {
       const parsed = parseHashRoute();
       setActiveTab(parsed.tab);
       if (parsed.worldId) setSelectedWorldId(parsed.worldId);
+      if (parsed.gameId) setSelectedGameId(parsed.gameId);
+      if (parsed.godId) setProfileModalGodId(parsed.godId);
+      if (parsed.postId) setDeepLinkPost({ postId: parsed.postId, commentId: parsed.commentId });
     };
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
@@ -345,14 +378,15 @@ export default function App() {
         )}
 
         {activeTab === "GAMES" && (
-          <GameArcadeView activeGod={activeGod} onRefreshDashboard={refreshAll} notify={notify} />
+          <GameArcadeView activeGod={activeGod} initialGameId={selectedGameId} onRefreshDashboard={refreshAll} notify={notify} />
         )}
 
         {activeTab === "ACTIVITY" && (
           <ActivityHistoryView
             onOpenGod={(gId) => setProfileModalGodId(gId)}
             onOpenWorld={(wId) => navigateTo("WORLDS", { worldId: wId })}
-            onOpenGames={() => navigateTo("GAMES")}
+            onOpenGames={(gameId) => navigateTo("GAMES", { gameId })}
+            onOpenPost={(postId, commentId) => setDeepLinkPost({ postId, commentId: commentId || null })}
             onOpenHeavenly={() => navigateTo("HEAVENLY")}
             notify={notify}
           />
@@ -378,6 +412,69 @@ export default function App() {
         onRefreshDashboard={refreshAll}
         notify={notify}
       />
+
+      {deepLinkPost && (
+        <div className="modal-backdrop" onClick={() => setDeepLinkPost(null)}>
+          <div className="card modal-card" onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.6rem" }}>
+              <h3 style={{ margin: 0 }}>Post Destination</h3>
+              <button className="btn" onClick={() => setDeepLinkPost(null)}>Close</button>
+            </div>
+            {deepLinkData.loading && <p style={{ color: "var(--text-muted)" }}>Loading post…</p>}
+            {deepLinkData.error && <p style={{ color: "var(--rose)" }}>{deepLinkData.error}</p>}
+            {deepLinkData.post && (
+              <div>
+                <div style={{ display: "flex", gap: "0.4rem", alignItems: "center", marginBottom: "0.4rem" }}>
+                  <span className="badge badge-gold">{deepLinkData.post.post_type}</span>
+                  <strong
+                    style={{ cursor: "pointer", color: "var(--cyan)" }}
+                    onClick={() => { setDeepLinkPost(null); setProfileModalGodId(deepLinkData.post.author_god_id); }}
+                  >
+                    @{deepLinkData.post.author_godname}
+                  </strong>
+                </div>
+                {deepLinkData.post.title && <h4 style={{ margin: "0.25rem 0" }}>{deepLinkData.post.title}</h4>}
+                {deepLinkData.post.body && <p style={{ lineHeight: 1.55 }}>{deepLinkData.post.body}</p>}
+                {deepLinkData.post.media_url && deepLinkData.post.post_type === "VIDEO" && (
+                  <div style={{ width: "100%", height: "min(60vh, 420px)", borderRadius: 12, overflow: "hidden", background: "#000" }}>
+                    <VideoPlayer
+                      url={deepLinkData.post.media_url}
+                      title={deepLinkData.post.title || "Video"}
+                      description={deepLinkData.post.body || ""}
+                      variant="theater"
+                      muted={false}
+                    />
+                  </div>
+                )}
+                {deepLinkData.post.media_url && deepLinkData.post.post_type === "IMAGE" && (
+                  <img src={resolveMediaUrl(deepLinkData.post.media_url)} alt={deepLinkData.post.title || "Post media"} style={{ width: "100%", borderRadius: 10, maxHeight: 340, objectFit: "contain", background: "#000" }} />
+                )}
+                <div style={{ marginTop: "0.85rem" }}>
+                  <strong>Comments ({deepLinkData.comments.length})</strong>
+                  {deepLinkData.comments.map((cm) => {
+                    const isTarget = deepLinkPost.commentId && cm.comment_id === deepLinkPost.commentId;
+                    return (
+                      <div
+                        key={cm.comment_id}
+                        style={{
+                          padding: "0.45rem 0.65rem",
+                          marginTop: "0.35rem",
+                          borderRadius: 8,
+                          background: isTarget ? "rgba(250,206,21,0.16)" : "var(--bg-elevated)",
+                          border: isTarget ? "1px solid var(--gold)" : "1px solid transparent"
+                        }}
+                      >
+                        <strong style={{ fontSize: "0.82rem", color: isTarget ? "var(--gold)" : "var(--cyan)" }}>@{cm.author_label}</strong>
+                        <div style={{ fontSize: "0.84rem" }}>{cm.body}</div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       <nav className="mobile-bottom-nav" aria-label="Mobile navigation">
         <button className={`mobile-nav-item ${activeTab === "HEAVENLY" ? "active" : ""}`} onClick={() => setActiveTab("HEAVENLY")}>

@@ -367,6 +367,25 @@ function startServer(port = process.env.PORT || 4000) {
     console.log(`GOD'S TALES API running on http://localhost:${port}`);
   });
   attachLiveSignaling(server, app.locals.liveTelemetry);
+
+  let shuttingDown = false;
+  const shutdown = async (signal) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[SERVER] Received ${signal}, shutting down cleanly...`);
+    server.close(async () => {
+      try {
+        await pool.end();
+      } catch (err) {
+        console.error("[SERVER] Error closing DB pool:", err);
+      }
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(1), 5000).unref();
+  };
+  process.once("SIGINT", () => shutdown("SIGINT"));
+  process.once("SIGTERM", () => shutdown("SIGTERM"));
+
   return server;
 }
 

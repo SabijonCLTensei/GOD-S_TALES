@@ -1,5 +1,6 @@
 const express = require("express");
 const { pool, withTransaction } = require("../config/db");
+const { logActivity } = require("../config/activity");
 const { getPolicy } = require("../config/policy");
 const { requireAuth, optionalAuth, sanitizeAvatarDTO } = require("../middleware/auth");
 
@@ -209,6 +210,17 @@ router.post("/", requireAuth, async (req, res) => {
          ($1, 'story-ideas', 'STORY_IDEAS', 'Propose future scenarios and Tales')`,
         [world.world_id]
       );
+
+      await logActivity({
+        actorGodId: godId,
+        category: "POST",
+        actionType: "WORLD_CREATED",
+        targetType: "WORLD",
+        targetId: world.world_id,
+        targetOwnerGodId: godId,
+        title: `Forged World "${world.name}"`,
+        summary: (tagline || "").slice(0, 180)
+      }, client);
 
       return { world, dpSpent };
     });

@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -17,6 +18,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.godstales.app.model.ActivityItem
+import com.godstales.app.model.ContentActivityResponse
 import com.godstales.app.model.LiveInteractionItem
 import com.godstales.app.network.ApiClient
 import com.godstales.app.ui.components.TuxBadge
@@ -27,18 +29,32 @@ import com.godstales.app.ui.theme.TuxColors
 import com.godstales.app.ui.theme.TuxRadius
 import com.godstales.app.ui.theme.TuxSpacing
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
+import java.util.TimeZone
+
+private fun isoDateDaysAgo(days: Int): String {
+    val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
+    cal.add(Calendar.DAY_OF_YEAR, -days)
+    val fmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
+    fmt.timeZone = TimeZone.getTimeZone("UTC")
+    return fmt.format(cal.time)
+}
 
 @Composable
 fun ActivityHistoryScreen(
     onOpenGod: (String) -> Unit,
     onOpenWorld: (String) -> Unit,
-    onOpenArcade: () -> Unit,
+    onOpenArcade: (String?) -> Unit,
+    onOpenPost: (String) -> Unit,
     onClose: () -> Unit,
     onNotify: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    var section by remember { mutableStateOf("TIMELINE") } // TIMELINE | MY_LIVE | HOST_LIVE
+    var section by remember { mutableStateOf("TIMELINE") } // TIMELINE | MY_LIVE | HOST_LIVE | CONTENT
     var category by remember { mutableStateOf("ALL") }
+    var dateRange by remember { mutableStateOf("ALL") } // ALL | 1D | 7D | 30D
     var search by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
     var page by remember { mutableIntStateOf(1) }
@@ -47,17 +63,25 @@ fun ActivityHistoryScreen(
     var timelineItems by remember { mutableStateOf<List<ActivityItem>>(emptyList()) }
     var liveItems by remember { mutableStateOf<List<LiveInteractionItem>>(emptyList()) }
     var hostSummary by remember { mutableStateOf<Map<String, Any>>(emptyMap()) }
+    var contentData by remember { mutableStateOf(ContentActivityResponse()) }
 
     suspend fun load(nextPage: Int = 1, append: Boolean = false) {
         loading = true
         runCatching {
             when (section) {
                 "TIMELINE" -> {
+                    val fromIso = when (dateRange) {
+                        "1D" -> isoDateDaysAgo(1)
+                        "7D" -> isoDateDaysAgo(7)
+                        "30D" -> isoDateDaysAgo(30)
+                        else -> null
+                    }
                     val res = ApiClient.service.getActivity(
                         page = nextPage,
                         limit = 25,
                         category = if (category == "ALL") null else category,
-                        q = search.trim().ifBlank { null }
+                        q = search.trim().ifBlank { null },
+                        from = fromIso
                     )
                     timelineItems = if (append) timelineItems + res.items else res.items
                     page = res.page
@@ -71,13 +95,19 @@ fun ActivityHistoryScreen(
                     hasMore = res.hasMore
                     total = res.total
                 }
-                else -> {
+                "HOST_LIVE" -> {
                     val res = ApiClient.service.getHostedLiveActivity(page = nextPage, limit = 25)
                     hostSummary = res.summary
                     liveItems = if (append) liveItems + res.items else res.items
                     page = res.page
                     hasMore = res.hasMore
                     total = res.total
+                }
+                else -> {
+                    val res = ApiClient.service.getMyContentActivity()
+                    contentData = res
+                    total = res.posts.size + res.stories.size + res.games.size
+                    hasMore = false
                 }
             }
         }.onFailure {
@@ -86,7 +116,7 @@ fun ActivityHistoryScreen(
         loading = false
     }
 
-    LaunchedEffect(section, category) {
+    LaunchedEffect(section, category, dateRange) {
         load(1, false)
     }
 
@@ -114,7 +144,7 @@ fun ActivityHistoryScreen(
 
         Spacer(Modifier.height(8.dp))
         TuxSegmentedPillRow(
-            options = listOf("TIMELINE" to "All", "MY_LIVE" to "My Live", "HOST_LIVE" to "Host Analytics"),
+            options = listOf("TIMELINE" to "All", "MY_LIVE" to "My Live", "HOST_LIVE" to "Host", "CONTENT" to "Content"),
             selectedKey = section,
             onSelect = { section = it }
         )
@@ -129,6 +159,11 @@ fun ActivityHistoryScreen(
                         onClick = { category = cat },
                         label = { Text(cat, fontSize = 11.sp) }
                     )
+                }
+            }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(listOf("ALL" to "All Time", "1D" to "Today", "7D" to "7 Days", "30D" to "30 Days")) { (k, lbl) ->
+                    FilterChip(selected = dateRange == k, onClick = { dateRange = k }, label = { Text(lbl, fontSize = 11.sp) })
                 }
             }
             Spacer(Modifier.height(6.dp))
@@ -192,7 +227,8 @@ fun ActivityHistoryScreen(
                             when (item.targetType.uppercase()) {
                                 "GOD" -> if (item.targetId.isNotBlank()) onOpenGod(item.targetId)
                                 "WORLD" -> if (item.targetId.isNotBlank()) onOpenWorld(item.targetId)
-                                "GAME" -> onOpenArcade()
+                                "GAME" -> onOpenArcade(item.targetId.ifBlank { null })
+                                "HEAVENLY_POST" -> if (item.targetId.isNotBlank()) onOpenPost(item.targetId)
                                 "LIVE_STREAM" -> item.targetOwnerGodId?.let(onOpenGod)
                                 else -> onClose()
                             }
@@ -205,6 +241,70 @@ fun ActivityHistoryScreen(
                         if (item.summary.isNotBlank()) {
                             Spacer(Modifier.height(4.dp))
                             Text(item.summary, style = MaterialTheme.typography.bodySmall, color = TuxColors.TextSecondary)
+                        }
+                    }
+                }
+            } else if (section == "CONTENT") {
+                if (contentData.posts.isEmpty() && contentData.stories.isEmpty() && contentData.games.isEmpty() && !loading) {
+                    item { Text("No published content yet.", color = TuxColors.TextTertiary) }
+                }
+                if (contentData.posts.isNotEmpty()) {
+                    item { Text("Posts & Videos (${contentData.posts.size})", style = MaterialTheme.typography.titleSmall, color = TuxColors.AccentGold) }
+                    items(contentData.posts, key = { "post_${it.postId}" }) { p ->
+                        TuxCard(modifier = Modifier.fillMaxWidth(), onClick = { onOpenPost(p.postId) }) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(p.title.ifBlank { p.postType }, style = MaterialTheme.typography.titleSmall, color = TuxColors.TextPrimary)
+                                    Text("❤️ ${p.likesCount} • ${p.postType}", style = MaterialTheme.typography.labelSmall, color = TuxColors.TextTertiary)
+                                }
+                                IconButton(onClick = {
+                                    scope.launch {
+                                        runCatching { ApiClient.service.deleteHeavenlyPost(p.postId) }
+                                            .onSuccess { onNotify("Post deleted."); load(1, false) }
+                                            .onFailure { onNotify(it.message ?: "Delete failed.") }
+                                    }
+                                }) { Icon(Icons.Default.Delete, contentDescription = "Delete", tint = TuxColors.WarningCoral) }
+                            }
+                        }
+                    }
+                }
+                if (contentData.games.isNotEmpty()) {
+                    item { Text("Uploaded Games (${contentData.games.size})", style = MaterialTheme.typography.titleSmall, color = TuxColors.AccentCyan) }
+                    items(contentData.games, key = { "game_${it.gameId}" }) { g ->
+                        TuxCard(modifier = Modifier.fillMaxWidth(), onClick = { onOpenArcade(g.gameId) }) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(g.title, style = MaterialTheme.typography.titleSmall, color = TuxColors.TextPrimary)
+                                    Text("${g.status} • ${g.category}", style = MaterialTheme.typography.labelSmall, color = TuxColors.TextTertiary)
+                                }
+                                IconButton(onClick = {
+                                    scope.launch {
+                                        runCatching { ApiClient.service.deleteGame(g.gameId) }
+                                            .onSuccess { onNotify("Game deleted."); load(1, false) }
+                                            .onFailure { onNotify(it.message ?: "Delete failed.") }
+                                    }
+                                }) { Icon(Icons.Default.Delete, contentDescription = "Delete", tint = TuxColors.WarningCoral) }
+                            }
+                        }
+                    }
+                }
+                if (contentData.stories.isNotEmpty()) {
+                    item { Text("Stories (${contentData.stories.size})", style = MaterialTheme.typography.titleSmall, color = TuxColors.AccentGold) }
+                    items(contentData.stories, key = { "story_${it.storyId}" }) { s ->
+                        TuxCard(modifier = Modifier.fillMaxWidth()) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(s.caption.ifBlank { s.mediaType }, style = MaterialTheme.typography.titleSmall, color = TuxColors.TextPrimary)
+                                    Text("${s.viewCount} views", style = MaterialTheme.typography.labelSmall, color = TuxColors.TextTertiary)
+                                }
+                                IconButton(onClick = {
+                                    scope.launch {
+                                        runCatching { ApiClient.service.deleteStory(s.storyId) }
+                                            .onSuccess { onNotify("Story deleted."); load(1, false) }
+                                            .onFailure { onNotify(it.message ?: "Delete failed.") }
+                                    }
+                                }) { Icon(Icons.Default.Delete, contentDescription = "Delete", tint = TuxColors.WarningCoral) }
+                            }
                         }
                     }
                 }
