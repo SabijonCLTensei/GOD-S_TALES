@@ -4,10 +4,21 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import com.godstales.app.model.*
 import com.godstales.app.network.ApiClient
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.RequestBody.Companion.toRequestBody
 
 class UniverseRepository {
+    init {
+        if (!ApiClient.authToken.isNullOrBlank()) {
+            CoroutineScope(Dispatchers.IO).launch {
+                runCatching { refreshAllLive() }
+            }
+        }
+    }
+
     val isLiveMode = mutableStateOf(true)
     val isLoading = mutableStateOf(false)
     val errorMessage = mutableStateOf<String?>(null)
@@ -74,7 +85,7 @@ class UniverseRepository {
         errorMessage.value = null
         return try {
             val res = ApiClient.service.login(mapOf("godname" to godname.trim(), "weakness" to weakness))
-            ApiClient.authToken = res.token
+            ApiClient.saveAuthToken(res.token)
             isLiveMode.value = true
             refreshAllLive()
             true
@@ -99,7 +110,7 @@ class UniverseRepository {
                     "concept_name" to conceptName.trim()
                 )
             )
-            ApiClient.authToken = res.token
+            ApiClient.saveAuthToken(res.token)
             isLiveMode.value = true
             refreshAllLive()
             true
@@ -774,7 +785,7 @@ class UniverseRepository {
     }
 
     fun logout() {
-        ApiClient.authToken = null
+        ApiClient.saveAuthToken(null)
         currentGod.value = null
         activeWorldDetail.value = null
         adminOverview.value = null

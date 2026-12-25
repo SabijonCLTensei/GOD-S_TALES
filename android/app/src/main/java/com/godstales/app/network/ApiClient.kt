@@ -276,6 +276,7 @@ object ApiClient {
     const val EMULATOR_API_ORIGIN = "http://10.0.2.2:4000"
     private const val PREFS_NAME = "gods_tales_dev_prefs"
     private const val KEY_API_ORIGIN = "api_origin"
+    private const val KEY_AUTH_TOKEN = "auth_token"
 
     @Volatile
     private var prefs: SharedPreferences? = null
@@ -329,6 +330,19 @@ object ApiClient {
             normalizeOrigin(saved).onSuccess { valid ->
                 applyOriginInternal(valid)
             }
+        }
+        val savedToken = sp.getString(KEY_AUTH_TOKEN, null)
+        if (!savedToken.isNullOrBlank()) {
+            authToken = savedToken
+        }
+    }
+
+    fun saveAuthToken(token: String?) {
+        authToken = token
+        prefs?.edit()?.apply {
+            if (token.isNullOrBlank()) remove(KEY_AUTH_TOKEN)
+            else putString(KEY_AUTH_TOKEN, token)
+            apply()
         }
     }
 

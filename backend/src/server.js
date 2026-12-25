@@ -121,7 +121,19 @@ function createApp() {
 }
 
 function attachLiveSignaling(server, liveTelemetry = new Map()) {
-  const wss = new WebSocketServer({ server });
+  const wss = new WebSocketServer({ noServer: true });
+
+  server.on("upgrade", (request, socket, head) => {
+    const pathname = new URL(request.url, "http://localhost").pathname;
+    if (pathname === "/ws/live" || pathname === "/") {
+      wss.handleUpgrade(request, socket, head, (ws) => {
+        wss.emit("connection", ws, request);
+      });
+    } else {
+      socket.destroy();
+    }
+  });
+
   // streamId -> Map<clientId, { ws, role, godname, preferredCodec }>
   const rooms = new Map();
   // streamId -> Set<clientId> (viewers requesting LIVE_FRAME WebP fallback)
