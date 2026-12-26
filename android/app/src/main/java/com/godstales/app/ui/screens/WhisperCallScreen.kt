@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,13 +28,21 @@ import com.godstales.app.ui.theme.TuxColors
 import com.godstales.app.webrtc.ActiveCallSession
 import com.godstales.app.webrtc.WhisperCallManager
 import kotlinx.coroutines.delay
+import org.webrtc.RendererCommon
 import org.webrtc.SurfaceViewRenderer
+import androidx.compose.ui.zIndex
+import android.view.View
 
 @Composable
 fun WhisperCallScreen(
     session: ActiveCallSession,
     onClose: () -> Unit
 ) {
+   var videoScaling by remember {
+    mutableStateOf(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
+}
+val isFitMode =
+    videoScaling == RendererCommon.ScalingType.SCALE_ASPECT_FIT
     val context = LocalContext.current
     val uiState = WhisperCallManager.callUiState.value
     val statusNote = WhisperCallManager.statusNote.value
@@ -44,6 +53,7 @@ fun WhisperCallScreen(
     val quality = WhisperCallManager.qualityLabel.value
 
     var fullscreen by remember { mutableStateOf(false) }
+    var isSwapped by remember { mutableStateOf(false) }
     var elapsedSec by remember { mutableIntStateOf(0) }
     var permissionsGranted by remember {
         mutableStateOf(
@@ -87,93 +97,258 @@ fun WhisperCallScreen(
             .background(Color(0xFF050710))
             .then(if (fullscreen) Modifier else Modifier.safeDrawingPadding())
     ) {
-        // Remote video surface (fullscreen background)
-        if (uiState == "ACTIVE" && peerCamOn) {
-            AndroidView(
-                factory = { ctx ->
-                    SurfaceViewRenderer(ctx).also { WhisperCallManager.attachRemoteRenderer(it) }
-                },
-                modifier = Modifier.fillMaxSize()
-            )
+        // Main video surface (fullscreen background)
+        // Stable video renderers: never reattach tracks when swapping.
+val videoCallActive =
+    session.isVideo && uiState == "ACTIVE" && permissionsGranted
+
+val remoteIsMain = !isSwapped
+val localIsMain = isSwapped
+
+if (videoCallActive) {
+
+    // REMOTE VIDEO
+    Box(
+        modifier = if (remoteIsMain) {
+            Modifier.fillMaxSize().zIndex(0f)
         } else {
-            Column(
-                modifier = Modifier.align(Alignment.Center).padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+            Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 16.dp, bottom = 120.dp)
+                .size(110.dp, 150.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .border(2.dp, TuxColors.AccentGold, RoundedCornerShape(14.dp))
+                .background(Color(0xFF0F172A))
+                .zIndex(2f)
+                .clickable { isSwapped = false }
+        }
+    ) {
+        AndroidView(
+            factory = { ctx ->
+                SurfaceViewRenderer(ctx).also { renderer ->
+                    WhisperCallManager.attachRemoteRenderer(renderer)
+                    renderer.setZOrderOnTop(false)
+                    renderer.setZOrderMediaOverlay(!remoteIsMain)
+                    renderer.setEnableHardwareScaler(true)
+                    renderer.setScalingType(videoScaling)
+                }
+            },
+            update = { renderer ->
+                renderer.setZOrderOnTop(false)
+                renderer.setZOrderMediaOverlay(!remoteIsMain)
+                renderer.setScalingType(videoScaling)
+                renderer.visibility =
+                    if (peerCamOn) View.VISIBLE else View.INVISIBLE
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        if (!peerCamOn) {
+            Box(
+                Modifier.fillMaxSize().background(Color(0xFF101827)),
+                contentAlignment = Alignment.Center
             ) {
                 CosmicAvatar(
                     name = session.peerGodname,
                     avatarUrl = session.peerAvatarUrl,
-                    size = 112.dp,
-                    showStoryRing = uiState == "INCOMING" || uiState == "OUTGOING"
-                )
-                Text(session.peerGodname, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                Text(
-                    text = if (uiState == "ACTIVE") formatCallSeconds(elapsedSec) else statusNote,
-                    color = Color(0xFFCBD5E1),
-                    fontSize = 14.sp
+                    size = 70.dp
                 )
             }
         }
+    }
 
-        // Top Bar
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text(session.peerGodname, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        if (uiState == "ACTIVE") formatCallSeconds(elapsedSec) else statusNote,
-                        color = TuxColors.TextSecondary,
-                        fontSize = 12.sp
-                    )
-                    if (uiState == "ACTIVE") {
-                        Text(
-                            quality,
-                            color = if (quality == "GOOD") Color(0xFF22C55E) else Color(0xFFF59E0B),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+    // LOCAL VIDEO
+    Box(
+        modifier = if (localIsMain) {
+            Modifier.fillMaxSize().zIndex(0f)
+        } else {
+            Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 16.dp, bottom = 120.dp)
+                .size(110.dp, 150.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .border(2.dp, TuxColors.AccentGold, RoundedCornerShape(14.dp))
+                .background(Color(0xFF0F172A))
+                .zIndex(2f)
+                .clickable { isSwapped = true }
+        }
+    ) {
+        AndroidView(
+            factory = { ctx ->
+                SurfaceViewRenderer(ctx).also { renderer ->
+                    WhisperCallManager.attachLocalRenderer(renderer)
+                    renderer.setZOrderOnTop(false)
+                    renderer.setZOrderMediaOverlay(!localIsMain)
+                    renderer.setEnableHardwareScaler(true)
+                    renderer.setScalingType(videoScaling)
                 }
-            }
-            IconButton(
-                onClick = { fullscreen = !fullscreen },
-                modifier = Modifier.size(38.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.5f))
+            },
+            update = { renderer ->
+                renderer.setZOrderOnTop(false)
+                renderer.setZOrderMediaOverlay(!localIsMain)
+                renderer.setScalingType(videoScaling)
+                renderer.visibility =
+                    if (camOn) View.VISIBLE else View.INVISIBLE
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        if (!camOn) {
+            Box(
+                Modifier.fillMaxSize().background(Color(0xFF101827)),
+                contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    if (fullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                    contentDescription = "Fullscreen",
+                    Icons.Default.VideocamOff,
+                    contentDescription = "Camera off",
+                    tint = Color.White,
+                    modifier = Modifier.size(32.dp)
+                )
+            }
+        }
+    }
+
+} else {
+    Column(
+        modifier = Modifier.align(Alignment.Center).padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        CosmicAvatar(
+            name = session.peerGodname,
+            avatarUrl = session.peerAvatarUrl,
+            size = 112.dp,
+            showStoryRing = uiState == "INCOMING" || uiState == "OUTGOING"
+        )
+
+        Text(
+            session.peerGodname,
+            color = Color.White,
+            fontSize = 24.sp,
+            fontWeight = FontWeight.Bold
+        )
+
+        Text(
+            if (uiState == "ACTIVE") formatCallSeconds(elapsedSec)
+            else statusNote,
+            color = Color(0xFFCBD5E1),
+            fontSize = 14.sp
+        )
+    }
+}
+        // TOP BAR
+Row(
+    modifier = Modifier
+        .align(Alignment.TopCenter)
+        .fillMaxWidth()
+        .padding(horizontal = 16.dp, vertical = 14.dp),
+    horizontalArrangement = Arrangement.SpaceBetween,
+    verticalAlignment = Alignment.CenterVertically
+) {
+    // Caller information on the left
+    Column {
+        Text(
+            session.peerGodname,
+            color = Color.White,
+            fontWeight = FontWeight.Bold,
+            fontSize = 16.sp
+        )
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                if (uiState == "ACTIVE")
+                    formatCallSeconds(elapsedSec)
+                else statusNote,
+                color = TuxColors.TextSecondary,
+                fontSize = 12.sp
+            )
+
+            if (uiState == "ACTIVE") {
+                Text(
+                    quality,
+                    color = if (quality == "GOOD")
+                        Color(0xFF22C55E)
+                    else Color(0xFFF59E0B),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+
+    // THREE BUTTONS ON THE RIGHT
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (session.isVideo && uiState == "ACTIVE") {
+
+            // SWAP MAIN AND PIP
+            IconButton(
+                onClick = {
+                    isSwapped = !isSwapped
+                },
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.55f))
+            ) {
+                Icon(
+                    Icons.Default.SwapVert,
+                    contentDescription = "Swap videos",
                     tint = Color.White
                 )
             }
-        }
 
-        // Local Camera PiP
-        if (session.isVideo && camOn && permissionsGranted) {
-            Box(
+            // FIT / FILL BOTH VIDEOS
+            IconButton(
+                onClick = {
+                    videoScaling =
+                        if (isFitMode) {
+                            RendererCommon.ScalingType.SCALE_ASPECT_FILL
+                        } else {
+                            RendererCommon.ScalingType.SCALE_ASPECT_FIT
+                        }
+                },
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 16.dp, bottom = 116.dp)
-                    .size(width = 108.dp, height = 148.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .border(2.dp, TuxColors.AccentGold.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
-                    .background(Color(0xFF0F172A))
+                    .height(38.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color.Black.copy(alpha = 0.55f))
             ) {
-                AndroidView(
-                    factory = { ctx ->
-                        SurfaceViewRenderer(ctx).also { WhisperCallManager.attachLocalRenderer(it) }
-                    },
-                    modifier = Modifier.fillMaxSize()
+                Text(
+                    if (isFitMode) "FIT" else "FILL",
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 10.dp)
                 )
             }
         }
+
+        // FULLSCREEN
+        IconButton(
+            onClick = {
+                fullscreen = !fullscreen
+            },
+            modifier = Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.55f))
+        ) {
+            Icon(
+                if (fullscreen)
+                    Icons.Default.FullscreenExit
+                else
+                    Icons.Default.Fullscreen,
+                contentDescription = "Fullscreen",
+                tint = Color.White
+            )
+        }
+    }
+}
 
         // Call Controls
         Row(
@@ -217,7 +392,7 @@ fun WhisperCallScreen(
                         onClick = { WhisperCallManager.switchCamera() },
                         modifier = Modifier.size(48.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.16f))
                     ) {
-                        Icon(Icons.Default.Cameraswitch, contentDescription = "Flip Camera", tint = Color.White)
+                        Icon(Icons.Default.Cameraswitch, contentDescription = "Switch Camera", tint = Color.White)
                     }
                 }
                 IconButton(

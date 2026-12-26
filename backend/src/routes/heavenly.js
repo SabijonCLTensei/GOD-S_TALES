@@ -371,6 +371,216 @@ router.get("/fyp", optionalAuth, async (req, res) => {
   }
 });
 
+// GET /api/heavenly/feed — Personalized timeline (follows, neighbors, joined worlds)
+router.get("/feed", optionalAuth, async (req, res) => {
+  try {
+    const viewerGodId = req.god?.god_id || null;
+    const filter = String(req.query.filter || "ALL").toUpperCase(); // ALL | FOLLOWS | NEIGHBORS | WORLDS
+
+    const [followedRes, postsRes, talesRes, mediaRes] = await Promise.all([
+      viewerGodId
+        ? pool.query(
+            `SELECT followed_god_id AS god_id FROM angel_follow WHERE angel_god_id = $1 AND is_active = TRUE
+             UNION
+             SELECT CASE WHEN requester_god_id = $1 THEN addressee_god_id ELSE requester_god_id END AS god_id
+             FROM neighbor WHERE (requester_god_id = $1 OR addressee_god_id = $1) AND status = 'ACCEPTED'`,
+            [viewerGodId]
+          )
+        : Promise.resolve({ rows: [] }),
+      pool.query(
+        `SELECT hp.*, g.godname AS author_godname, g.domain_name, gp.avatar_url AS author_avatar_url,
+                c.name AS primary_concept_name,
+                (SELECT COUNT(*)::int FROM heavenly_post_comment hpc WHERE hpc.post_id = hp.post_id) AS comments_count,
+                (SELECT reaction_type FROM heavenly_post_reaction hpr WHERE hpr.post_id = hp.post_id AND hpr.god_id = $1 LIMIT 1) AS my_reaction
+         FROM heavenly_post hp
+         JOIN god g ON g.god_id = hp.author_god_id
+         LEFT JOIN god_profile gp ON gp.god_id = g.god_id
+         LEFT JOIN concept c ON c.concept_id = hp.concept_id
+         WHERE g.status = 'ACTIVE'
+           AND (
+             hp.author_god_id = $1
+             OR $1 IS NULL
+             OR hp.author_god_id IN (
+               SELECT followed_god_id FROM angel_follow WHERE angel_god_id = $1 AND is_active = TRUE
+               UNION
+               SELECT CASE WHEN requester_god_id = $1 THEN addressee_god_id ELSE requester_god_id END
+               FROM neighbor WHERE (requester_god_id = $1 OR addressee_god_id = $1) AND status = 'ACCEPTED'
+             )
+             OR hp.visibility = 'PUBLIC'
+           )
+         ORDER BY hp.created_at DESC
+         LIMIT 60`,
+        [viewerGodId]
+      ),
+      pool.query(
+        `SELECT t.tale_id, t.world_id, t.title, t.summary, t.canon_status, t.likes_count, t.created_at,
+                w.name AS world_name, c.concept_id AS primary_concept_id, c.name AS primary_concept_name,
+                (SELECT COUNT(*)::int FROM tale_comment tc WHERE tc.tale_id = t.tale_id) AS comments_count,
+                ($1::uuid IS NOT NULL AND EXISTS (SELECT 1 FROM tale_reaction tr WHERE tr.tale_id = t.tale_id AND tr.god_id = $1::uuid)) AS is_liked,
+                (SELECT ch.title FROM tale_chapter ch WHERE ch.tale_id = t.tale_id ORDER BY ch.chapter_number ASC LIMIT 1) AS chapter_title,
+                (SELECT LEFT(ch.content, 360) FROM tale_chapter ch WHERE ch.tale_id = t.tale_id ORDER BY ch.chapter_number ASC LIMIT 1) AS excerpt,
+                CASE
+                  WHEN t.author_is_creator THEN g.godname || ' (Creator)'
+                  WHEN a.is_identity_revealed = TRUE THEN COALESCE(a.avatar_name, 'Avatar') || ' (' || g.godname || ')'
+                  ELSE COALESCE(a.avatar_name, 'Anonymous Avatar')
+                END AS author_display_name,
+                CASE
+                  WHEN t.author_is_creator OR a.is_identity_revealed = TRUE THEN t.author_god_id
+                  ELSE NULL
+                END AS revealed_author_god_id
+         FROM tale t
+         JOIN world w ON w.world_id = t.world_id
+         JOIN god g ON g.god_id = t.author_god_id
+         LEFT JOIN concept c ON c.concept_id = w.primary_concept_id
+         LEFT JOIN avatar a ON a.avatar_id = t.author_avatar_id
+         WHERE w.visibility = 'PUBLIC' AND w.status IN ('PUBLISHED', 'ACTIVE')
+         ORDER BY t.created_at DESC
+         LIMIT 40`,
+        [viewerGodId]
+      ),
+      pool.query(
+        `SELECT m.media_id, m.world_id, m.title, m.description, m.category, m.media_type, m.file_url,
+                m.allow_download, m.likes_count, m.created_at,
+                w.name AS world_name, c.concept_id AS primary_concept_id, c.name AS primary_concept_name,
+                (SELECT COUNT(*)::int FROM media_comment mc WHERE mc.media_id = m.media_id) AS comments_count,
+                ($1::uuid IS NOT NULL AND EXISTS (SELECT 1 FROM media_reaction mr WHERE mr.media_id = m.media_id AND mr.god_id = $1::uuid)) AS is_liked,
+                CASE
+                  WHEN m.uploader_avatar_id IS NULL THEN g.godname || ' (Creator)'
+                  WHEN a.is_identity_revealed = TRUE THEN COALESCE(a.avatar_name, 'Avatar') || ' (' || g.godname || ')'
+                  ELSE COALESCE(a.avatar_name, m.uploader_label, 'Anonymous Avatar')
+                END AS uploader_label,
+                CASE
+                  WHEN m.uploader_avatar_id IS NULL OR a.is_identity_revealed = TRUE THEN m.uploader_god_id
+                  ELSE NULL
+                END AS revealed_uploader_god_id
+         FROM media m
+         JOIN world w ON w.world_id = m.world_id
+         JOIN god g ON g.god_id = m.uploader_god_id
+         LEFT JOIN concept c ON c.concept_id = w.primary_concept_id
+         LEFT JOIN avatar a ON a.avatar_id = m.uploader_avatar_id
+         WHERE w.visibility = 'PUBLIC' AND w.status IN ('PUBLISHED', 'ACTIVE')
+         ORDER BY m.created_at DESC
+         LIMIT 40`,
+        [viewerGodId]
+      )
+    ]);
+
+    const connectedGodIds = new Set((followedRes.rows || []).map((r) => r.god_id));
+
+    const [reactionCountsMap, echoPreviewMap] = await Promise.all([
+      getReactionCountsMap(postsRes.rows.map((p) => p.post_id)),
+      resolveEchoPreviews(postsRes.rows)
+    ]);
+
+    const posts = postsRes.rows.map((p) => ({
+      feed_type: "HEAVENLY_POST",
+      ...p,
+      reaction_counts: reactionCountsMap.get(p.post_id) || { LIKE: 0, FIRE: 0, COSMIC: 0, CROWN: 0 },
+      echo_preview: p.echo_target_type && p.echo_target_id
+        ? echoPreviewMap.get(`${p.echo_target_type}:${p.echo_target_id}`) || null
+        : null,
+      recommendation_reason: connectedGodIds.has(p.author_god_id) ? "From your followed connection" : "Dispatch from Celestial Realm"
+    }));
+
+    const tales = talesRes.rows.map((t) => ({
+      feed_type: "TALE",
+      ...t,
+      recommendation_reason: `World Chronicle from ${t.world_name}`
+    }));
+
+    const media = mediaRes.rows.map((m) => ({
+      feed_type: "MEDIA",
+      ...m,
+      recommendation_reason: `Visual Lore in ${m.world_name}`
+    }));
+
+    // Deduplicated timeline
+    const combined = [...posts, ...tales, ...media].sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+    return res.json({ feed: combined });
+  } catch (err) {
+    console.error("[GET /api/heavenly/feed]", err);
+    return res.status(500).json({ error: "Failed to load personalized timeline feed." });
+  }
+});
+
+// GET /api/heavenly/discover — Exploration, trending topics, creators, featured worlds
+router.get("/discover", optionalAuth, async (req, res) => {
+  try {
+    const viewerGodId = req.god?.god_id || null;
+
+    const [godsRes, worldsRes, talesRes, mediaRes, postsRes, lbRes] = await Promise.all([
+      pool.query(
+        `SELECT g.god_id, g.godname, g.domain_name, p.bio, p.avatar_url, p.aura_theme, dp.balance AS dp_balance, dp.total_earned AS earned_dp,
+                c.name AS primary_concept_name,
+                (SELECT COUNT(*)::int FROM angel_follow af WHERE af.followed_god_id = g.god_id AND af.is_active = TRUE) AS angel_count
+         FROM god g
+         JOIN god_profile p ON p.god_id = g.god_id
+         JOIN dp_account dp ON dp.god_id = g.god_id
+         LEFT JOIN god_concept gc ON gc.god_id = g.god_id AND gc.association_role = 'PRIMARY'
+         LEFT JOIN concept c ON c.concept_id = gc.concept_id
+         WHERE g.status = 'ACTIVE' AND p.profile_visibility = 'PUBLIC'
+         ORDER BY angel_count DESC, dp.total_earned DESC
+         LIMIT 20`
+      ),
+      pool.query(
+        `SELECT w.*, g.godname AS creator_godname, c.name AS primary_concept_name,
+                (SELECT COUNT(*)::int FROM world_member wm WHERE wm.world_id = w.world_id AND wm.status = 'ACTIVE') AS member_count
+         FROM world w
+         JOIN god g ON g.god_id = w.creator_god_id
+         LEFT JOIN concept c ON c.concept_id = w.primary_concept_id
+         WHERE w.visibility = 'PUBLIC' AND w.status IN ('PUBLISHED', 'ACTIVE')
+         ORDER BY member_count DESC, w.created_at DESC
+         LIMIT 12`
+      ),
+      pool.query(
+        `SELECT t.tale_id, t.world_id, t.title, t.summary, t.likes_count, t.created_at, w.name AS world_name, g.godname AS author_display_name
+         FROM tale t
+         JOIN world w ON w.world_id = t.world_id
+         JOIN god g ON g.god_id = t.author_god_id
+         WHERE w.visibility = 'PUBLIC'
+         ORDER BY t.likes_count DESC, t.created_at DESC
+         LIMIT 15`
+      ),
+      pool.query(
+        `SELECT m.media_id, m.world_id, m.title, m.description, m.media_type, m.file_url, m.likes_count, m.created_at, w.name AS world_name
+         FROM media m
+         JOIN world w ON w.world_id = m.world_id
+         WHERE w.visibility = 'PUBLIC'
+         ORDER BY m.likes_count DESC, m.created_at DESC
+         LIMIT 20`
+      ),
+      pool.query(
+        `SELECT hp.title, hp.body FROM heavenly_post hp JOIN god g ON g.god_id = hp.author_god_id WHERE g.status = 'ACTIVE' ORDER BY hp.created_at DESC LIMIT 50`
+      ),
+      pool.query(
+        `SELECT g.god_id, g.godname, g.domain_name, c.name AS primary_concept, dp.total_earned AS earned_dp,
+                (SELECT COUNT(*)::int FROM angel_follow af WHERE af.followed_god_id = g.god_id AND af.is_active = TRUE) AS angel_count
+         FROM god g
+         JOIN dp_account dp ON dp.god_id = g.god_id
+         LEFT JOIN god_concept gc ON gc.god_id = g.god_id AND gc.association_role = 'PRIMARY'
+         LEFT JOIN concept c ON c.concept_id = gc.concept_id
+         WHERE g.status = 'ACTIVE' AND g.is_admin = FALSE
+         ORDER BY angel_count DESC
+         LIMIT 10`
+      )
+    ]);
+
+    const trendingTags = extractTrendingTags(postsRes.rows, talesRes.rows);
+
+    return res.json({
+      recommended_gods: godsRes.rows,
+      recommended_worlds: worldsRes.rows,
+      trending_tags: trendingTags,
+      popular_tales: talesRes.rows,
+      popular_media: mediaRes.rows,
+      leaderboard: lbRes.rows
+    });
+  } catch (err) {
+    console.error("[GET /api/heavenly/discover]", err);
+    return res.status(500).json({ error: "Failed to load Discover page." });
+  }
+});
+
 // GET /api/heavenly/leaderboard — Multi-category Leaderboard
 router.get("/leaderboard", async (req, res) => {
   try {

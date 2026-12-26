@@ -56,6 +56,7 @@ class UniverseRepository {
     val fypTales = mutableStateListOf<FypTaleItem>()
     val fypMedia = mutableStateListOf<RecentMediaItem>()
     val heavenlyPosts = mutableStateListOf<HeavenlyPostItem>()
+    val feedItems = mutableStateListOf<com.godstales.app.ui.screens.UnifiedFeedItem>()
     val trendingTags = mutableStateListOf<TrendingTagItem>()
     val leaderboard = mutableStateListOf<LeaderboardEntry>()
     val messages = mutableStateListOf<PrivateMessageItem>()
@@ -230,6 +231,45 @@ class UniverseRepository {
         targetWorldId?.let { loadWorldLive(it) }
     }
 
+    suspend fun refreshFeedLive() {
+        runCatching {
+            val res = ApiClient.service.getFeed()
+            @Suppress("UNCHECKED_CAST")
+            val list = res["feed"] as? List<Map<String, Any>> ?: emptyList()
+            val parsed = list.map { item ->
+                com.godstales.app.ui.screens.UnifiedFeedItem(
+                    key = item["key"]?.toString() ?: "${item["feed_type"]}-${item["post_id"] ?: item["tale_id"] ?: item["media_id"]}",
+                    feedType = item["feed_type"]?.toString() ?: "HEAVENLY_POST",
+                    targetId = (item["post_id"] ?: item["tale_id"] ?: item["media_id"] ?: "").toString(),
+                    title = item["title"]?.toString() ?: "",
+                    body = (item["body"] ?: item["summary"] ?: item["description"] ?: "").toString(),
+                    authorLabel = (item["author_godname"] ?: item["author_display_name"] ?: item["uploader_label"] ?: "God").toString(),
+                    authorAvatarUrl = item["author_avatar_url"]?.toString() ?: "",
+                    revealedGodId = item["author_god_id"]?.toString() ?: item["revealed_author_god_id"]?.toString() ?: item["revealed_uploader_god_id"]?.toString(),
+                    conceptName = item["primary_concept_name"]?.toString(),
+                    worldId = item["world_id"]?.toString(),
+                    worldName = item["world_name"]?.toString(),
+                    mediaType = (item["post_type"] ?: item["media_type"] ?: "TEXT").toString(),
+                    mediaUrl = (item["media_url"] ?: item["file_url"] ?: "").toString(),
+                    likesCount = (item["likes_count"] as? Number)?.toInt() ?: 0,
+                    commentsCount = (item["comments_count"] as? Number)?.toInt() ?: 0,
+                    myReaction = item["my_reaction"]?.toString(),
+                    recommendationReason = item["recommendation_reason"]?.toString() ?: "Personalized Timeline",
+                    createdAt = item["created_at"]?.toString() ?: ""
+                )
+            }
+            feedItems.clear()
+            feedItems.addAll(parsed)
+        }
+    }
+
+    suspend fun refreshDiscoverLive() {
+        runCatching {
+            val res = ApiClient.service.getDiscover()
+            // Discover items populate fypGods, fypWorlds, trendingTags, leaderboard
+        }
+    }
+
     suspend fun refreshFypLive(leaderboardSort: String = "angels") {
         val fyp = ApiClient.service.getFyp()
         fypGods.clear()
@@ -244,6 +284,9 @@ class UniverseRepository {
         heavenlyPosts.addAll(fyp.heavenlyPosts)
         trendingTags.clear()
         trendingTags.addAll(fyp.trendingTags)
+
+        refreshFeedLive()
+        refreshDiscoverLive()
 
         runCatching { ApiClient.service.getLeaderboard(leaderboardSort) }.onSuccess {
             leaderboard.clear()

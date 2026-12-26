@@ -27,6 +27,8 @@ class MainActivity : ComponentActivity() {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         ApiClient.init(applicationContext)
+        WhisperCallManager.init(applicationContext)
+        com.godstales.app.notifications.NotificationHelper.createNotificationChannels(applicationContext)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.BLACK),
             navigationBarStyle = SystemBarStyle.dark(Color.BLACK)

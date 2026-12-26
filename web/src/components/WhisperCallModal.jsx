@@ -54,6 +54,7 @@ export default function WhisperCallModal({
   const [peerCamOn, setPeerCamOn] = useState(isVideoCall);
   const [speakerMuted, setSpeakerMuted] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
+  const [isSwapped, setIsSwapped] = useState(false);
   const [durationSec, setDurationSec] = useState(0);
   const [quality, setQuality] = useState("UNKNOWN"); // GOOD | FAIR | POOR | UNKNOWN
   const [errorMsg, setErrorMsg] = useState("");
@@ -441,6 +442,14 @@ export default function WhisperCallModal({
 
           <button
             className="btn btn-pill"
+            onClick={() => setIsSwapped((current) => !current)}
+            title="Swap main video and picture-in-picture"
+          >
+            Swap
+          </button>
+
+          <button
+            className="btn btn-pill"
             onClick={() => setFullscreen((f) => !f)}
             title="Toggle Fullscreen"
           >
@@ -456,27 +465,65 @@ export default function WhisperCallModal({
           autoPlay
           playsInline
           muted={speakerMuted}
+          onClick={() => {
+            if (isSwapped) setIsSwapped(false);
+          }}
           style={{
-            width: "100%",
-            height: "100%",
+            position: "absolute",
+            ...(isSwapped
+              ? {
+                right: 14,
+                bottom: 14,
+                width: 132,
+                height: 176,
+                borderRadius: 14,
+                border: "2px solid rgba(250,206,21,0.55)",
+                boxShadow: "0 10px 28px rgba(0,0,0,0.5)",
+              }
+              : {
+                inset: 0,
+                width: "100%",
+                height: "100%",
+                borderRadius: fullscreen ? 0 : 18,
+              }),
             objectFit: remoteVideoFit,
-            display: uiState === "ACTIVE" && peerCamOn ? "block" : "none"
+            display: uiState === "ACTIVE" && peerCamOn ? "block" : "none",
+            zIndex: isSwapped ? 3 : 1,
+            cursor: isSwapped ? "pointer" : "default",
           }}
         />
 
-        {!(uiState === "ACTIVE" && peerCamOn) && (
-          <div style={{ textAlign: "center", padding: "2rem" }}>
-            <div className="avatar-orb" style={{ width: 112, height: 112, fontSize: "2.2rem", margin: "0 auto 1rem", border: "3px solid var(--gold)", background: getConceptGradient("Time").background }}>
-              {peerAvatar ? <img src={peerAvatar} alt="" className="avatar-img" /> : getInitials(peer.godname)}
-            </div>
-            <h2 style={{ margin: "0 0 0.35rem" }}>{peer.godname}</h2>
-            <p style={{ color: "var(--text-muted)", margin: 0 }}>{statusNote}</p>
-            {errorMsg && <p style={{ color: "#fb7185", marginTop: "0.75rem", fontSize: "0.85rem" }}>{errorMsg}</p>}
-          </div>
-        )}
-
         {/* Self Preview PiP */}
-        <div style={{ position: "absolute", right: 14, bottom: 14, width: 132, height: 176, borderRadius: 14, overflow: "hidden", border: "2px solid rgba(250,206,21,0.55)", background: "#111827", boxShadow: "0 10px 28px rgba(0,0,0,0.5)" }}>
+        <div
+          onClick={() => {
+            if (!isSwapped) setIsSwapped(true);
+          }}
+          style={{
+            position: "absolute",
+            ...(isSwapped
+              ? {
+                inset: 0,
+                width: "100%",
+                height: "100%",
+                borderRadius: fullscreen ? 0 : 18,
+                border: "none",
+                boxShadow: "none",
+              }
+              : {
+                right: 14,
+                bottom: 14,
+                width: 132,
+                height: 176,
+                borderRadius: 14,
+                border: "2px solid rgba(250,206,21,0.55)",
+                boxShadow: "0 10px 28px rgba(0,0,0,0.5)",
+              }),
+            overflow: "hidden",
+            background: "#111827",
+            zIndex: isSwapped ? 1 : 3,
+            cursor: !isSwapped ? "pointer" : "default",
+          }}
+        >
           <video
             ref={localVideoRef}
             autoPlay
@@ -487,15 +534,30 @@ export default function WhisperCallModal({
               height: "100%",
               objectFit: localVideoFit,
               transform: "scaleX(-1)",
-              display: camOn ? "block" : "none"
+              display: camOn ? "block" : "none",
             }}
           />
+
           {!camOn && (
-            <div style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center", flexDirection: "column", gap: 6 }}>
-              <div className="avatar-orb" style={{ width: 48, height: 48, background: getConceptGradient("Fire").background }}>
-                {myAvatar ? <img src={myAvatar} alt="" className="avatar-img" /> : getInitials(activeGod?.godname)}
+            <div
+              style={{
+                width: "100%",
+                height: "100%",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                flexDirection: "column",
+                gap: 6,
+              }}
+            >
+              <div className="avatar-orb">
+                {myAvatar
+                  ? <img src={myAvatar} alt="" className="avatar-img" />
+                  : getInitials(activeGod?.godname)}
               </div>
-              <span style={{ fontSize: "0.68rem", color: "var(--text-muted)" }}>Cam Off</span>
+              <span style={{ fontSize: "0.68rem", color: "var(--text-muted)" }}>
+                Cam Off
+              </span>
             </div>
           )}
         </div>

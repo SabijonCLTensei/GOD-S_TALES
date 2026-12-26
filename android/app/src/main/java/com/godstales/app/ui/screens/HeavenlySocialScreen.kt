@@ -171,40 +171,24 @@ fun HeavenlySocialScreen(
         return
     }
 
+    LaunchedEffect(initialSubMode) {
+        subMode = initialSubMode
+    }
+
     val isShorts = subMode == "SHORTS"
     val tabLabels = listOf("Feed", "Shorts", "Discover", "Whispers")
 
     Box(modifier = Modifier.fillMaxSize().background(if (isShorts) TuxColors.CanvasBlack else TuxColors.BaseSurface)) {
         if (isShorts) {
-            // Edge-to-edge full-bleed Shorts with floating translucent top underline tabs
+            // Edge-to-edge full-bleed Shorts
             ShortsVerticalPagerTab(repo, unifiedItems, onOpenGod, onOpenWorld, onNotify)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(TuxColors.ScrimDeep, Color.Transparent)))
-                    .align(Alignment.TopCenter)
-                    .padding(top = 2.dp)
-            ) {
-                TuxUnderlineTabBar(
-                    tabs = tabLabels,
-                    selectedIndex = selectedIdx,
-                    onSelect = { subMode = subModes[it] },
-                    overDarkMedia = true
-                )
-            }
         } else {
-            Column(modifier = Modifier.fillMaxSize()) {
-                TuxUnderlineTabBar(
-                    tabs = tabLabels,
-                    selectedIndex = selectedIdx,
-                    onSelect = { subMode = subModes[it] }
-                )
-                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    when (subMode) {
-                        "FEED" -> PantheonFeedTab(repo, unifiedItems, onOpenGod, onOpenWorld, { subMode = "SHORTS" }, onOpenLive, onNotify)
-                        "DISCOVER" -> DiscoverAndRanksTab(repo, onOpenGod, onOpenWorld, onNotify)
-                        "WHISPERS" -> WhispersMessengerTab(repo, onOpenGod, onNotify)
-                    }
+            Box(modifier = Modifier.fillMaxSize()) {
+                when (subMode) {
+                    "FEED" -> PantheonFeedTab(repo, unifiedItems, onOpenGod, onOpenWorld, { subMode = "SHORTS" }, onOpenLive, onNotify)
+                    "DISCOVER" -> DiscoverAndRanksTab(repo, onOpenGod, onOpenWorld, onNotify)
+                    "WHISPERS" -> WhispersMessengerTab(repo, onOpenGod, onNotify)
+                    else -> PantheonFeedTab(repo, unifiedItems, onOpenGod, onOpenWorld, { subMode = "SHORTS" }, onOpenLive, onNotify)
                 }
             }
         }
@@ -288,6 +272,51 @@ private fun PantheonFeedTab(
         contentPadding = PaddingValues(horizontal = TuxSpacing.md, vertical = TuxSpacing.sm),
         verticalArrangement = Arrangement.spacedBy(TuxSpacing.md)
     ) {
+        // 1. Create Post Section
+        item {
+            TuxCard(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = TuxSpacing.md, vertical = 10.dp),
+                onClick = { showComposer = true }
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CosmicAvatar(name = me.godname, avatarUrl = me.avatarUrl, concept = me.resolvedConcept, size = 36.dp)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(TuxRadius.pill))
+                            .background(TuxColors.SurfaceInput)
+                            .padding(horizontal = 14.dp, vertical = 9.dp)
+                    ) {
+                        Text(
+                            "Share a dispatch, tale, or video…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TuxColors.TextTertiary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(
+                        onClick = { composerMode = "VIDEO"; showComposer = true },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(Icons.Default.Videocam, contentDescription = "Video", tint = TuxColors.AccentCrimson, modifier = Modifier.size(20.dp))
+                    }
+                    IconButton(
+                        onClick = { composerMode = "IMAGE"; showComposer = true },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(Icons.Default.Image, contentDescription = "Photo", tint = TuxColors.AccentCyan, modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
+        }
+
+        // 2. Celestial Live Streams Section
         item {
             Column {
                 Row(
@@ -371,50 +400,6 @@ private fun PantheonFeedTab(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                    }
-                }
-            }
-        }
-
-        // Compact 1-Row Composer Trigger (keeps feed immediately above the fold)
-        item {
-            TuxCard(
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = TuxSpacing.md, vertical = 10.dp),
-                onClick = { showComposer = true }
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    CosmicAvatar(name = me.godname, avatarUrl = me.avatarUrl, concept = me.resolvedConcept, size = 36.dp)
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(TuxRadius.pill))
-                            .background(TuxColors.SurfaceInput)
-                            .padding(horizontal = 14.dp, vertical = 9.dp)
-                    ) {
-                        Text(
-                            "Share a dispatch, tale, or video…",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TuxColors.TextTertiary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    IconButton(
-                        onClick = { composerMode = "VIDEO"; showComposer = true },
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Icon(Icons.Default.Videocam, contentDescription = "Video", tint = TuxColors.AccentCrimson, modifier = Modifier.size(20.dp))
-                    }
-                    IconButton(
-                        onClick = { composerMode = "IMAGE"; showComposer = true },
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Icon(Icons.Default.Image, contentDescription = "Photo", tint = TuxColors.AccentCyan, modifier = Modifier.size(20.dp))
                     }
                 }
             }
@@ -1850,6 +1835,8 @@ private fun WhispersMessengerTab(
             } else {
                 items(thread, key = { it.pmId }) { pm ->
                     val isMe = pm.senderGodId == me.id
+                    var showPmMenu by remember { mutableStateOf(false) }
+
                     Box(Modifier.fillMaxWidth(), contentAlignment = if (isMe) Alignment.CenterEnd else Alignment.CenterStart) {
                         Surface(
                             shape = RoundedCornerShape(
@@ -1859,14 +1846,45 @@ private fun WhispersMessengerTab(
                                 bottomEnd = if (isMe) 4.dp else 16.dp
                             ),
                             color = if (isMe) TuxColors.AccentGold else TuxColors.SurfaceInput,
-                            modifier = Modifier.widthIn(max = 280.dp)
+                            modifier = Modifier
+                                .widthIn(max = 280.dp)
+                                .clickable { showPmMenu = true }
                         ) {
-                            Text(
-                                pm.body,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                                color = if (isMe) TuxColors.CanvasBlack else TuxColors.TextPrimary,
-                                style = MaterialTheme.typography.bodyMedium
+                            Column(Modifier.padding(horizontal = 14.dp, vertical = 9.dp)) {
+                                Text(
+                                    pm.body,
+                                    color = if (isMe) TuxColors.CanvasBlack else TuxColors.TextPrimary,
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                        }
+
+                        DropdownMenu(
+                            expanded = showPmMenu,
+                            onDismissRequest = { showPmMenu = false },
+                            containerColor = TuxColors.SurfaceVariant
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Reply") },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.Send, null, modifier = Modifier.size(16.dp)) },
+                                onClick = {
+                                    showPmMenu = false
+                                    pmBody = "Replying to \"${pm.body.take(30)}\": "
+                                }
                             )
+                            if (isMe) {
+                                DropdownMenuItem(
+                                    text = { Text("Delete Whisper", color = TuxColors.WarningCoral) },
+                                    leadingIcon = { Icon(Icons.Default.Delete, null, tint = TuxColors.WarningCoral, modifier = Modifier.size(16.dp)) },
+                                    onClick = {
+                                        showPmMenu = false
+                                        scope.launch {
+                                            runCatching { ApiClient.service.deleteMessage(pm.pmId) }
+                                            repo.refreshFypLive()
+                                        }
+                                    }
+                                )
+                            }
                         }
                     }
                 }

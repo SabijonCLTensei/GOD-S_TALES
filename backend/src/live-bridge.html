@@ -1,41 +1,134 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
   <title>GOD'S TALES Live Bridge</title>
   <style>
-    html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; font-family: system-ui, sans-serif; color: #fff; }
-    video { position: fixed; inset: 0; width: 100vw; height: 100vh; object-fit: cover; background: #000; z-index: 1; }
-    canvas#cv { position: fixed; inset: 0; width: 100vw; height: 100vh; display: none; pointer-events: none; z-index: 2; }
-    img#frameImg { position: fixed; inset: 0; width: 100vw; height: 100vh; object-fit: cover; display: none; pointer-events: none; z-index: 3; background: #000; }
+    html,
+    body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: #000;
+      overflow: hidden;
+      font-family: system-ui, sans-serif;
+      color: #fff;
+    }
+
+    video {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      object-fit: cover;
+      background: #000;
+      z-index: 1;
+    }
+
+    canvas#cv {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      display: none;
+      pointer-events: none;
+      z-index: 2;
+    }
+
+    img#frameImg {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      object-fit: cover;
+      display: none;
+      pointer-events: none;
+      z-index: 3;
+      background: #000;
+    }
+
     #status {
-      position: fixed; top: 12px; left: 12px; z-index: 20;
-      background: rgba(0,0,0,0.62); padding: 4px 10px; border-radius: 999px;
-      font-size: 11px; font-weight: 700; color: #face15; border: 1px solid rgba(255,255,255,0.18);
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      z-index: 20;
+      background: rgba(0, 0, 0, 0.62);
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      color: #face15;
+      border: 1px solid rgba(255, 255, 255, 0.18);
     }
+
     #unmute {
-      position: fixed; top: 58px; right: 12px; z-index: 20; display: none;
-      background: #fe2c55; color: #fff; border: none; border-radius: 999px;
-      padding: 6px 12px; font-size: 12px; font-weight: 700;
+      position: fixed;
+      top: 58px;
+      right: 12px;
+      z-index: 20;
+      display: none;
+      background: #fe2c55;
+      color: #fff;
+      border: none;
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 12px;
+      font-weight: 700;
     }
+
     #overlay {
-      position: fixed; inset: 0; z-index: 15; display: flex; flex-direction: column;
-      align-items: center; justify-content: center; gap: 10px; padding: 20px; text-align: center;
+      position: fixed;
+      inset: 0;
+      z-index: 15;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      padding: 20px;
+      text-align: center;
       pointer-events: auto;
     }
+
     #overlayMsg {
-      background: rgba(0,0,0,0.74); color: #fff; font-size: 13px; font-weight: 600;
-      padding: 8px 14px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.2); max-width: 320px;
+      background: rgba(0, 0, 0, 0.74);
+      color: #fff;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 8px 14px;
+      border-radius: 12px;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      max-width: 320px;
     }
-    #overlayBtns { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+
+    #overlayBtns {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+
     .ov-btn {
-      border: none; border-radius: 999px; padding: 7px 14px; font-size: 12px; font-weight: 700;
-      background: #fe2c55; color: #fff;
+      border: none;
+      border-radius: 999px;
+      padding: 7px 14px;
+      font-size: 12px;
+      font-weight: 700;
+      background: #fe2c55;
+      color: #fff;
     }
-    .ov-btn.alt { background: rgba(0,0,0,0.78); color: #20d5ec; border: 1px solid rgba(32,213,236,0.55); }
+
+    .ov-btn.alt {
+      background: rgba(0, 0, 0, 0.78);
+      color: #20d5ec;
+      border: 1px solid rgba(32, 213, 236, 0.55);
+    }
   </style>
 </head>
+
 <body>
   <video id="video" autoplay playsinline webkit-playsinline muted></video>
   <canvas id="cv"></canvas>
@@ -133,7 +226,7 @@
           const dh = vh * scale;
           try {
             ctx.drawImage(videoEl, (cw - dw) / 2, (ch - dh) / 2, dw, dh);
-          } catch (_) {}
+          } catch (_) { }
         }
         canvasRaf = requestAnimationFrame(renderCanvasFrame);
       }
@@ -203,7 +296,7 @@
             if (dataUrl.length <= 220000) {
               ws.send(JSON.stringify({ type: "LIVE_FRAME", streamId, dataUrl }));
             }
-          } catch (_) {}
+          } catch (_) { }
         }, 85);
       }
 
@@ -240,7 +333,7 @@
           if (videoEl.videoWidth > 0 || renderMode === "frame") setOverlay("");
         }).catch(() => {
           videoEl.muted = true;
-          videoEl.play().catch(() => {});
+          videoEl.play().catch(() => { });
         });
       };
 
@@ -250,7 +343,7 @@
 
       function sendTelemetry(payload) {
         if (ws && ws.readyState === WebSocket.OPEN) {
-          try { ws.send(JSON.stringify({ type: "TELEMETRY", streamId, payload })); } catch (_) {}
+          try { ws.send(JSON.stringify({ type: "TELEMETRY", streamId, payload })); } catch (_) { }
         }
       }
 
@@ -260,9 +353,9 @@
       }
       function postNative(payload) {
         if (window.AndroidLiveBridge && typeof window.AndroidLiveBridge.onEvent === "function") {
-          try { window.AndroidLiveBridge.onEvent(JSON.stringify(payload)); } catch (_) {}
+          try { window.AndroidLiveBridge.onEvent(JSON.stringify(payload)); } catch (_) { }
         }
-        try { window.parent.postMessage(payload, "*"); } catch (_) {}
+        try { window.parent.postMessage(payload, "*"); } catch (_) { }
       }
 
       async function flushIce(peerId, pc) {
@@ -285,14 +378,14 @@
           }
         }).catch(() => {
           videoEl.muted = true;
-          videoEl.play().catch(() => {});
+          videoEl.play().catch(() => { });
           if (role === "VIEWER") unmuteBtn.style.display = "block";
         });
       }
 
       unmuteBtn.onclick = () => {
         videoEl.muted = false;
-        videoEl.play().catch(() => {});
+        videoEl.play().catch(() => { });
         unmuteBtn.style.display = "none";
       };
 
@@ -514,11 +607,20 @@
             const j = await r.json();
             if (Array.isArray(j.iceServers) && j.iceServers.length) rtcCfg = { iceServers: j.iceServers };
           }
-        } catch (_) {}
+        } catch (_) { }
 
         if (role === "HOST") {
           try {
             localStream = await acquireHostMedia();
+            const initialVideoTrack = localStream.getVideoTracks()[0];
+
+            if (initialVideoTrack) {
+              const facing = initialVideoTrack.getSettings().facingMode;
+
+              if (facing === "user" || facing === "environment") {
+                currentCameraFacing = facing;
+              }
+            }
             videoEl.srcObject = localStream;
             videoEl.muted = true;
             videoEl.style.transform = "scaleX(-1)";
@@ -537,117 +639,117 @@
           setStatus("Waiting for Host…");
         }
 
-      let streamEnded = false;
-      let reconnectTimer = null;
+        let streamEnded = false;
+        let reconnectTimer = null;
 
-      function connectWs() {
-        if (streamEnded) return;
-        ws = new WebSocket(wsUrl);
-        ws.onopen = () => {
-          ws.send(JSON.stringify({ type: "JOIN_STREAM", streamId, role, godname, preferredCodec: codecMode }));
-          if (renderMode === "frame" && role === "VIEWER") {
-            ws.send(JSON.stringify({ type: "SET_FRAME_MODE", streamId, enabled: true }));
-          }
-        };
-        ws.onmessage = async (evt) => {
-          let data;
-          try { data = JSON.parse(evt.data); } catch (_) { return; }
+        function connectWs() {
+          if (streamEnded) return;
+          ws = new WebSocket(wsUrl);
+          ws.onopen = () => {
+            ws.send(JSON.stringify({ type: "JOIN_STREAM", streamId, role, godname, preferredCodec: codecMode }));
+            if (renderMode === "frame" && role === "VIEWER") {
+              ws.send(JSON.stringify({ type: "SET_FRAME_MODE", streamId, enabled: true }));
+            }
+          };
+          ws.onmessage = async (evt) => {
+            let data;
+            try { data = JSON.parse(evt.data); } catch (_) { return; }
 
-          try {
-            if (data.type === "LIVE_FRAME" && role === "VIEWER") {
-              if (renderMode !== "frame") applyRenderMode("frame");
-              frameRxCount += 1;
-              frameImgEl.src = data.dataUrl;
-              return;
-            }
-            if (data.type === "FRAME_MODE_DEMAND" && role === "HOST") {
-              if (data.active) startHostFramePump();
-              else stopHostFramePump();
-              return;
-            }
-            if (data.type === "ROOM_STATE") {
-              myClientId = data.clientId;
-              hostClientId = data.hostClientId;
-              postNative({ type: "VIEWER_COUNT", viewerCount: data.viewerCount });
-              if (role === "HOST" && Array.isArray(data.viewerIds)) {
-                const vcMap = data.viewerCodecs || {};
-                for (const vid of data.viewerIds) await createPeer(vid, true, vcMap[vid] || codecMode);
+            try {
+              if (data.type === "LIVE_FRAME" && role === "VIEWER") {
+                if (renderMode !== "frame") applyRenderMode("frame");
+                frameRxCount += 1;
+                frameImgEl.src = data.dataUrl;
+                return;
               }
-            } else if (data.type === "VIEWER_JOINED" && role === "HOST") {
-              postNative({ type: "VIEWER_COUNT", viewerCount: data.viewerCount });
-              const pref = ["vp8", "h264", "vp9", "auto"].includes(data.preferredCodec) ? data.preferredCodec : codecMode;
-              await createPeer(data.clientId, true, pref);
-            } else if (data.type === "VIEWER_LEFT") {
-              const pc = peers.get(data.clientId);
-              if (pc) { pc.close(); peers.delete(data.clientId); }
-              pendingIce.delete(data.clientId);
-              postNative({ type: "VIEWER_COUNT", viewerCount: data.viewerCount });
-            } else if (data.type === "VIEWER_COUNT") {
-              postNative({ type: "VIEWER_COUNT", viewerCount: data.viewerCount });
-            } else if (data.type === "OFFER" && role === "VIEWER") {
-              hostClientId = data.fromClientId;
-              const pc = await createPeer(data.fromClientId, false, codecMode);
-              await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
-              preferCompatibleVideoCodecs(pc, false, codecMode);
-              await flushIce(data.fromClientId, pc);
-              const answer = await pc.createAnswer();
-              await pc.setLocalDescription(answer);
-              ws.send(JSON.stringify({ type: "ANSWER", streamId, targetClientId: data.fromClientId, sdp: pc.localDescription }));
-            } else if (data.type === "REQUEST_OFFER" && role === "HOST" && data.fromClientId) {
-              const pref = ["vp8", "h264", "vp9", "auto"].includes(data.preferredCodec) ? data.preferredCodec : codecMode;
-              await createPeer(data.fromClientId, true, pref);
-            } else if (data.type === "ANSWER" && role === "HOST") {
-              const pc = peers.get(data.fromClientId);
-              if (pc) {
+              if (data.type === "FRAME_MODE_DEMAND" && role === "HOST") {
+                if (data.active) startHostFramePump();
+                else stopHostFramePump();
+                return;
+              }
+              if (data.type === "ROOM_STATE") {
+                myClientId = data.clientId;
+                hostClientId = data.hostClientId;
+                postNative({ type: "VIEWER_COUNT", viewerCount: data.viewerCount });
+                if (role === "HOST" && Array.isArray(data.viewerIds)) {
+                  const vcMap = data.viewerCodecs || {};
+                  for (const vid of data.viewerIds) await createPeer(vid, true, vcMap[vid] || codecMode);
+                }
+              } else if (data.type === "VIEWER_JOINED" && role === "HOST") {
+                postNative({ type: "VIEWER_COUNT", viewerCount: data.viewerCount });
+                const pref = ["vp8", "h264", "vp9", "auto"].includes(data.preferredCodec) ? data.preferredCodec : codecMode;
+                await createPeer(data.clientId, true, pref);
+              } else if (data.type === "VIEWER_LEFT") {
+                const pc = peers.get(data.clientId);
+                if (pc) { pc.close(); peers.delete(data.clientId); }
+                pendingIce.delete(data.clientId);
+                postNative({ type: "VIEWER_COUNT", viewerCount: data.viewerCount });
+              } else if (data.type === "VIEWER_COUNT") {
+                postNative({ type: "VIEWER_COUNT", viewerCount: data.viewerCount });
+              } else if (data.type === "OFFER" && role === "VIEWER") {
+                hostClientId = data.fromClientId;
+                const pc = await createPeer(data.fromClientId, false, codecMode);
                 await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
+                preferCompatibleVideoCodecs(pc, false, codecMode);
                 await flushIce(data.fromClientId, pc);
-              }
-            } else if (data.type === "ICE") {
-              const pc = peers.get(data.fromClientId);
-              if (pc && data.candidate) {
-                if (!pc.remoteDescription) {
+                const answer = await pc.createAnswer();
+                await pc.setLocalDescription(answer);
+                ws.send(JSON.stringify({ type: "ANSWER", streamId, targetClientId: data.fromClientId, sdp: pc.localDescription }));
+              } else if (data.type === "REQUEST_OFFER" && role === "HOST" && data.fromClientId) {
+                const pref = ["vp8", "h264", "vp9", "auto"].includes(data.preferredCodec) ? data.preferredCodec : codecMode;
+                await createPeer(data.fromClientId, true, pref);
+              } else if (data.type === "ANSWER" && role === "HOST") {
+                const pc = peers.get(data.fromClientId);
+                if (pc) {
+                  await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
+                  await flushIce(data.fromClientId, pc);
+                }
+              } else if (data.type === "ICE") {
+                const pc = peers.get(data.fromClientId);
+                if (pc && data.candidate) {
+                  if (!pc.remoteDescription) {
+                    const list = pendingIce.get(data.fromClientId) || [];
+                    list.push(data.candidate);
+                    pendingIce.set(data.fromClientId, list);
+                  } else {
+                    try { await pc.addIceCandidate(new RTCIceCandidate(data.candidate)); } catch (err) { console.warn("ICE error:", err); }
+                  }
+                } else if (!pc && data.candidate && data.fromClientId) {
                   const list = pendingIce.get(data.fromClientId) || [];
                   list.push(data.candidate);
                   pendingIce.set(data.fromClientId, list);
-                } else {
-                  try { await pc.addIceCandidate(new RTCIceCandidate(data.candidate)); } catch (err) { console.warn("ICE error:", err); }
                 }
-              } else if (!pc && data.candidate && data.fromClientId) {
-                const list = pendingIce.get(data.fromClientId) || [];
-                list.push(data.candidate);
-                pendingIce.set(data.fromClientId, list);
+              } else if (data.type === "STREAM_ENDED") {
+                streamEnded = true;
+                if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+                stopHostFramePump();
+                setStatus("Stream Ended");
+                setOverlay("Host disconnected — broadcast ended.");
+                postNative({ type: "STREAM_ENDED" });
+                pendingIce.clear();
+                peers.forEach((pc) => pc.close());
+                peers.clear();
+                remoteStream.getTracks().forEach((t) => remoteStream.removeTrack(t));
+              } else if (["CHAT", "INTERACT"].includes(data.type)) {
+                postNative(data);
               }
-            } else if (data.type === "STREAM_ENDED") {
-              streamEnded = true;
-              if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
-              stopHostFramePump();
-              setStatus("Stream Ended");
-              setOverlay("Host disconnected — broadcast ended.");
-              postNative({ type: "STREAM_ENDED" });
-              pendingIce.clear();
-              peers.forEach((pc) => pc.close());
-              peers.clear();
-              remoteStream.getTracks().forEach((t) => remoteStream.removeTrack(t));
-            } else if (["CHAT", "INTERACT"].includes(data.type)) {
-              postNative(data);
+            } catch (err) {
+              const msg = err && err.message ? err.message : String(err);
+              console.warn("Live bridge signaling error:", err);
+              setStatus("Signal error: " + msg);
+              postNative({ type: "ERROR", message: msg });
             }
-          } catch (err) {
-            const msg = err && err.message ? err.message : String(err);
-            console.warn("Live bridge signaling error:", err);
-            setStatus("Signal error: " + msg);
-            postNative({ type: "ERROR", message: msg });
-          }
-        };
-        ws.onclose = () => {
-          stopHostFramePump();
-          if (streamEnded) return;
-          setStatus("Reconnecting…");
-          if (reconnectTimer) clearTimeout(reconnectTimer);
-          reconnectTimer = setTimeout(connectWs, 2500);
-        };
-      }
+          };
+          ws.onclose = () => {
+            stopHostFramePump();
+            if (streamEnded) return;
+            setStatus("Reconnecting…");
+            if (reconnectTimer) clearTimeout(reconnectTimer);
+            reconnectTimer = setTimeout(connectWs, 2500);
+          };
+        }
 
-      connectWs();
+        connectWs();
       }
 
       window.__liveSend = function (obj) {
@@ -655,12 +757,224 @@
           ws.send(JSON.stringify(Object.assign({ streamId }, obj)));
         }
       };
-      window.__toggleMic = function (on) {
-        if (localStream) localStream.getAudioTracks().forEach((t) => t.enabled = on);
+      window.__toggleCam = (enabled) => {
+        if (localStream) {
+          localStream.getVideoTracks().forEach((t) => {
+            t.enabled = enabled;
+          });
+        }
       };
-      window.__toggleCam = function (on) {
-        if (localStream) localStream.getVideoTracks().forEach((t) => t.enabled = on);
+
+      window.__toggleMic = (enabled) => {
+        if (localStream) {
+          localStream.getAudioTracks().forEach((t) => {
+            t.enabled = enabled;
+          });
+        }
       };
+
+      let currentCameraFacing = "user";
+      let cameraSwitching = false;
+
+      
+window.__switchCamera = async () => {
+  if (cameraSwitching) return;
+
+  if (role !== "HOST") {
+    postNative({
+      type: "CAMERA_SWITCH_ERROR",
+      message: "Only the host can switch cameras."
+    });
+    return;
+  }
+
+  if (!navigator.mediaDevices?.getUserMedia || !localStream) {
+    postNative({
+      type: "CAMERA_SWITCH_ERROR",
+      message: "Camera stream is not available."
+    });
+    return;
+  }
+
+  const oldVideoTrack = localStream.getVideoTracks()[0];
+
+  if (!oldVideoTrack || oldVideoTrack.readyState !== "live") {
+    postNative({
+      type: "CAMERA_SWITCH_ERROR",
+      message: "No active camera track was found."
+    });
+    return;
+  }
+
+  cameraSwitching = true;
+
+  const oldFacing = currentCameraFacing;
+  const nextFacing = oldFacing === "user" ? "environment" : "user";
+  const wasEnabled = oldVideoTrack.enabled;
+  const audioTracks = localStream.getAudioTracks();
+
+  const senders = [];
+
+  for (const pc of peers.values()) {
+    if (!pc || pc.connectionState === "closed") continue;
+
+    const sender = pc.getSenders().find(
+      s => s.track && s.track.kind === "video"
+    );
+
+    if (sender) senders.push(sender);
+  }
+
+  let newStream = null;
+
+  async function acquireCamera(facing) {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: {
+        facingMode: { exact: facing },
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+        frameRate: { ideal: 30 }
+      },
+      audio: false
+    });
+
+    const track = stream.getVideoTracks()[0];
+
+    if (!track || track.readyState !== "live") {
+      stream.getTracks().forEach(t => t.stop());
+      throw new Error("Camera did not provide a valid video track.");
+    }
+
+    const reportedFacing = track.getSettings().facingMode;
+
+    if (
+      reportedFacing &&
+      reportedFacing !== facing
+    ) {
+      stream.getTracks().forEach(t => t.stop());
+      throw new Error(
+        "Wrong camera acquired. Requested " + facing +
+        ", received " + reportedFacing
+      );
+    }
+
+    return stream;
+  }
+
+  async function replaceAllSenders(track) {
+    for (const sender of senders) {
+      await sender.replaceTrack(track);
+    }
+  }
+
+  try {
+    console.log("[CAMERA] Switching:", oldFacing, "->", nextFacing);
+    console.log("[CAMERA] Active video senders:", senders.length);
+
+    // Release the current camera before requesting the other camera.
+    oldVideoTrack.stop();
+
+    console.log("[CAMERA] Old camera released");
+
+    newStream = await acquireCamera(nextFacing);
+
+    const newVideoTrack = newStream.getVideoTracks()[0];
+    newVideoTrack.enabled = wasEnabled;
+
+    console.log(
+      "[CAMERA] New camera acquired:",
+      newVideoTrack.getSettings()
+    );
+
+    // Replace existing WebRTC sender tracks without recreating peers.
+    await replaceAllSenders(newVideoTrack);
+
+    const updatedStream = new MediaStream([
+      ...audioTracks,
+      newVideoTrack
+    ]);
+
+    localStream = updatedStream;
+    videoEl.srcObject = updatedStream;
+
+    videoEl.style.transform =
+      nextFacing === "user" ? "scaleX(-1)" : "none";
+
+    currentCameraFacing = nextFacing;
+
+    videoEl.play().catch(err => {
+      console.warn("[CAMERA] Preview play failed:", err);
+    });
+
+    console.log("[CAMERA] Switch successful:", nextFacing);
+
+    postNative({
+      type: "CAMERA_SWITCH_SUCCESS",
+      facing: nextFacing
+    });
+
+  } catch (error) {
+    console.error("[CAMERA] Switch failed:", error);
+
+    // Release any partially acquired replacement camera.
+    if (newStream) {
+      newStream.getTracks().forEach(track => {
+        if (track.readyState !== "ended") track.stop();
+      });
+    }
+
+    // Recover the original camera.
+    try {
+      console.warn("[CAMERA] Attempting original-camera recovery");
+
+      const recoveryStream = await acquireCamera(oldFacing);
+      const recoveryTrack = recoveryStream.getVideoTracks()[0];
+
+      recoveryTrack.enabled = wasEnabled;
+
+      await replaceAllSenders(recoveryTrack);
+
+      localStream = new MediaStream([
+        ...audioTracks,
+        recoveryTrack
+      ]);
+
+      videoEl.srcObject = localStream;
+
+      videoEl.style.transform =
+        oldFacing === "user" ? "scaleX(-1)" : "none";
+
+      currentCameraFacing = oldFacing;
+
+      videoEl.play().catch(() => {});
+
+      console.log("[CAMERA] Original camera restored");
+
+      postNative({
+        type: "CAMERA_SWITCH_ERROR",
+        message: "Camera switch failed. Original camera was restored. " +
+          (error?.message || "Unknown error")
+      });
+
+    } catch (recoveryError) {
+      console.error("[CAMERA] Recovery failed:", recoveryError);
+
+      // Keep the microphone alive even if camera recovery fails.
+      localStream = new MediaStream(audioTracks);
+      videoEl.srcObject = localStream;
+
+      postNative({
+        type: "CAMERA_SWITCH_ERROR",
+        message: "Camera switch and recovery both failed. " +
+          (recoveryError?.message || "Camera unavailable.")
+      });
+    }
+
+  } finally {
+    cameraSwitching = false;
+  }
+};
+
       window.__setFitMode = function (mode) {
         fitMode = mode === "contain" ? "contain" : "cover";
         videoEl.style.objectFit = fitMode;
@@ -698,4 +1012,5 @@
     })();
   </script>
 </body>
+
 </html>

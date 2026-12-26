@@ -131,6 +131,7 @@ export default function TopUtilityBar({
     }
   };
 
+  const [showAccountSwitcher, setShowAccountSwitcher] = useState(false);
   const avatarSrc = resolveMediaUrl(god?.avatar_url);
 
   return (
@@ -141,7 +142,11 @@ export default function TopUtilityBar({
           className="avatar-orb"
           style={{ width: 34, height: 34, border: "1.5px solid var(--gold)", background: getConceptGradient("Time").background, padding: 0, cursor: "pointer" }}
           onClick={() => onNavigate && onNavigate("DOMAIN")}
-          title={`${god?.godname} — Open Domain`}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setShowAccountSwitcher(true);
+          }}
+          title={`${god?.godname} — Left click to open Domain, Right click to switch account`}
         >
           {avatarSrc ? <img src={avatarSrc} alt={god?.godname} className="avatar-img" /> : getInitials(god?.godname)}
         </button>

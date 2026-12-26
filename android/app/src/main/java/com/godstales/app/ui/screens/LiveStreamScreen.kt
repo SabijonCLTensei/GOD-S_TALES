@@ -103,7 +103,7 @@ fun LiveStreamScreen(
     var transport by remember { mutableStateOf(PlaybackTransport.WEBRTC_BRIDGE) }
     var codecMode by remember { mutableStateOf("vp8") }
     var renderMode by remember { mutableStateOf("video") }
-    var fitCover by remember { mutableStateOf(true) }
+    var fitCover by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
     var showDiagnostics by remember { mutableStateOf(false) }
     var camOn by remember { mutableStateOf(true) }
@@ -287,10 +287,22 @@ fun LiveStreamScreen(
     }
 
     fun sendBridgeJs(js: String) {
-        webViewRef?.post {
-            runCatching { webViewRef?.evaluateJavascript(js, null) }
+    val wv = webViewRef
+    if (wv == null) {
+        Log.e("LiveStreamCamera", "WebView is not initialized")
+        return
+    }
+
+    wv.post {
+        runCatching {
+            wv.evaluateJavascript(js) { result ->
+                Log.d("LiveStreamCamera", "JavaScript result: $result")
+            }
+        }.onFailure { error ->
+            Log.e("LiveStreamCamera", "JavaScript execution failed", error)
         }
     }
+}
 
     fun handleBridgeEvent(raw: String) {
         mainHandler.post {
@@ -337,12 +349,26 @@ fun LiveStreamScreen(
                         errorMessage = "The host ended this live broadcast."
                         onNotify("The host ended this live broadcast.")
                     }
-                    "ERROR" -> {
-                        val msg = json.optString("message")
-                        if (msg.isNotBlank()) {
-                            onNotify(msg)
-                        }
-                    }
+                    "CAMERA_SWITCH_SUCCESS" -> {
+    val facing = json.optString("facing")
+    onNotify(
+        if (facing == "environment") {
+            "Switched to rear camera"
+        } else {
+            "Switched to front camera"
+        }
+    )
+}
+"CAMERA_SWITCH_ERROR" -> {
+    val msg = json.optString("message", "Unable to switch camera")
+    onNotify(msg)
+}
+"ERROR" -> {
+    val msg = json.optString("message")
+    if (msg.isNotBlank()) {
+        onNotify(msg)
+    }
+}
                 }
             }.onFailure { err ->
                 Log.w("LiveStream", "Invalid bridge event JSON: ${err.message}")
@@ -501,12 +527,25 @@ fun LiveStreamScreen(
                                     }
                                 }, "AndroidLiveBridge")
                                 webChromeClient = object : WebChromeClient() {
-                                    override fun onPermissionRequest(request: PermissionRequest?) {
-                                        mainHandler.post {
-                                            runCatching { request?.grant(request.resources) }
-                                        }
-                                    }
-                                }
+    override fun onConsoleMessage(message: android.webkit.ConsoleMessage): Boolean {
+        Log.d(
+            "LiveStreamCamera",
+            "JS ${message.messageLevel()}: ${message.message()} " +
+                "(${message.sourceId()}:${message.lineNumber()})"
+        )
+        return true
+    }
+
+    override fun onPermissionRequest(request: PermissionRequest?) {
+        mainHandler.post {
+            runCatching {
+                request?.grant(request.resources)
+            }.onFailure {
+                Log.e("LiveStreamCamera", "Web permission failed", it)
+            }
+        }
+    }
+}
                                 webViewClient = object : WebViewClient() {
                                     override fun onReceivedError(
                                         view: WebView?,
@@ -755,16 +794,46 @@ fun LiveStreamScreen(
                         ) {
                             Icon(if (camOn) Icons.Default.Videocam else Icons.Default.VideocamOff, contentDescription = "Camera", tint = if (camOn) Color.White else TuxColors.AccentCrimson)
                         }
+                        
                         IconButton(
-                            onClick = {
-                                micOn = !micOn
-                                sendBridgeJs("window.__toggleMic && window.__toggleMic($micOn)")
-                                onNotify(if (micOn) "Microphone On" else "Microphone Muted")
-                            },
-                            modifier = Modifier.size(42.dp).background(Color.Black.copy(alpha = 0.6f), CircleShape)
-                        ) {
-                            Icon(if (micOn) Icons.Default.Mic else Icons.Default.MicOff, contentDescription = "Mic", tint = if (micOn) Color.White else TuxColors.AccentCrimson)
-                        }
+    onClick = {
+        Log.d("LiveStreamCamera", "ANDROID BUTTON CLICKED")
+
+        sendBridgeJs("""
+            (function() {
+                console.log("[CAMERA] Android button clicked");
+                console.log("[CAMERA] Function:", typeof window.__switchCamera);
+
+                if (typeof window.__switchCamera !== "function") {
+                    window.AndroidLiveBridge.onEvent(JSON.stringify({
+                        type: "CAMERA_SWITCH_ERROR",
+                        message: "Camera switch function is unavailable."
+                    }));
+                    return "FUNCTION_UNAVAILABLE";
+                }
+
+                Promise.resolve(window.__switchCamera()).catch(function(error) {
+    console.error("[CAMERA] Switch failed:", error);
+    window.AndroidLiveBridge.onEvent(JSON.stringify({
+        type: "CAMERA_SWITCH_ERROR",
+        message: error.message || "Unable to switch camera."
+    }));
+});
+
+                return "SWITCH_REQUESTED";
+            })();
+        """.trimIndent())
+    },
+    modifier = Modifier
+        .size(42.dp)
+        .background(Color.Black.copy(alpha = 0.6f), CircleShape)
+) {
+    Icon(
+        imageVector = Icons.Default.Cameraswitch,
+        contentDescription = "Switch Camera",
+        tint = Color.White
+    )
+}
                     }
                 }
             }

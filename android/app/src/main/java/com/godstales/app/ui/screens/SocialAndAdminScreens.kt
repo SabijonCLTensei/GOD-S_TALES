@@ -5,7 +5,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -16,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.godstales.app.data.UniverseRepository
 import com.godstales.app.network.ApiClient
 import com.godstales.app.ui.components.TuxBadge
@@ -353,16 +356,26 @@ fun AdminGovernanceScreen(repo: UniverseRepository, onNotify: (String) -> Unit) 
         return
     }
 
-    val tabs = listOf(
-        "DP Control",
-        "Games (${ov.games.size})",
-        "Concepts (${ov.pendingConcepts.size})",
-        "Reports (${ov.reports.size})"
+    val categories = listOf(
+        "1. Platform Overview",
+        "2. Users & Accounts",
+        "3. Content Management",
+        "4. Modes & Nav",
+        "5. Whisper Messaging",
+        "6. Live Streaming",
+        "7. Arcade & Games",
+        "8. Worlds & Communities",
+        "9. DP & Payments",
+        "10. System Notifications",
+        "11. Media & Storage",
+        "12. Security & Privacy",
+        "13. System Config"
     )
+    var selectedCat by remember { mutableIntStateOf(0) }
 
     Column(modifier = Modifier.fillMaxSize().background(TuxColors.BaseSurface)) {
         Text(
-            "GOD Governance",
+            "GOD Governance Console",
             style = MaterialTheme.typography.displaySmall,
             color = TuxColors.TextPrimary,
             modifier = Modifier.padding(horizontal = TuxSpacing.lg, vertical = TuxSpacing.sm)
@@ -381,7 +394,19 @@ fun AdminGovernanceScreen(repo: UniverseRepository, onNotify: (String) -> Unit) 
             }
         }
 
-        TuxUnderlineTabBar(tabs = tabs, selectedIndex = tabIndex, onSelect = { tabIndex = it })
+        // 13 Category Filter Chips
+        LazyRow(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = TuxSpacing.lg, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            items(categories.size) { idx ->
+                FilterChip(
+                    selected = selectedCat == idx,
+                    onClick = { selectedCat = idx },
+                    label = { Text(categories[idx], fontSize = 11.sp, fontWeight = if (selectedCat == idx) FontWeight.Bold else FontWeight.Normal) }
+                )
+            }
+        }
 
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth(),

@@ -27,6 +27,7 @@ const liveRoutes = require("./routes/live");
 const storiesRoutes = require("./routes/stories");
 const activityRoutes = require("./routes/activity");
 const callsRoutes = require("./routes/calls");
+const notificationsRoutes = require("./routes/notifications");
 
 function createApp() {
   const app = express();
@@ -114,6 +115,7 @@ function createApp() {
   app.use("/api/stories", storiesRoutes);
   app.use("/api/activity", activityRoutes);
   app.use("/api/calls", callsRoutes);
+  app.use("/api/notifications", notificationsRoutes);
   app.use("/api", uploadRoutes);
   app.use("/api", godsRoutes);
 
@@ -186,9 +188,25 @@ function attachSignalingServers(server, app) {
     }
   }
 
+  function broadcastLiveStatus(godId, liveStatus, streamId = null) {
+    const msg = JSON.stringify({
+      type: "LIVE_STATUS_CHANGE",
+      godId: String(godId),
+      live_status: liveStatus,
+      active_stream_id: streamId,
+      at: new Date().toISOString()
+    });
+    for (const [, set] of userSockets.entries()) {
+      for (const sock of set) {
+        if (sock.readyState === sock.OPEN) sock.send(msg);
+      }
+    }
+  }
+
   app.locals.pushToUser = pushToUser;
   app.locals.isUserBusyInCall = isUserBusyInCall;
   app.locals.getOnlineGodIds = () => Array.from(userSockets.keys());
+  app.locals.broadcastLiveStatus = broadcastLiveStatus;
 
   server.on("upgrade", async (request, socket, head) => {
     const pathname = new URL(request.url, "http://localhost").pathname;

@@ -52,9 +52,50 @@ export default function DivinePowerView({ activeGod, onRefreshDashboard, notify 
     }
   };
 
+  const handlePurchaseDp = async (packageId, dpTitle) => {
+    try {
+      const res = await api.initiateDpPurchase({ package_id: packageId });
+      if (res.order?.order_id) {
+        await api.verifyDpPurchaseWebhook({ order_id: res.order.order_id, status: "COMPLETED" });
+        notify(`Purchased ${dpTitle}! Balance credited.`);
+        await Promise.all([loadData(), onRefreshDashboard()]);
+      }
+    } catch (err) {
+      notify(err.message || "DP purchase failed.");
+    }
+  };
+
   return (
-    <div className="grid-2">
-      <form onSubmit={handleGift} className="card">
+    <div>
+      {/* Buy DP Section (Part 14) */}
+      <div className="card" style={{ marginBottom: "1rem", borderColor: "var(--gold)" }}>
+        <h3 style={{ marginTop: 0, color: "var(--gold)" }}>Buy Divine Power (DP) — PHP Packages</h3>
+        <p style={{ fontSize: "0.85rem", color: "var(--text-muted)" }}>
+          Official PHP pricing packages with instant server-verified ledger crediting.
+        </p>
+        <div className="grid-3">
+          <div className="card" style={{ background: "var(--bg-elevated)", marginBottom: 0 }}>
+            <strong>10,000 DP</strong>
+            <div style={{ color: "var(--gold)", fontWeight: 800, fontSize: "1.2rem", margin: "0.25rem 0" }}>₱100 PHP</div>
+            <button className="btn btn-primary" onClick={() => handlePurchaseDp("DP_10K", "10,000 DP")}>Buy Package</button>
+          </div>
+          <div className="card" style={{ background: "var(--bg-elevated)", marginBottom: 0 }}>
+            <strong>50,000 DP</strong>
+            <div style={{ color: "var(--gold)", fontWeight: 800, fontSize: "1.2rem", margin: "0.25rem 0" }}>₱450 PHP</div>
+            <span style={{ fontSize: "0.75rem", color: "var(--emerald)" }}>10% Bonus</span>
+            <button className="btn btn-primary" onClick={() => handlePurchaseDp("DP_50K", "50,000 DP")} style={{ marginTop: "0.25rem" }}>Buy Package</button>
+          </div>
+          <div className="card" style={{ background: "var(--bg-elevated)", marginBottom: 0 }}>
+            <strong>100,000 DP</strong>
+            <div style={{ color: "var(--gold)", fontWeight: 800, fontSize: "1.2rem", margin: "0.25rem 0" }}>₱800 PHP</div>
+            <span style={{ fontSize: "0.75rem", color: "var(--emerald)" }}>20% Bonus</span>
+            <button className="btn btn-primary" onClick={() => handlePurchaseDp("DP_100K", "100,000 DP")} style={{ marginTop: "0.25rem" }}>Buy Package</button>
+          </div>
+        </div>
+      </div>
+
+      <div className="grid-2">
+        <form onSubmit={handleGift} className="card">
         <h3 style={{ marginTop: 0 }}>Confirmed 10:100 Divine Power Gifting</h3>
         <p style={{ fontSize: "0.85rem", color: "var(--text-muted)" }}>
           For every <strong>10 DP</strong> you spend, the recipient receives <strong>100 DP</strong>. The 90 DP issuance is explicitly recorded on the immutable ledger.
@@ -112,6 +153,7 @@ export default function DivinePowerView({ activeGod, onRefreshDashboard, notify 
           })}
         </div>
       </div>
+    </div>
     </div>
   );
 }

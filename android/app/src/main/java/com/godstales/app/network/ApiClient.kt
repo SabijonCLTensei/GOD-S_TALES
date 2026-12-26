@@ -44,6 +44,12 @@ interface GodsTalesApi {
     @GET("heavenly/fyp")
     suspend fun getFyp(): FypResponse
 
+    @GET("heavenly/feed")
+    suspend fun getFeed(@Query("filter") filter: String = "ALL"): Map<String, @JvmSuppressWildcards Any>
+
+    @GET("heavenly/discover")
+    suspend fun getDiscover(): Map<String, @JvmSuppressWildcards Any>
+
     @GET("heavenly/leaderboard")
     suspend fun getLeaderboard(@Query("sort") sort: String = "angels"): LeaderboardResponse
 
@@ -52,6 +58,9 @@ interface GodsTalesApi {
 
     @POST("heavenly/messages")
     suspend fun sendMessage(@Body body: Map<String, String>): Map<String, @JvmSuppressWildcards Any>
+
+    @DELETE("heavenly/messages/{pmId}")
+    suspend fun deleteMessage(@Path("pmId") pmId: String): Map<String, @JvmSuppressWildcards Any>
 
     @GET("heavenly/notifications")
     suspend fun getNotifications(): NotificationsResponse
@@ -122,6 +131,12 @@ interface GodsTalesApi {
 
     @POST("dp/gift")
     suspend fun sendGift10x(@Body body: Map<String, @JvmSuppressWildcards Any>): Map<String, @JvmSuppressWildcards Any>
+
+    @POST("dp/purchase/initiate")
+    suspend fun initiateDpPurchase(@Body body: Map<String, @JvmSuppressWildcards Any>): Map<String, @JvmSuppressWildcards Any>
+
+    @POST("dp/purchase/webhook")
+    suspend fun verifyDpPurchaseWebhook(@Body body: Map<String, @JvmSuppressWildcards Any>): Map<String, @JvmSuppressWildcards Any>
 
     // Worlds, Tales, Media, Convo & Avatars
     @GET("worlds")

@@ -109,7 +109,7 @@ export default function LiveStreamModal({
   const [viewerMuted, setViewerMuted] = useState(!isHost);
   const [cameraError, setCameraError] = useState(null);
   const [showDetails, setShowDetails] = useState(false);
-  const [fitCover, setFitCover] = useState(true);
+  const [fitCover, setFitCover] = useState(false);
   const codecModeRef = useRef(codecMode);
 
   useEffect(() => {
@@ -762,6 +762,55 @@ export default function LiveStreamModal({
     const next = !camActive;
     localStreamRef.current.getVideoTracks().forEach((t) => { t.enabled = next; });
     setCamActive(next);
+  };
+
+  const switchCameraTrack = async () => {
+    if (!isHost) return;
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const videoInputs = devices.filter((d) => d.kind === "videoinput");
+      if (videoInputs.length < 2) {
+        notify("Only 1 video input device detected.");
+        return;
+      }
+      const currentTrack = localStreamRef.current?.getVideoTracks()[0];
+      const currentId = currentTrack?.getSettings()?.deviceId;
+      const currentIdx = videoInputs.findIndex((d) => d.deviceId === currentId);
+      const nextIdx = (currentIdx + 1) % videoInputs.length;
+      const nextDevice = videoInputs[nextIdx];
+
+      const newStream = await navigator.mediaDevices.getUserMedia({
+        video: { deviceId: { exact: nextDevice.deviceId } },
+        audio: false
+      });
+      const newVideoTrack = newStream.getVideoTracks()[0];
+      if (!newVideoTrack) return;
+
+      if (localStreamRef.current) {
+        const oldTrack = localStreamRef.current.getVideoTracks()[0];
+        if (oldTrack) {
+          localStreamRef.current.removeTrack(oldTrack);
+          oldTrack.stop();
+        }
+        localStreamRef.current.addTrack(newVideoTrack);
+      }
+
+      if (videoRef.current) {
+        videoRef.current.srcObject = localStreamRef.current;
+      }
+
+      peersRef.current.forEach((pc) => {
+        const sender = pc.getSenders().find((s) => s.track && s.track.kind === "video");
+        if (sender) {
+          sender.replaceTrack(newVideoTrack);
+        }
+      });
+
+      notify(`Switched camera to ${nextDevice.label || `Device ${nextIdx + 1}`}`);
+    } catch (err) {
+      console.error("switchCameraTrack failed:", err);
+      notify("Could not switch camera track.");
+    }
   };
 
   const toggleMic = () => {

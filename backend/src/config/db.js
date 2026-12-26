@@ -59,7 +59,12 @@ async function ensureSchemaUpgrades(executor) {
     "ALTER TABLE convo_message ADD COLUMN IF NOT EXISTS media_url TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE convo_message ADD COLUMN IF NOT EXISTS media_type VARCHAR(16) NOT NULL DEFAULT ''",
     "ALTER TABLE tale ADD COLUMN IF NOT EXISTS is_pinned BOOLEAN NOT NULL DEFAULT FALSE",
-    "CREATE TABLE IF NOT EXISTS world_ban (ban_id UUID PRIMARY KEY DEFAULT gen_random_uuid(), world_id UUID NOT NULL, god_id UUID NOT NULL, banned_by_god_id UUID NULL, reason TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), UNIQUE (world_id, god_id))"
+    "CREATE TABLE IF NOT EXISTS world_ban (ban_id UUID PRIMARY KEY DEFAULT gen_random_uuid(), world_id UUID NOT NULL, god_id UUID NOT NULL, banned_by_god_id UUID NULL, reason TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), UNIQUE (world_id, god_id))",
+    "ALTER TABLE god_profile ADD COLUMN IF NOT EXISTS live_status VARCHAR(20) NOT NULL DEFAULT 'OFFLINE'",
+    "ALTER TABLE god_profile ADD COLUMN IF NOT EXISTS active_stream_id UUID NULL",
+    "CREATE TABLE IF NOT EXISTS dp_purchase_order (order_id UUID PRIMARY KEY DEFAULT gen_random_uuid(), god_id UUID NOT NULL, dp_amount NUMERIC(16, 2) NOT NULL, php_amount NUMERIC(10, 2) NOT NULL, payment_provider VARCHAR(40) NOT NULL DEFAULT 'PAYMONGO', provider_tx_id VARCHAR(120) NULL, status VARCHAR(24) NOT NULL DEFAULT 'PENDING', idempotency_key VARCHAR(120) UNIQUE NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), completed_at TIMESTAMPTZ NULL)",
+    "CREATE TABLE IF NOT EXISTS user_push_subscription (subscription_id UUID PRIMARY KEY DEFAULT gen_random_uuid(), god_id UUID NOT NULL, endpoint TEXT NOT NULL, keys_json JSONB NOT NULL DEFAULT '{}'::jsonb, platform VARCHAR(16) NOT NULL DEFAULT 'WEB', updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), UNIQUE (god_id, endpoint))",
+    "CREATE TABLE IF NOT EXISTS user_notification_setting (setting_id UUID PRIMARY KEY DEFAULT gen_random_uuid(), god_id UUID NOT NULL, category VARCHAR(40) NOT NULL, enabled BOOLEAN NOT NULL DEFAULT TRUE, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), UNIQUE (god_id, category))"
   ];
   for (const sql of statements) {
     await executor.query(sql);

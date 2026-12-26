@@ -51,12 +51,20 @@ export default function HeavenlyView({
 
   const loadAll = async (sort = sortBy) => {
     try {
-      const [fypRes, lbRes, msgRes] = await Promise.all([
-        api.getFyp(),
-        api.getLeaderboard(sort),
-        api.getMessages()
+      const [feedRes, discoverRes, fypRes, lbRes, msgRes] = await Promise.all([
+        api.getFeed().catch(() => ({ feed: [] })),
+        api.getDiscover().catch(() => ({ recommended_gods: [], recommended_worlds: [] })),
+        api.getFyp().catch(() => ({})),
+        api.getLeaderboard(sort).catch(() => ({ leaderboard: [] })),
+        api.getMessages().catch(() => ({ messages: [] }))
       ]);
-      setFyp(fypRes);
+      setFyp({
+        ...fypRes,
+        following_feed: feedRes.feed || fypRes.following_feed || [],
+        recommended_gods: discoverRes.recommended_gods || fypRes.recommended_gods || [],
+        recommended_worlds: discoverRes.recommended_worlds || fypRes.recommended_worlds || [],
+        trending_tags: discoverRes.trending_tags || fypRes.trending_tags || []
+      });
       setLeaderboard(lbRes.leaderboard || []);
       setMessages(msgRes.messages || []);
       if (!activePeerId) {

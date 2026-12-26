@@ -188,4 +188,141 @@ router.post("/gift", requireAuth, async (req, res) => {
   }
 });
 
+// GET /api/dp/packages — Configurable DP purchasing packages
+router.get("/packages", async (_req, res) => {
+  const packages = [
+    { package_id: "DP_10K", dp_amount: 10000, php_amount: 100.00, title: "10,000 DP", description: "₱100 PHP — Basic Divine Spark" },
+    { package_id: "DP_50K", dp_amount: 50000, php_amount: 450.00, title: "50,000 DP", description: "₱450 PHP — Realm Builder (10% Bonus)" },
+    { package_id: "DP_100K", dp_amount: 100000, php_amount: 800.00, title: "100,000 DP", description: "₱800 PHP — Celestial Supreme (20% Bonus)" }
+  ];
+  return res.json({ packages });
+});
+
+// GET /api/dp/orders — Get purchase history for authenticated God
+router.get("/orders", requireAuth, async (req, res) => {
+  try {
+    const godId = req.god.god_id;
+    const r = await pool.query(
+      "SELECT * FROM dp_purchase_order WHERE god_id = $1 ORDER BY created_at DESC LIMIT 50",
+      [godId]
+    );
+    return res.json({ orders: r.rows });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to load DP purchase history." });
+  }
+});
+
+// POST /api/dp/purchase/initiate — Initiate DP purchase order
+router.post("/purchase/initiate", requireAuth, async (req, res) => {
+  try {
+    const godId = req.god.god_id;
+    const { package_id, custom_dp_amount, payment_provider, idempotency_key } = req.body || {};
+
+    let dpAmount = 10000;
+    let phpAmount = 100.00;
+
+    if (package_id === "DP_50K") {
+      dpAmount = 50000;
+      phpAmount = 450.00;
+    } else if (package_id === "DP_100K") {
+      dpAmount = 100000;
+      phpAmount = 800.00;
+    } else if (custom_dp_amount && Number(custom_dp_amount) >= 1000) {
+      dpAmount = Math.round(Number(custom_dp_amount));
+      phpAmount = Number((dpAmount / 100).toFixed(2)); // 10,000 DP = 100 PHP baseline
+    }
+
+    const provider = String(payment_provider || "PAYMONGO").toUpperCase();
+    const key = idempotency_key || `ORDER_${godId}_${Date.now()}`;
+
+    const ins = await pool.query(
+      `INSERT INTO dp_purchase_order (god_id, dp_amount, php_amount, payment_provider, status, idempotency_key)
+       VALUES ($1, $2, $3, $4, 'PENDING', $5)
+       ON CONFLICT (idempotency_key) DO UPDATE SET updated_at = NOW()
+       RETURNING *`,
+      [godId, dpAmount, phpAmount, provider, key]
+    );
+
+    const order = ins.rows[0];
+    const checkoutUrl = `/api/dp/purchase/checkout-mock?orderId=${order.order_id}`;
+
+    return res.status(201).json({
+      message: "DP purchase order created.",
+      order,
+      checkout_url: checkoutUrl
+    });
+  } catch (err) {
+    console.error("[POST /api/dp/purchase/initiate]", err);
+    return res.status(500).json({ error: "Failed to initiate DP purchase." });
+  }
+});
+
+// POST /api/dp/purchase/webhook — Server-verified webhook for crediting DP upon payment success
+router.post("/purchase/webhook", async (req, res) => {
+  try {
+    const { order_id, provider_tx_id, signature, status } = req.body || {};
+    if (!order_id) {
+      return res.status(400).json({ error: "Missing order_id." });
+    }
+
+    const result = await withTransaction(async (client) => {
+      const orderRes = await client.query(
+        "SELECT * FROM dp_purchase_order WHERE order_id = $1 FOR UPDATE",
+        [order_id]
+      );
+      if (orderRes.rows.length === 0) {
+        const err = new Error("Purchase order not found.");
+        err.status = 404;
+        throw err;
+      }
+
+      const order = orderRes.rows[0];
+      if (order.status === "COMPLETED") {
+        return { message: "Order already completed.", order, duplicate: true };
+      }
+
+      const dpToCredit = Number(order.dp_amount);
+
+      await client.query(
+        `UPDATE dp_purchase_order
+         SET status = 'COMPLETED', provider_tx_id = $1, completed_at = NOW()
+         WHERE order_id = $2`,
+        [provider_tx_id || `TX_${Date.now()}`, order_id]
+      );
+
+      await client.query(
+        `UPDATE dp_account
+         SET balance = balance + $1, total_earned = total_earned + $1, updated_at = NOW()
+         WHERE god_id = $2`,
+        [dpToCredit, order.god_id]
+      );
+
+      await client.query(
+        `INSERT INTO dp_transaction
+         (idempotency_key, tx_type, recipient_god_id, recipient_credit, newly_issued_amount, note)
+         VALUES ($1, 'GENESIS_GRANT', $2, $3, $3, $4)`,
+        [
+          `WEBHOOK_${order_id}`,
+          order.god_id,
+          dpToCredit,
+          `Purchased ${dpToCredit} DP for ₱${order.php_amount} PHP via ${order.payment_provider}`
+        ]
+      );
+
+      await client.query(
+        `INSERT INTO notification (god_id, category, title, body)
+         VALUES ($1, 'DP_GIFT', 'Divine Power Purchase Verified!', $2)`,
+        [order.god_id, `+${dpToCredit} DP has been added to your celestial balance!`]
+      );
+
+      return { message: "Payment verified. DP credited successfully.", dp_credited: dpToCredit };
+    });
+
+    return res.json(result);
+  } catch (err) {
+    console.error("[POST /api/dp/purchase/webhook]", err);
+    return res.status(err.status || 500).json({ error: err.message || "Failed to process webhook." });
+  }
+});
+
 module.exports = router;

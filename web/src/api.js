@@ -393,6 +393,22 @@ export const api = {
   getCheckinStatus: () => request("/vault/checkin"),
   claimDailyCheckin: () => request("/vault/checkin", { method: "POST" }),
 
+  // Heavenly Realm Feed & Discover Separation
+  getFeed: (filter = "ALL") => request(`/heavenly/feed?filter=${encodeURIComponent(filter)}`),
+  getDiscover: () => request("/heavenly/discover"),
+
+  // Divine Power Purchase
+  getDpPackages: () => request("/dp/packages"),
+  getDpOrders: () => request("/dp/orders"),
+  initiateDpPurchase: (payload) => request("/dp/purchase/initiate", { method: "POST", body: JSON.stringify(payload) }),
+  verifyDpPurchaseWebhook: (payload) => request("/dp/purchase/webhook", { method: "POST", body: JSON.stringify(payload) }),
+
+  // Push Notifications & Settings
+  getNotificationPreferences: () => request("/notifications/preferences"),
+  updateNotificationPreference: (category, enabled) => request("/notifications/preferences", { method: "POST", body: JSON.stringify({ category, enabled }) }),
+  registerPushToken: (payload) => request("/notifications/push-token", { method: "POST", body: JSON.stringify(payload) }),
+  unregisterPushToken: (endpoint) => request("/notifications/push-token", { method: "DELETE", body: JSON.stringify({ endpoint }) }),
+
   getGodProfile: (godId) => request(`/gods/${godId}`),
   searchUniverse: (q, type = "ALL") => request(`/search?q=${encodeURIComponent(q)}&type=${encodeURIComponent(type)}`),
   submitReport: (payload) => request("/reports", { method: "POST", body: JSON.stringify(payload) }),

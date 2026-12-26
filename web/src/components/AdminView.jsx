@@ -66,9 +66,40 @@ export default function AdminView({ notify, onRefreshDashboard }) {
     }
   };
 
+  const [activeCategory, setActiveCategory] = useState("1. Platform Overview");
+
+  const categories = [
+    "1. Platform Overview",
+    "2. Users & Accounts",
+    "3. Content Management",
+    "4. Modes & Navigation",
+    "5. Whisper & Communication",
+    "6. Live Streaming",
+    "7. Arcade & Games",
+    "8. Worlds & Communities",
+    "9. Divine Power & Payments",
+    "10. Notifications",
+    "11. Media & Storage",
+    "12. Security & Privacy",
+    "13. System Configuration"
+  ];
+
   return (
     <div>
-      <h2>Platform Administration — Creation, Destruction & Modification</h2>
+      <h2>Platform Governance — 13 Admin Categories</h2>
+
+      <div style={{ display: "flex", gap: "0.4rem", overflowX: "auto", paddingBottom: "0.5rem", marginBottom: "1rem" }}>
+        {categories.map((cat) => (
+          <button
+            key={cat}
+            className={`btn ${activeCategory === cat ? "btn-primary" : ""}`}
+            onClick={() => setActiveCategory(cat)}
+            style={{ fontSize: "0.78rem", whiteSpace: "nowrap", flexShrink: 0 }}
+          >
+            {cat}
+          </button>
+        ))}
+      </div>
 
       <div className="grid-4" style={{ marginBottom: "1rem" }}>
         <div className="card" style={{ marginBottom: 0 }}>

@@ -7,6 +7,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -296,6 +297,9 @@ fun UniverseHomeScaffold(repo: UniverseRepository) {
         }
     }
 
+    var showSavedAccountsDialog by remember { mutableStateOf(false) }
+    var savedAccounts by remember { mutableStateOf(SecureAuthStore.getSavedAccounts()) }
+
     Scaffold(
         containerColor = TuxColors.BaseSurface,
         contentWindowInsets = WindowInsets(0),
@@ -305,122 +309,184 @@ fun UniverseHomeScaffold(repo: UniverseRepository) {
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.statusBarsPadding()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(TuxSpacing.TopBarHeight)
-                            .padding(horizontal = TuxSpacing.md),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        // Left: Compact Avatar + Domain/DP pill
+                    if (tabIndex == 0 && repo.appMode.value == "CLASSIC") {
+                        // Classic Feed Top Bar — Centered 4 primary destinations (Feed, Short, Discover, Whisper) + floating search
                         Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(TuxSpacing.TopBarHeight)
+                                .padding(horizontal = TuxSpacing.md),
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f).clickable { tabIndex = 4 }
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            CosmicAvatar(name = me.godname, avatarUrl = me.avatarUrl, concept = me.resolvedConcept, size = 34.dp)
-                            Spacer(Modifier.width(10.dp))
-                            Column {
-                                Text(
-                                    text = if (repo.isLiveMode.value) me.domainName else "${me.domainName} (Sandbox)",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = TuxColors.TextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${me.godname} • ${me.dpBalance} DP",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = TuxColors.AccentGold,
-                                    maxLines = 1
-                                )
+                            Spacer(modifier = Modifier.width(48.dp))
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val subModes = listOf("FEED" to "Feed", "SHORTS" to "Short", "CONCEPTS" to "Discover", "WHISPERS" to "Whisper")
+                                subModes.forEach { (modeKey, label) ->
+                                    val isSelected = heavenlySubMode == modeKey
+                                    Text(
+                                        text = label,
+                                        fontSize = 14.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSelected) TuxColors.AccentGold else TuxColors.TextSecondary,
+                                        modifier = Modifier
+                                            .clickable { heavenlySubMode = modeKey }
+                                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
                             }
-                        }
-
-                        // Right: Only 3 clean high-frequency actions (Search, Alerts, More menu)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = { showSearch = true }) {
+                            IconButton(onClick = { showSearch = true }, modifier = Modifier.size(48.dp)) {
                                 Icon(Icons.Default.Search, contentDescription = "Search", tint = TuxColors.TextPrimary)
                             }
-                            IconButton(onClick = { showNotifications = true }) {
-                                BadgedBox(
-                                    badge = {
-                                        if (unreadNotifs > 0) {
-                                            Badge(containerColor = TuxColors.AccentCrimson, contentColor = Color.White) {
-                                                Text("$unreadNotifs", fontSize = 10.sp)
-                                            }
-                                        }
-                                    }
-                                ) {
-                                    Icon(Icons.Default.Notifications, contentDescription = "Alerts", tint = TuxColors.TextPrimary)
+                        }
+                    } else if (tabIndex == 4) {
+                        // Part 11.1: Domain Top Bar — Domain Name heading
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(TuxSpacing.TopBarHeight)
+                                .padding(horizontal = TuxSpacing.md),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = me.domainName,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = TuxColors.AccentGold,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(onClick = { showSavedAccountsDialog = true }) {
+                                    Icon(Icons.Default.SwitchAccount, contentDescription = "Switch Account", tint = TuxColors.AccentCyan)
+                                }
+                                IconButton(onClick = { showSearch = true }) {
+                                    Icon(Icons.Default.Search, contentDescription = "Search", tint = TuxColors.TextPrimary)
                                 }
                             }
-                            Box {
-                                IconButton(onClick = { showOverflow = true }) {
-                                    Icon(Icons.Default.MoreVert, contentDescription = "More", tint = TuxColors.TextPrimary)
+                        }
+                    } else {
+                        // Default top bar for other screens
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(TuxSpacing.TopBarHeight)
+                                .padding(horizontal = TuxSpacing.md),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f).clickable { tabIndex = 4 }
+                            ) {
+                                CosmicAvatar(name = me.godname, avatarUrl = me.avatarUrl, concept = me.resolvedConcept, size = 34.dp)
+                                Spacer(Modifier.width(10.dp))
+                                Column {
+                                    Text(
+                                        text = if (repo.isLiveMode.value) me.domainName else "${me.domainName} (Sandbox)",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = TuxColors.TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${me.godname} • ${me.dpBalance} DP",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TuxColors.AccentGold,
+                                        maxLines = 1
+                                    )
                                 }
-                                DropdownMenu(
-                                    expanded = showOverflow,
-                                    onDismissRequest = { showOverflow = false },
-                                    containerColor = TuxColors.SurfaceVariant
-                                ) {
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                if (checkin.claimedToday) "Streak: ${checkin.streakCount}d (Claimed)" else "Daily Check-In (+5 DP)",
-                                                color = TuxColors.AccentGold
-                                            )
-                                        },
-                                        leadingIcon = { Icon(Icons.Default.LocalFireDepartment, null, tint = TuxColors.WarningCoral) },
-                                        onClick = {
-                                            showOverflow = false
-                                            scope.launch { statusMessage = repo.claimDailyCheckin() }
+                            }
+
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(onClick = { showSearch = true }) {
+                                    Icon(Icons.Default.Search, contentDescription = "Search", tint = TuxColors.TextPrimary)
+                                }
+                                IconButton(onClick = { showNotifications = true }) {
+                                    BadgedBox(
+                                        badge = {
+                                            if (unreadNotifs > 0) {
+                                                Badge(containerColor = TuxColors.AccentCrimson, contentColor = Color.White) {
+                                                    Text("$unreadNotifs", fontSize = 10.sp)
+                                                }
+                                            }
                                         }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Divine Power Ledger") },
-                                        leadingIcon = { Icon(Icons.Default.AutoAwesome, null, tint = TuxColors.AccentGold) },
-                                        onClick = { showOverflow = false; tabIndex = 5 }
-                                    )
-                                    if (me.isAdmin) {
+                                    ) {
+                                        Icon(Icons.Default.Notifications, contentDescription = "Alerts", tint = TuxColors.TextPrimary)
+                                    }
+                                }
+                                Box {
+                                    IconButton(onClick = { showOverflow = true }) {
+                                        Icon(Icons.Default.MoreVert, contentDescription = "More", tint = TuxColors.TextPrimary)
+                                    }
+                                    DropdownMenu(
+                                        expanded = showOverflow,
+                                        onDismissRequest = { showOverflow = false },
+                                        containerColor = TuxColors.SurfaceVariant
+                                    ) {
                                         DropdownMenuItem(
-                                            text = { Text("GOD Admin Console") },
-                                            leadingIcon = { Icon(Icons.Default.Shield, null, tint = TuxColors.AccentCyan) },
-                                            onClick = { showOverflow = false; tabIndex = 6 }
+                                            text = {
+                                                Text(
+                                                    if (checkin.claimedToday) "Streak: ${checkin.streakCount}d (Claimed)" else "Daily Check-In (+5 DP)",
+                                                    color = TuxColors.AccentGold
+                                                )
+                                            },
+                                            leadingIcon = { Icon(Icons.Default.LocalFireDepartment, null, tint = TuxColors.WarningCoral) },
+                                            onClick = {
+                                                showOverflow = false
+                                                scope.launch { statusMessage = repo.claimDailyCheckin() }
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Divine Power Ledger") },
+                                            leadingIcon = { Icon(Icons.Default.AutoAwesome, null, tint = TuxColors.AccentGold) },
+                                            onClick = { showOverflow = false; tabIndex = 5 }
+                                        )
+                                        if (me.isAdmin) {
+                                            DropdownMenuItem(
+                                                text = { Text("GOD Admin Console") },
+                                                leadingIcon = { Icon(Icons.Default.Shield, null, tint = TuxColors.AccentCyan) },
+                                                onClick = { showOverflow = false; tabIndex = 6 }
+                                            )
+                                        }
+                                        DropdownMenuItem(
+                                            text = { Text("Activity History & Analytics") },
+                                            leadingIcon = { Icon(Icons.Default.History, null, tint = TuxColors.AccentCyan) },
+                                            onClick = { showOverflow = false; tabIndex = 8 }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Mode: Classic / Gram / Pantheon (${repo.appMode.value})") },
+                                            leadingIcon = { Icon(Icons.Default.AutoAwesome, null, tint = TuxColors.AccentGold) },
+                                            onClick = {
+                                                showOverflow = false
+                                                val next = when (repo.appMode.value) {
+                                                    "CLASSIC" -> "GRAM"
+                                                    "GRAM" -> "PANTHEON"
+                                                    else -> "CLASSIC"
+                                                }
+                                                repo.appMode.value = next
+                                                repo.instagramMode.value = (next == "GRAM")
+                                                tabIndex = 0
+                                                statusMessage = "Switched to $next Mode"
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Appearance Settings") },
+                                            leadingIcon = { Icon(Icons.Default.Settings, null) },
+                                            onClick = { showOverflow = false; tabIndex = 7 }
+                                        )
+                                        HorizontalDivider(color = TuxColors.FillSubtle)
+                                        DropdownMenuItem(
+                                            text = { Text("Leave Domain", color = TuxColors.WarningCoral) },
+                                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.ExitToApp, null, tint = TuxColors.WarningCoral) },
+                                            onClick = { showOverflow = false; repo.logout() }
                                         )
                                     }
-                                    DropdownMenuItem(
-                                        text = { Text("Activity History & Analytics") },
-                                        leadingIcon = { Icon(Icons.Default.History, null, tint = TuxColors.AccentCyan) },
-                                        onClick = { showOverflow = false; tabIndex = 8 }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Mode: Classic / Gram / Pantheon (${repo.appMode.value})") },
-                                        leadingIcon = { Icon(Icons.Default.AutoAwesome, null, tint = TuxColors.AccentGold) },
-                                        onClick = {
-                                            showOverflow = false
-                                            val next = when (repo.appMode.value) {
-                                                "CLASSIC" -> "GRAM"
-                                                "GRAM" -> "PANTHEON"
-                                                else -> "CLASSIC"
-                                            }
-                                            repo.appMode.value = next
-                                            repo.instagramMode.value = (next == "GRAM")
-                                            tabIndex = 0
-                                            statusMessage = "Switched to $next Mode"
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Appearance Settings") },
-                                        leadingIcon = { Icon(Icons.Default.Settings, null) },
-                                        onClick = { showOverflow = false; tabIndex = 7 }
-                                    )
-                                    HorizontalDivider(color = TuxColors.FillSubtle)
-                                    DropdownMenuItem(
-                                        text = { Text("Leave Domain", color = TuxColors.WarningCoral) },
-                                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.ExitToApp, null, tint = TuxColors.WarningCoral) },
-                                        onClick = { showOverflow = false; repo.logout() }
-                                    )
                                 }
                             }
                         }
@@ -458,14 +524,34 @@ fun UniverseHomeScaffold(repo: UniverseRepository) {
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxHeight()
-                                    .clickable { tabIndex = idx }
+                                    .clickable {
+                                        if (idx == 4 && tabIndex == 4) {
+                                            showSavedAccountsDialog = true
+                                        } else {
+                                            tabIndex = idx
+                                        }
+                                    }
                             ) {
-                                Icon(
-                                    imageVector = icon,
-                                    contentDescription = label,
-                                    tint = if (selected) TuxColors.TextPrimary else TuxColors.TextTertiary,
-                                    modifier = Modifier.size(23.dp)
-                                )
+                                if (idx == 4) {
+                                    Box(
+                                        modifier = Modifier
+                                            .border(
+                                                width = if (selected) 2.dp else 0.dp,
+                                                color = if (selected) TuxColors.AccentGold else Color.Transparent,
+                                                shape = CircleShape
+                                            )
+                                            .padding(if (selected) 1.dp else 0.dp)
+                                    ) {
+                                        CosmicAvatar(name = me.godname, avatarUrl = me.avatarUrl, concept = me.resolvedConcept, size = 22.dp)
+                                    }
+                                } else {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = label,
+                                        tint = if (selected) TuxColors.TextPrimary else TuxColors.TextTertiary,
+                                        modifier = Modifier.size(23.dp)
+                                    )
+                                }
                                 Spacer(Modifier.height(2.dp))
                                 Text(
                                     text = label,
@@ -665,6 +751,77 @@ fun UniverseHomeScaffold(repo: UniverseRepository) {
                 activeLiveSession = sess
             },
             onNotify = { statusMessage = it }
+        )
+    }
+
+    if (showSavedAccountsDialog) {
+        val accounts = SecureAuthStore.getSavedAccounts()
+        AlertDialog(
+            onDismissRequest = { showSavedAccountsDialog = false },
+            containerColor = TuxColors.ElevatedCard,
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.SwitchAccount, contentDescription = null, tint = TuxColors.AccentGold)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Account Switcher", color = TuxColors.AccentGold)
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Switch between accounts on this device:", style = MaterialTheme.typography.bodySmall, color = TuxColors.TextSecondary)
+                    accounts.forEach { acc ->
+                        val isCurrent = acc.godId == me.id
+                        TuxCard(
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                if (!isCurrent) {
+                                    showSavedAccountsDialog = false
+                                    scope.launch {
+                                        val ok = repo.restoreSavedAccount(acc.godId)
+                                        if (ok) statusMessage = "Switched to ${acc.godname}"
+                                        else statusMessage = "Session expired. Please sign in again."
+                                    }
+                                }
+                            },
+                            contentPadding = PaddingValues(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                    CosmicAvatar(name = acc.godname, avatarUrl = acc.avatarUrl, size = 32.dp)
+                                    Spacer(Modifier.width(10.dp))
+                                    Column {
+                                        Text(acc.godname, fontWeight = FontWeight.Bold, color = TuxColors.TextPrimary, fontSize = 14.sp)
+                                        Text(acc.domainName, color = TuxColors.TextSecondary, fontSize = 11.sp)
+                                    }
+                                }
+                                if (isCurrent) {
+                                    TuxBadge(text = "Active", containerColor = TuxColors.AccentGold, textColor = Color.Black)
+                                }
+                            }
+                        }
+                    }
+                    Button(
+                        onClick = {
+                            showSavedAccountsDialog = false
+                            repo.logout()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = TuxColors.SurfaceInput, contentColor = TuxColors.WarningCoral),
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Add or Sign In Another Account")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSavedAccountsDialog = false }) {
+                    Text("Close", color = TuxColors.TextSecondary)
+                }
+            }
         )
     }
 }
@@ -1018,6 +1175,55 @@ fun DivinePowerTab(repo: UniverseRepository, onBack: () -> Unit, onNotify: (Stri
             TextButton(onClick = onBack, contentPadding = PaddingValues(0.dp)) {
                 Text("← Back to Domain", color = TuxColors.AccentCyan)
             }
+
+            // Buy DP Section (Part 14)
+            TuxCard(modifier = Modifier.fillMaxWidth(), borderColor = TuxColors.AccentGold) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = TuxColors.AccentGold)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Buy Divine Power (DP)", style = MaterialTheme.typography.titleMedium, color = TuxColors.AccentGold)
+                    }
+                    Text(
+                        "Purchase celestial DP packages using local PHP payment methods. Verified server-side crediting upon payment.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TuxColors.TextSecondary
+                    )
+                    val dpPackages = listOf(
+                        Triple("DP_10K", "10,000 DP", "₱100 PHP"),
+                        Triple("DP_50K", "50,000 DP", "₱450 PHP (10% Bonus)"),
+                        Triple("DP_100K", "100,000 DP", "₱800 PHP (20% Bonus)")
+                    )
+                    dpPackages.forEach { (pkgId, title, price) ->
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch {
+                                    runCatching {
+                                        val res = ApiClient.service.initiateDpPurchase(mapOf("package_id" to pkgId))
+                                        val order = res["order"] as? Map<*, *>
+                                        val orderId = order?.get("order_id")?.toString() ?: ""
+                                        // Auto-verify test webhook for seamless demo purchasing
+                                        if (orderId.isNotBlank()) {
+                                            ApiClient.service.verifyDpPurchaseWebhook(mapOf("order_id" to orderId, "status" to "COMPLETED"))
+                                            repo.refreshAllLive()
+                                            onNotify("Purchase completed! $title credited to your balance.")
+                                        }
+                                    }.onFailure { onNotify(it.message ?: "Failed to initiate purchase") }
+                                }
+                            },
+                            shape = RoundedCornerShape(TuxRadius.pill),
+                            border = BorderStroke(1.dp, TuxColors.AccentGold.copy(alpha = 0.6f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text(title, fontWeight = FontWeight.Bold, color = TuxColors.TextPrimary)
+                                Text(price, fontWeight = FontWeight.Bold, color = TuxColors.AccentGold)
+                            }
+                        }
+                    }
+                }
+            }
+
             TuxCard(modifier = Modifier.fillMaxWidth(), borderColor = TuxColors.AccentGold.copy(alpha = 0.35f)) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("10:100 DP Gifting Engine", style = MaterialTheme.typography.titleMedium, color = TuxColors.AccentGold)

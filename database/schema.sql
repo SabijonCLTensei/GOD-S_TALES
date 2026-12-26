@@ -41,6 +41,8 @@ CREATE TABLE god_profile (
     world_visibility VARCHAR(20) NOT NULL DEFAULT 'PUBLIC' CHECK (world_visibility IN ('PUBLIC', 'NEIGHBORS', 'PRIVATE')),
     follower_visibility VARCHAR(20) NOT NULL DEFAULT 'PUBLIC' CHECK (follower_visibility IN ('PUBLIC', 'PRIVATE')),
     allow_pm_from VARCHAR(20) NOT NULL DEFAULT 'EVERYONE' CHECK (allow_pm_from IN ('EVERYONE', 'NEIGHBORS', 'NONE')),
+    live_status VARCHAR(20) NOT NULL DEFAULT 'OFFLINE',
+    active_stream_id UUID NULL,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -397,6 +399,38 @@ CREATE TABLE world_invitation (
     status VARCHAR(24) NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'ACCEPTED', 'DECLINED')),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     responded_at TIMESTAMPTZ NULL
+);
+
+CREATE TABLE IF NOT EXISTS dp_purchase_order (
+    order_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    god_id UUID NOT NULL REFERENCES god(god_id) ON DELETE CASCADE,
+    dp_amount NUMERIC(16, 2) NOT NULL,
+    php_amount NUMERIC(10, 2) NOT NULL,
+    payment_provider VARCHAR(40) NOT NULL DEFAULT 'PAYMONGO',
+    provider_tx_id VARCHAR(120) NULL,
+    status VARCHAR(24) NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'COMPLETED', 'FAILED', 'REFUNDED')),
+    idempotency_key VARCHAR(120) UNIQUE NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    completed_at TIMESTAMPTZ NULL
+);
+
+CREATE TABLE IF NOT EXISTS user_push_subscription (
+    subscription_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    god_id UUID NOT NULL REFERENCES god(god_id) ON DELETE CASCADE,
+    endpoint TEXT NOT NULL,
+    keys_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    platform VARCHAR(16) NOT NULL DEFAULT 'WEB',
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (god_id, endpoint)
+);
+
+CREATE TABLE IF NOT EXISTS user_notification_setting (
+    setting_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    god_id UUID NOT NULL REFERENCES god(god_id) ON DELETE CASCADE,
+    category VARCHAR(40) NOT NULL,
+    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (god_id, category)
 );
 
 -- 10. CONVO (WORLD COMMUNICATION & IDEA SUBMISSIONS)

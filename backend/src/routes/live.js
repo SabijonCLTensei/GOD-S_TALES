@@ -317,6 +317,35 @@ router.post("/start", requireAuth, async (req, res) => {
     const stream = ins.rows[0];
     const urls = getStreamingUrls(stream, req);
 
+    await pool.query(
+      "UPDATE god_profile SET live_status = 'LIVE', active_stream_id = $1 WHERE god_id = $2",
+      [stream.stream_id, req.god.god_id]
+    ).catch(() => {});
+
+    // Broadcast LIVE status to all connected real-time clients
+    if (typeof req.app?.locals?.broadcastLiveStatus === "function") {
+      req.app.locals.broadcastLiveStatus(req.god.god_id, "LIVE", stream.stream_id);
+    }
+
+    // Push notification to followers
+    pool.query(
+      `SELECT angel_god_id FROM angel_follow WHERE followed_god_id = $1 AND is_active = TRUE`,
+      [req.god.god_id]
+    ).then((followers) => {
+      for (const row of followers.rows) {
+        pool.query(
+          `INSERT INTO notification (god_id, category, title, body, target_tab, target_id)
+           VALUES ($1, 'LIVE_BROADCAST', $2, $3, 'live', $4)`,
+          [
+            row.angel_god_id,
+            `${req.god.godname} is NOW LIVE!`,
+            `Join "${streamTitle}" stream now`,
+            stream.stream_id
+          ]
+        ).catch(() => {});
+      }
+    }).catch(() => {});
+
     await logActivity({
       actorGodId: req.god.god_id,
       category: "LIVE",
@@ -351,21 +380,26 @@ router.post("/:streamId/end", requireAuth, async (req, res) => {
     }
     const upd = await withTransaction(async (client) => {
       const r = await client.query(
-        `UPDATE live_stream SET status = 'ENDED', ended_at = NOW(), viewer_count = 0
+        `UPDATE live_stream SET status = 'ENDED', ended_at = COALESCE(ended_at, NOW()), viewer_count = 0
          WHERE stream_id = $1 AND (host_god_id = $2 OR $3 = TRUE)
          RETURNING *`,
         [req.params.streamId, req.god.god_id, Boolean(req.god.is_admin)]
       );
       if (r.rows.length > 0) {
         await client.query("DELETE FROM live_stream_participant WHERE stream_id = $1", [req.params.streamId]);
+        await client.query("UPDATE god_profile SET live_status = 'OFFLINE', active_stream_id = NULL WHERE god_id = $1", [r.rows[0].host_god_id]);
       }
       return r;
     });
     if (upd.rows.length === 0) return res.status(404).json({ error: "Live stream not found or not authorized." });
     const broadcastEnd = req.app?.locals?.broadcastLiveEnded;
     if (typeof broadcastEnd === "function") broadcastEnd(req.params.streamId);
+    if (typeof req.app?.locals?.broadcastLiveStatus === "function" && upd.rows[0]) {
+      req.app.locals.broadcastLiveStatus(upd.rows[0].host_god_id, "OFFLINE", null);
+    }
     return res.json({ message: "Live stream ended.", stream: upd.rows[0] });
   } catch (err) {
+    console.error("[POST /api/live/:streamId/end]", err);
     return res.status(500).json({ error: "Failed to end live stream." });
   }
 });

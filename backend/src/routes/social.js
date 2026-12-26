@@ -450,4 +450,258 @@ router.post("/angels/tasks/:taskId/complete", requireAuth, async (req, res) => {
   }
 });
 
+// ============================================================================
+// WHISPER MESSENGER (DIRECT PRIVATE MESSAGING, ATTACHMENTS, REACTIONS, REPLIES)
+// ============================================================================
+
+// GET /api/social/pm/conversations — List all active 1-to-1 conversations sorted by latest activity
+router.get("/pm/conversations", requireAuth, async (req, res) => {
+  try {
+    const godId = req.god.god_id;
+    const rows = await pool.query(
+      `SELECT DISTINCT ON (peer_god_id)
+              peer_god_id, godname, domain_name, avatar_url, live_status,
+              last_body, last_created_at, is_read, is_incoming, unread_count, last_call_status
+       FROM (
+         SELECT
+           CASE WHEN pm.sender_god_id = $1 THEN pm.recipient_god_id ELSE pm.sender_god_id END AS peer_god_id,
+           g.godname, g.domain_name, COALESCE(p.avatar_url, '') AS avatar_url, COALESCE(p.live_status, 'OFFLINE') AS live_status,
+           pm.body AS last_body, pm.created_at AS last_created_at, pm.is_read,
+           (pm.recipient_god_id = $1) AS is_incoming,
+           (SELECT COUNT(*)::int FROM private_message u WHERE u.recipient_god_id = $1 AND u.sender_god_id = g.god_id AND u.is_read = FALSE AND u.is_deleted = FALSE) AS unread_count,
+           NULL::text AS last_call_status
+         FROM private_message pm
+         JOIN god g ON g.god_id = CASE WHEN pm.sender_god_id = $1 THEN pm.recipient_god_id ELSE pm.sender_god_id END
+         LEFT JOIN god_profile p ON p.god_id = g.god_id
+         WHERE (pm.sender_god_id = $1 OR pm.recipient_god_id = $1) AND pm.is_deleted = FALSE
+
+         UNION ALL
+
+         SELECT
+           CASE WHEN c.caller_god_id = $1 THEN c.recipient_god_id ELSE c.caller_god_id END AS peer_god_id,
+           g.godname, g.domain_name, COALESCE(p.avatar_url, '') AS avatar_url, COALESCE(p.live_status, 'OFFLINE') AS live_status,
+           CASE
+             WHEN c.status = 'MISSED' AND c.recipient_god_id = $1 THEN 'Missed video call'
+             WHEN c.status = 'MISSED' AND c.caller_god_id = $1 THEN 'Outgoing video call (no answer)'
+             ELSE 'Call ended'
+           END AS last_body,
+           c.started_at AS last_created_at, TRUE AS is_read,
+           (c.recipient_god_id = $1) AS is_incoming,
+           0 AS unread_count,
+           c.status AS last_call_status
+         FROM whisper_call c
+         JOIN god g ON g.god_id = CASE WHEN c.caller_god_id = $1 THEN c.recipient_god_id ELSE c.caller_god_id END
+         LEFT JOIN god_profile p ON p.god_id = g.god_id
+         WHERE (c.caller_god_id = $1 OR c.recipient_god_id = $1)
+       ) sub
+       ORDER BY peer_god_id, last_created_at DESC`,
+      [godId]
+    );
+
+    // Sort final list by overall recency
+    const sorted = rows.rows.sort((a, b) => new Date(b.last_created_at) - new Date(a.last_created_at));
+    return res.json({ conversations: sorted });
+  } catch (err) {
+    console.error("[GET /api/social/pm/conversations]", err);
+    return res.status(500).json({ error: "Failed to load conversations." });
+  }
+});
+
+// GET /api/social/pm/messages/:peerId — Get direct message history with a peer
+router.get("/pm/messages/:peerId", requireAuth, async (req, res) => {
+  try {
+    const godId = req.god.god_id;
+    const peerId = req.params.peerId;
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit || "50", 10) || 50));
+
+    // Mark unread messages from this peer as read
+    await pool.query(
+      `UPDATE private_message SET is_read = TRUE, read_at = NOW()
+       WHERE recipient_god_id = $1 AND sender_god_id = $2 AND is_read = FALSE`,
+      [godId, peerId]
+    );
+
+    const [msgRes, callRes, peerRes] = await Promise.all([
+      pool.query(
+        `SELECT pm.pm_id, pm.sender_god_id, pm.recipient_god_id, pm.body, pm.is_read, pm.created_at,
+                pm.edited_at, pm.is_deleted, pm.reply_to_pm_id,
+                COALESCE(pm.reactions, '{}'::jsonb) AS reactions,
+                COALESCE(pm.attachments, '[]'::jsonb) AS attachments,
+                g.godname AS sender_godname, p.avatar_url AS sender_avatar_url
+         FROM private_message pm
+         JOIN god g ON g.god_id = pm.sender_god_id
+         LEFT JOIN god_profile p ON p.god_id = pm.sender_god_id
+         WHERE ((pm.sender_god_id = $1 AND pm.recipient_god_id = $2) OR (pm.sender_god_id = $2 AND pm.recipient_god_id = $1))
+           AND pm.is_deleted = FALSE
+         ORDER BY pm.created_at DESC
+         LIMIT $3`,
+        [godId, peerId, limit]
+      ),
+      pool.query(
+        `SELECT c.call_id, c.caller_god_id, c.recipient_god_id, c.call_type, c.status,
+                c.started_at, c.answered_at, c.ended_at, c.duration_sec, c.end_reason,
+                g.godname AS caller_godname
+         FROM whisper_call c
+         JOIN god g ON g.god_id = c.caller_god_id
+         WHERE ((c.caller_god_id = $1 AND c.recipient_god_id = $2) OR (c.caller_god_id = $2 AND c.recipient_god_id = $1))
+         ORDER BY c.started_at DESC
+         LIMIT $3`,
+        [godId, peerId, limit]
+      ),
+      pool.query(
+        `SELECT g.god_id, g.godname, g.domain_name, COALESCE(p.avatar_url, '') AS avatar_url, COALESCE(p.live_status, 'OFFLINE') AS live_status
+         FROM god g LEFT JOIN god_profile p ON p.god_id = g.god_id
+         WHERE g.god_id = $1`,
+        [peerId]
+      )
+    ]);
+
+    if (peerRes.rows.length === 0) {
+      return res.status(404).json({ error: "Participant not found." });
+    }
+
+    // Combine PMs and calls into a unified timeline
+    const pms = msgRes.rows.map((m) => ({ ...m, item_type: "MESSAGE" }));
+    const calls = callRes.rows.map((c) => ({
+      pm_id: `CALL_${c.call_id}`,
+      sender_god_id: c.caller_god_id,
+      recipient_god_id: c.recipient_god_id,
+      body: c.status === "MISSED" ? "Missed video call" : `Video call (${c.status})`,
+      created_at: c.started_at,
+      item_type: "CALL_RECORD",
+      call_data: c
+    }));
+
+    const unified = [...pms, ...calls].sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+
+    return res.json({
+      peer: peerRes.rows[0],
+      messages: unified
+    });
+  } catch (err) {
+    console.error("[GET /api/social/pm/messages/:peerId]", err);
+    return res.status(500).json({ error: "Failed to load chat history." });
+  }
+});
+
+// POST /api/social/pm/messages — Send direct private message with attachments and replies
+router.post("/pm/messages", requireAuth, async (req, res) => {
+  try {
+    const senderGodId = req.god.god_id;
+    const { recipient_god_id, body, reply_to_pm_id, attachments } = req.body || {};
+
+    if (!recipient_god_id) {
+      return res.status(400).json({ error: "Recipient ID required." });
+    }
+
+    const text = String(body || "").trim();
+    const atts = Array.isArray(attachments) ? attachments : [];
+
+    if (!text && atts.length === 0) {
+      return res.status(400).json({ error: "Message body or attachment required." });
+    }
+
+    const blocked = await pool.query(
+      `SELECT 1 FROM god_block
+       WHERE (blocker_god_id = $1 AND blocked_god_id = $2) OR (blocker_god_id = $2 AND blocked_god_id = $1)`,
+      [senderGodId, recipient_god_id]
+    );
+    if (blocked.rows.length > 0) {
+      return res.status(403).json({ error: "Cannot send message to a blocked God." });
+    }
+
+    const ins = await pool.query(
+      `INSERT INTO private_message (sender_god_id, recipient_god_id, body, reply_to_pm_id, attachments)
+       VALUES ($1, $2, $3, $4, $5::jsonb)
+       RETURNING *`,
+      [senderGodId, recipient_god_id, text, reply_to_pm_id || null, JSON.stringify(atts)]
+    );
+
+    const pm = ins.rows[0];
+
+    // Dispatch system notification
+    await pool.query(
+      `INSERT INTO notification (god_id, category, title, body, target_tab, target_id)
+       VALUES ($1, 'PRIVATE_MESSAGE', 'New Message from ' || $2, $3, 'whisper', $4)`,
+      [recipient_god_id, req.god.godname, text || "Sent an attachment", senderGodId]
+    );
+
+    return res.status(201).json({ message: pm });
+  } catch (err) {
+    console.error("[POST /api/social/pm/messages]", err);
+    return res.status(500).json({ error: "Failed to send message." });
+  }
+});
+
+// PUT /api/social/pm/messages/:pmId — Edit message body
+router.put("/pm/messages/:pmId", requireAuth, async (req, res) => {
+  try {
+    const { pmId } = req.params;
+    const { body } = req.body || {};
+    if (!body || !String(body).trim()) return res.status(400).json({ error: "Message text required." });
+
+    const upd = await pool.query(
+      `UPDATE private_message
+       SET body = $1, edited_at = NOW()
+       WHERE pm_id = $2 AND sender_god_id = $3 AND is_deleted = FALSE
+       RETURNING *`,
+      [String(body).trim(), pmId, req.god.god_id]
+    );
+
+    if (upd.rows.length === 0) return res.status(404).json({ error: "Message not found or unauthorized to edit." });
+    return res.json({ message: upd.rows[0] });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to edit message." });
+  }
+});
+
+// DELETE /api/social/pm/messages/:pmId — Delete message
+router.delete("/pm/messages/:pmId", requireAuth, async (req, res) => {
+  try {
+    const { pmId } = req.params;
+    const upd = await pool.query(
+      `UPDATE private_message
+       SET is_deleted = TRUE
+       WHERE pm_id = $1 AND (sender_god_id = $2 OR recipient_god_id = $2)
+       RETURNING *`,
+      [pmId, req.god.god_id]
+    );
+
+    if (upd.rows.length === 0) return res.status(404).json({ error: "Message not found." });
+    return res.json({ message: "Message deleted." });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to delete message." });
+  }
+});
+
+// POST /api/social/pm/messages/:pmId/react — React to a message
+router.post("/pm/messages/:pmId/react", requireAuth, async (req, res) => {
+  try {
+    const { pmId } = req.params;
+    const { emoji } = req.body || {}; // e.g. "❤️", "👍", "🔥", "😂", "👑"
+    if (!emoji) return res.status(400).json({ error: "Emoji required." });
+
+    const godId = req.god.god_id;
+    const r = await pool.query("SELECT reactions FROM private_message WHERE pm_id = $1", [pmId]);
+    if (r.rows.length === 0) return res.status(404).json({ error: "Message not found." });
+
+    let reactions = r.rows[0].reactions || {};
+    const existing = reactions[godId];
+    if (existing === emoji) {
+      delete reactions[godId]; // Toggle off
+    } else {
+      reactions[godId] = emoji;
+    }
+
+    const upd = await pool.query(
+      `UPDATE private_message SET reactions = $1::jsonb WHERE pm_id = $2 RETURNING *`,
+      [JSON.stringify(reactions), pmId]
+    );
+
+    return res.json({ message: upd.rows[0] });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to update reaction." });
+  }
+});
+
 module.exports = router;

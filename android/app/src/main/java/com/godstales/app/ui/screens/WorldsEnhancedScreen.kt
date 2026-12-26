@@ -71,7 +71,7 @@ fun WorldsEnhancedScreen(repo: UniverseRepository, onNotify: (String) -> Unit) {
     var avatarName by remember { mutableStateOf("") }
     var avatarBio by remember { mutableStateOf("") }
 
-    val subTabs = listOf("Tales", "Media", "Convo", "Avatars")
+    val subTabs = listOf("Tales", "Media", "Convo", "Avatars", "Rules & Roles")
 
     Column(modifier = Modifier.fillMaxSize().background(TuxColors.BaseSurface)) {
         // Slim Header + New World CTA
@@ -445,6 +445,43 @@ fun WorldsEnhancedScreen(repo: UniverseRepository, onNotify: (String) -> Unit) {
                                             colors = ButtonDefaults.buttonColors(containerColor = TuxColors.SuccessEmerald, contentColor = TuxColors.CanvasBlack)
                                         ) { Text("Approve") }
                                     }
+                                }
+                            }
+                        }
+                    }
+
+                    // RULES & ROLES
+                    4 -> LazyColumn(
+                        contentPadding = PaddingValues(TuxSpacing.lg),
+                        verticalArrangement = Arrangement.spacedBy(TuxSpacing.md)
+                    ) {
+                        item {
+                            Text("World Scenario & Rules", style = MaterialTheme.typography.titleMedium, color = TuxColors.AccentGold)
+                        }
+                        item {
+                            TuxCard(modifier = Modifier.fillMaxWidth()) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("Main Scenario", fontWeight = FontWeight.Bold, color = TuxColors.TextPrimary)
+                                    Text(
+                                        if (world.mainScenario.isNotBlank()) world.mainScenario else "No main scenario established yet.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TuxColors.TextSecondary
+                                    )
+                                }
+                            }
+                        }
+                        item {
+                            Spacer(Modifier.height(4.dp))
+                            Text("World Members & Hierarchy", style = MaterialTheme.typography.titleMedium, color = TuxColors.AccentCyan)
+                        }
+                        items(detail?.members ?: emptyList()) { m ->
+                            TuxCard(modifier = Modifier.fillMaxWidth()) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(m.avatarName, fontWeight = FontWeight.Bold, color = TuxColors.TextPrimary)
+                                        Text("Role: ${m.roleName} • ${if (m.isIdentityRevealed) "Revealed" else "Anonymous"}", style = MaterialTheme.typography.labelSmall, color = TuxColors.TextTertiary)
+                                    }
+                                    TuxBadge(text = m.roleName, textColor = TuxColors.AccentCyan, containerColor = TuxColors.AccentCyanDim)
                                 }
                             }
                         }
