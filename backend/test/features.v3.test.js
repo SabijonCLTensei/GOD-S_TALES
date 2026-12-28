@@ -35,7 +35,7 @@ describe("GOD'S TALES V3 Features — Video Upload, Direct Heavenly Posts, PaaS 
 
   it("1. Uploads local video bytes and streams with HTTP 206 Range + cross-origin header", async () => {
     const chronos = await loginAs("Chronos Prime");
-    const sampleBytes = Buffer.from("0123456789ABCDEFVIDEO_TEST_STREAM");
+    const sampleBytes = Buffer.concat([Buffer.from([0,0,0,24]), Buffer.from("ftypmp42"), Buffer.from("0123456789ABCDEFVIDEO_TEST_STREAM")]);
 
     const up = await request(app)
       .post("/api/media/upload")
@@ -56,7 +56,7 @@ describe("GOD'S TALES V3 Features — Video Upload, Direct Heavenly Posts, PaaS 
     assert.equal(rangeRes.headers["cross-origin-resource-policy"], "cross-origin");
     assert.equal(rangeRes.headers["accept-ranges"], "bytes");
     assert.equal(rangeRes.headers["content-range"], `bytes 0-9/${sampleBytes.length}`);
-    assert.equal(Buffer.from(rangeRes.body).toString(), "0123456789");
+    assert.equal(Buffer.from(rangeRes.body).toString(), sampleBytes.subarray(0, 10).toString());
   });
 
   it("2. Any God can post directly to Heavenly Realm without a World, react, and comment", async () => {

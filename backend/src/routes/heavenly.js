@@ -3,6 +3,7 @@ const { pool, withTransaction } = require("../config/db");
 const { getPolicy } = require("../config/policy");
 const { logActivity } = require("../config/activity");
 const { requireAuth, optionalAuth } = require("../middleware/auth");
+const { sendNotification } = require("../config/notify");
 
 const router = express.Router();
 
@@ -639,13 +640,17 @@ router.get("/messages", requireAuth, async (req, res) => {
     }
     const msgs = await pool.query(
       `SELECT pm.*, s.godname AS sender_godname, r.godname AS recipient_godname,
+              sp.avatar_url AS sender_avatar_url, rp_prof.avatar_url AS recipient_avatar_url,
               rp.body AS reply_to_body, rs.godname AS reply_to_sender_godname
        FROM private_message pm
        JOIN god s ON s.god_id = pm.sender_god_id
+       LEFT JOIN god_profile sp ON sp.god_id = pm.sender_god_id
        JOIN god r ON r.god_id = pm.recipient_god_id
+       LEFT JOIN god_profile rp_prof ON rp_prof.god_id = pm.recipient_god_id
        LEFT JOIN private_message rp ON rp.pm_id = pm.reply_to_pm_id
        LEFT JOIN god rs ON rs.god_id = rp.sender_god_id
-       WHERE (pm.sender_god_id = $1 OR pm.recipient_god_id = $1)${filterSql}
+       WHERE (pm.sender_god_id = $1 OR pm.recipient_god_id = $1)
+         AND NOT (COALESCE(pm.deleted_for_god_ids, '[]'::jsonb) ? $1::text)${filterSql}
        ORDER BY pm.created_at DESC
        LIMIT 100`,
       params
@@ -656,12 +661,135 @@ router.get("/messages", requireAuth, async (req, res) => {
   }
 });
 
+// GET /api/heavenly/conversations — Messenger-style sorted conversation summaries with LIVE status & missed calls
+router.get("/conversations", requireAuth, async (req, res) => {
+  try {
+    const me = req.god.god_id;
+    const [msgsRes, callsRes, peersRes, blockedRes] = await Promise.all([
+      pool.query(
+        `SELECT pm.*, s.godname AS sender_godname, r.godname AS recipient_godname
+         FROM private_message pm
+         JOIN god s ON s.god_id = pm.sender_god_id
+         JOIN god r ON r.god_id = pm.recipient_god_id
+         WHERE (pm.sender_god_id = $1 OR pm.recipient_god_id = $1)
+           AND NOT (COALESCE(pm.deleted_for_god_ids, '[]'::jsonb) ? $1::text)
+         ORDER BY pm.created_at DESC
+         LIMIT 300`,
+        [me]
+      ),
+      pool.query(
+        `SELECT call_id, caller_god_id, recipient_god_id, call_type, status, started_at, ended_at, duration_sec
+         FROM whisper_call
+         WHERE caller_god_id = $1 OR recipient_god_id = $1
+         ORDER BY started_at DESC
+         LIMIT 120`,
+        [me]
+      ).catch(() => ({ rows: [] })),
+      pool.query(
+        `SELECT g.god_id, g.godname, g.domain_name,
+                COALESCE(p.avatar_url, '') AS avatar_url,
+                COALESCE(p.live_status, 'OFFLINE') AS live_status,
+                p.active_stream_id
+         FROM god g
+         LEFT JOIN god_profile p ON p.god_id = g.god_id
+         WHERE g.status = 'ACTIVE' AND g.god_id <> $1
+         LIMIT 100`,
+        [me]
+      ),
+      pool.query(
+        `SELECT blocker_god_id, blocked_god_id FROM god_block WHERE blocker_god_id = $1 OR blocked_god_id = $1`,
+        [me]
+      ).catch(() => ({ rows: [] }))
+    ]);
+
+    const blockedSet = new Set();
+    for (const b of blockedRes.rows) {
+      blockedSet.add(String(b.blocker_god_id) === String(me) ? String(b.blocked_god_id) : String(b.blocker_god_id));
+    }
+
+    const peerMap = new Map();
+    for (const p of peersRes.rows) {
+      if (!blockedSet.has(String(p.god_id))) {
+        peerMap.set(String(p.god_id), p);
+      }
+    }
+
+    const convoMap = new Map();
+    const ensure = (pid, fallbackName = "God") => {
+      const key = String(pid);
+      if (blockedSet.has(key)) return null;
+      if (!convoMap.has(key)) {
+        const p = peerMap.get(key);
+        convoMap.set(key, {
+          peer_god_id: key,
+          godname: p?.godname || fallbackName,
+          domain_name: p?.domain_name || "",
+          avatar_url: p?.avatar_url || "",
+          live_status: p?.live_status || "OFFLINE",
+          active_stream_id: p?.active_stream_id || null,
+          last_message: "",
+          last_at: null,
+          unread_count: 0,
+          has_missed_call: false,
+          last_call_status: null
+        });
+      }
+      return convoMap.get(key);
+    };
+
+    for (const m of msgsRes.rows) {
+      const isMe = String(m.sender_god_id) === String(me);
+      const pid = isMe ? m.recipient_god_id : m.sender_god_id;
+      const pname = isMe ? m.recipient_godname : m.sender_godname;
+      const c = ensure(pid, pname);
+      if (!c) continue;
+      if (!c.last_at) {
+        c.last_at = m.created_at;
+        c.last_message = m.is_deleted
+          ? "Message removed"
+          : (m.attachment_name ? `📎 ${m.attachment_name}` : m.body);
+      }
+      if (!isMe && !m.read_at && !m.is_deleted) c.unread_count += 1;
+    }
+
+    for (const call of callsRes.rows) {
+      const isCaller = String(call.caller_god_id) === String(me);
+      const pid = isCaller ? call.recipient_god_id : call.caller_god_id;
+      const c = ensure(pid);
+      if (!c) continue;
+      if (!c.last_call_status) c.last_call_status = call.status;
+      if (!isCaller && call.status === "MISSED") c.has_missed_call = true;
+      const callTs = call.ended_at || call.started_at;
+      if (!c.last_at || new Date(callTs) > new Date(c.last_at)) {
+        c.last_at = callTs;
+        c.last_message = call.status === "MISSED"
+          ? `Missed ${call.call_type === "AUDIO" ? "voice" : "video"} call`
+          : `${call.call_type === "AUDIO" ? "Voice" : "Video"} call (${call.status})`;
+      }
+    }
+
+    const conversations = Array.from(convoMap.values()).sort(
+      (a, b) => (new Date(b.last_at || 0).getTime()) - (new Date(a.last_at || 0).getTime())
+    );
+    const chatHeads = Array.from(peerMap.values()).slice(0, 20);
+    return res.json({ conversations, chat_heads: chatHeads });
+  } catch (err) {
+    console.error("[GET /api/heavenly/conversations]", err);
+    return res.status(500).json({ error: "Failed to load Whisper conversations." });
+  }
+});
+
 // POST /api/heavenly/messages — Send Private God-to-God Message (enforces allow_pm_from and god_block)
 router.post("/messages", requireAuth, async (req, res) => {
   try {
-    const { recipient_god_id, body, reply_to_pm_id } = req.body;
-    if (!recipient_god_id || !body || !body.trim() || recipient_god_id === req.god.god_id) {
-      return res.status(400).json({ error: "Valid recipient God and message text are required." });
+    const {
+      recipient_god_id, body, reply_to_pm_id,
+      attachment_url, attachment_name, attachment_mime, attachment_size_bytes, attachment_type
+    } = req.body;
+    const textBody = String(body || "").trim();
+    const safeAttUrl = String(attachment_url || "").trim();
+    if (!recipient_god_id || (!textBody && !safeAttUrl) || recipient_god_id === req.god.god_id) {
+      return res.status(400).json({ error: "Valid recipient God and message text or attachment are required." });
     }
 
     const blocked = await pool.query(
@@ -706,15 +834,35 @@ router.post("/messages", requireAuth, async (req, res) => {
     }
 
     const ins = await pool.query(
-      `INSERT INTO private_message (sender_god_id, recipient_god_id, body, reply_to_pm_id)
-       VALUES ($1, $2, $3, $4) RETURNING *`,
-      [req.god.god_id, recipient_god_id, body.trim(), validReplyId]
+      `INSERT INTO private_message (
+         sender_god_id, recipient_god_id, body, reply_to_pm_id,
+         attachment_url, attachment_name, attachment_mime, attachment_size_bytes, attachment_type
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+      [
+        req.god.god_id,
+        recipient_god_id,
+        textBody || (attachment_name ? `Sent attachment: ${attachment_name}` : "Sent an attachment"),
+        validReplyId,
+        safeAttUrl,
+        String(attachment_name || "").slice(0, 255),
+        String(attachment_mime || "").slice(0, 120),
+        Math.max(0, Number(attachment_size_bytes || 0)),
+        String(attachment_type || "").slice(0, 24)
+      ]
     );
-    await pool.query(
-      `INSERT INTO notification (god_id, category, title, body, target_tab, target_id)
-       VALUES ($1, 'PRIVATE_MESSAGE', 'New Heavenly Whisper', $2, 'HEAVENLY', $3)`,
-      [recipient_god_id, `${req.god.godname} sent you a private message.`, req.god.god_id]
-    );
+    await sendNotification({
+      req,
+      godId: recipient_god_id,
+      actorGodId: req.god.god_id,
+      category: "PRIVATE_MESSAGE",
+      title: `New Whisper from ${req.god.godname}`,
+      body: textBody.slice(0, 120) || `Sent attachment: ${attachment_name || "file"}`,
+      targetTab: "WHISPERS",
+      targetId: req.god.god_id,
+      dedupeKey: `whisper:${ins.rows[0].pm_id}`,
+      data: { action: "WHISPER_MESSAGE", senderGodId: req.god.god_id, pmId: ins.rows[0].pm_id }
+    }).catch(() => {});
     const push = req.app?.locals?.pushToUser;
     if (typeof push === "function") {
       const wsPayload = {
@@ -755,12 +903,28 @@ router.patch("/messages/:pmId", requireAuth, async (req, res) => {
   }
 });
 
-// DELETE /api/heavenly/messages/:pmId — Sender soft-deletes own whisper
+// DELETE /api/heavenly/messages/:pmId — Delete for me (?scope=me) or delete for everyone (sender only)
 router.delete("/messages/:pmId", requireAuth, async (req, res) => {
   try {
+    const scope = String(req.query.scope || "everyone").toLowerCase();
+    if (scope === "me") {
+      const upd = await pool.query(
+        `UPDATE private_message
+         SET deleted_for_god_ids = CASE
+           WHEN COALESCE(deleted_for_god_ids, '[]'::jsonb) ? $2::text THEN deleted_for_god_ids
+           ELSE COALESCE(deleted_for_god_ids, '[]'::jsonb) || to_jsonb($2::text)
+         END
+         WHERE pm_id = $1 AND (sender_god_id = $3 OR recipient_god_id = $3)
+         RETURNING *`,
+        [req.params.pmId, String(req.god.god_id), req.god.god_id]
+      );
+      if (upd.rows.length === 0) return res.status(404).json({ error: "Message not found or unauthorized." });
+      return res.json({ message: "Message hidden for you.", scope: "me", message_item: upd.rows[0] });
+    }
+
     const upd = await pool.query(
       `UPDATE private_message
-       SET is_deleted = TRUE, body = '[Message removed]', edited_at = NOW()
+       SET is_deleted = TRUE, body = '[Message removed]', attachment_url = '', attachment_name = '', edited_at = NOW()
        WHERE pm_id = $1 AND sender_god_id = $2
        RETURNING *`,
       [req.params.pmId, req.god.god_id]
@@ -772,7 +936,7 @@ router.delete("/messages/:pmId", requireAuth, async (req, res) => {
       push(String(m.recipient_god_id), { type: "WHISPER_DELETE", message_item: m });
       push(String(m.sender_god_id), { type: "WHISPER_DELETE", message_item: m });
     }
-    return res.json({ message: "Message deleted.", message_item: upd.rows[0] });
+    return res.json({ message: "Message deleted for everyone.", scope: "everyone", message_item: upd.rows[0] });
   } catch (err) {
     return res.status(500).json({ error: "Failed to delete private message." });
   }

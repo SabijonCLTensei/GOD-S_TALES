@@ -188,14 +188,63 @@ router.post("/gift", requireAuth, async (req, res) => {
   }
 });
 
-// GET /api/dp/packages — Configurable DP purchasing packages
+const DEFAULT_DP_PACKAGES = [
+  { package_id: "DP_10K", dp_amount: 10000, php_amount: 100.00, title: "10,000 DP", description: "₱100 PHP — Basic Divine Spark", enabled: true },
+  { package_id: "DP_50K", dp_amount: 50000, php_amount: 450.00, title: "50,000 DP", description: "₱450 PHP — Realm Builder (10% Bonus)", enabled: true },
+  { package_id: "DP_100K", dp_amount: 100000, php_amount: 800.00, title: "100,000 DP", description: "₱800 PHP — Celestial Supreme (20% Bonus)", enabled: true }
+];
+
+async function getConfiguredPackages() {
+  try {
+    const r = await pool.query(
+      "SELECT setting_value FROM platform_setting WHERE setting_key = 'DP_PACKAGES' LIMIT 1"
+    );
+    const val = r.rows[0]?.setting_value;
+    if (Array.isArray(val) && val.length > 0) {
+      return val.filter((p) => p && p.enabled !== false);
+    }
+  } catch (_) {}
+  return DEFAULT_DP_PACKAGES;
+}
+
+function getWebhookSecret() {
+  return (process.env.PAYMONGO_WEBHOOK_SECRET || process.env.PAYMENT_WEBHOOK_SECRET || "").trim();
+}
+
+function verifyWebhookSignature(rawPayload, signatureHeader, secret) {
+  if (!secret || !signatureHeader) return false;
+  const crypto = require("crypto");
+  // Support raw hex HMAC-SHA256 or PayMongo-style "t=...,te=...,li=..." header
+  let candidate = String(signatureHeader).trim();
+  let signedBody = rawPayload;
+  if (candidate.includes("te=") || candidate.includes("li=")) {
+    const parts = {};
+    candidate.split(",").forEach((kv) => {
+      const [k, v] = kv.split("=");
+      if (k && v) parts[k.trim()] = v.trim();
+    });
+    const ts = parts.t || "";
+    candidate = parts.li || parts.te || "";
+    signedBody = `${ts}.${rawPayload}`;
+  }
+  const expected = crypto.createHmac("sha256", secret).update(signedBody).digest("hex");
+  const a = Buffer.from(expected, "utf8");
+  const b = Buffer.from(candidate, "utf8");
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+// GET /api/dp/packages — Configurable DP purchasing packages (Admin-managed via platform_setting)
 router.get("/packages", async (_req, res) => {
-  const packages = [
-    { package_id: "DP_10K", dp_amount: 10000, php_amount: 100.00, title: "10,000 DP", description: "₱100 PHP — Basic Divine Spark" },
-    { package_id: "DP_50K", dp_amount: 50000, php_amount: 450.00, title: "50,000 DP", description: "₱450 PHP — Realm Builder (10% Bonus)" },
-    { package_id: "DP_100K", dp_amount: 100000, php_amount: 800.00, title: "100,000 DP", description: "₱800 PHP — Celestial Supreme (20% Bonus)" }
-  ];
-  return res.json({ packages });
+  const packages = await getConfiguredPackages();
+  const providerConfigured = Boolean((process.env.PAYMONGO_SECRET_KEY || "").trim());
+  const webhookConfigured = Boolean(getWebhookSecret());
+  return res.json({
+    packages,
+    payment_provider: "PAYMONGO",
+    provider_configured: providerConfigured,
+    webhook_configured: webhookConfigured
+  });
 });
 
 // GET /api/dp/orders — Get purchase history for authenticated God
@@ -203,7 +252,7 @@ router.get("/orders", requireAuth, async (req, res) => {
   try {
     const godId = req.god.god_id;
     const r = await pool.query(
-      "SELECT * FROM dp_purchase_order WHERE god_id = $1 ORDER BY created_at DESC LIMIT 50",
+      "SELECT order_id, god_id, dp_amount, php_amount, payment_provider, provider_tx_id, status, created_at, completed_at FROM dp_purchase_order WHERE god_id = $1 ORDER BY created_at DESC LIMIT 50",
       [godId]
     );
     return res.json({ orders: r.rows });
@@ -212,44 +261,81 @@ router.get("/orders", requireAuth, async (req, res) => {
   }
 });
 
-// POST /api/dp/purchase/initiate — Initiate DP purchase order
+// POST /api/dp/purchase/initiate — Initiate DP purchase order (never credits DP before verified payment!)
 router.post("/purchase/initiate", requireAuth, async (req, res) => {
   try {
     const godId = req.god.god_id;
-    const { package_id, custom_dp_amount, payment_provider, idempotency_key } = req.body || {};
+    const { package_id, payment_provider, idempotency_key } = req.body || {};
 
-    let dpAmount = 10000;
-    let phpAmount = 100.00;
-
-    if (package_id === "DP_50K") {
-      dpAmount = 50000;
-      phpAmount = 450.00;
-    } else if (package_id === "DP_100K") {
-      dpAmount = 100000;
-      phpAmount = 800.00;
-    } else if (custom_dp_amount && Number(custom_dp_amount) >= 1000) {
-      dpAmount = Math.round(Number(custom_dp_amount));
-      phpAmount = Number((dpAmount / 100).toFixed(2)); // 10,000 DP = 100 PHP baseline
+    const packages = await getConfiguredPackages();
+    const pkg = packages.find((p) => p.package_id === package_id);
+    if (!pkg) {
+      return res.status(400).json({ error: "Selected DP package is invalid or unavailable." });
     }
 
+    const dpAmount = Number(pkg.dp_amount);
+    const phpAmount = Number(pkg.php_amount);
     const provider = String(payment_provider || "PAYMONGO").toUpperCase();
-    const key = idempotency_key || `ORDER_${godId}_${Date.now()}`;
+    const key = idempotency_key || `ORDER_${godId}_${package_id}_${Date.now()}`;
 
     const ins = await pool.query(
       `INSERT INTO dp_purchase_order (god_id, dp_amount, php_amount, payment_provider, status, idempotency_key)
        VALUES ($1, $2, $3, $4, 'PENDING', $5)
-       ON CONFLICT (idempotency_key) DO UPDATE SET updated_at = NOW()
+       ON CONFLICT (idempotency_key) DO UPDATE SET status = dp_purchase_order.status
        RETURNING *`,
       [godId, dpAmount, phpAmount, provider, key]
     );
-
     const order = ins.rows[0];
-    const checkoutUrl = `/api/dp/purchase/checkout-mock?orderId=${order.order_id}`;
+
+    const paymongoKey = (process.env.PAYMONGO_SECRET_KEY || "").trim();
+    if (!paymongoKey) {
+      return res.status(201).json({
+        message: "Order recorded as PENDING. Live payment provider credentials (PAYMONGO_SECRET_KEY) are not configured yet — DP will NOT be credited until payment is verified.",
+        order,
+        provider_configured: false,
+        checkout_url: null
+      });
+    }
+
+    // Create real PayMongo Checkout Session when secret key is configured
+    const authHeader = "Basic " + Buffer.from(`${paymongoKey}:`).toString("base64");
+    const webOrigin = (process.env.PUBLIC_WEB_ORIGIN || "https://godstales.dpdns.org").replace(/\/+$/, "");
+    const pmResp = await fetch("https://api.paymongo.com/v1/checkout_sessions", {
+      method: "POST",
+      headers: {
+        Authorization: authHeader,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        data: {
+          attributes: {
+            description: `GOD'S TALES — ${dpAmount.toLocaleString()} DP`,
+            send_email_receipt: true,
+            payment_method_types: ["gcash", "paymaya", "card"],
+            line_items: [{
+              currency: "PHP",
+              amount: Math.round(phpAmount * 100),
+              name: pkg.title || `${dpAmount} DP`,
+              quantity: 1
+            }],
+            metadata: { order_id: order.order_id, god_id: godId },
+            success_url: `${webOrigin}/?tab=DP&order=${encodeURIComponent(order.order_id)}&status=pending`,
+            cancel_url: `${webOrigin}/?tab=DP&order=${encodeURIComponent(order.order_id)}&status=cancelled`
+          }
+        }
+      })
+    });
+    const pmData = await pmResp.json().catch(() => ({}));
+    if (!pmResp.ok || !pmData?.data?.attributes?.checkout_url) {
+      await pool.query("UPDATE dp_purchase_order SET status = 'FAILED' WHERE order_id = $1", [order.order_id]).catch(() => {});
+      return res.status(502).json({ error: "Payment provider failed to create checkout session." });
+    }
 
     return res.status(201).json({
-      message: "DP purchase order created.",
+      message: "Checkout session created. DP will be credited after verified payment confirmation.",
       order,
-      checkout_url: checkoutUrl
+      provider_configured: true,
+      checkout_url: pmData.data.attributes.checkout_url
     });
   } catch (err) {
     console.error("[POST /api/dp/purchase/initiate]", err);
@@ -257,12 +343,35 @@ router.post("/purchase/initiate", requireAuth, async (req, res) => {
   }
 });
 
-// POST /api/dp/purchase/webhook — Server-verified webhook for crediting DP upon payment success
+// POST /api/dp/purchase/webhook — Fail-closed signed webhook for crediting DP ONLY after verified payment
 router.post("/purchase/webhook", async (req, res) => {
   try {
-    const { order_id, provider_tx_id, signature, status } = req.body || {};
+    const secret = getWebhookSecret();
+    if (!secret) {
+      return res.status(503).json({ error: "Payment webhook secret is not configured on the server." });
+    }
+    const sigHeader = req.headers["paymongo-signature"] || req.headers["x-webhook-signature"] || req.body?.signature || "";
+    const rawBody = JSON.stringify(req.body || {});
+    if (!verifyWebhookSignature(rawBody, sigHeader, secret)) {
+      return res.status(401).json({ error: "Invalid webhook signature." });
+    }
+
+    const { order_id, provider_tx_id, status } = req.body || {};
+    const nextStatus = String(status || "COMPLETED").toUpperCase();
     if (!order_id) {
       return res.status(400).json({ error: "Missing order_id." });
+    }
+
+    if (nextStatus === "FAILED" || nextStatus === "CANCELLED") {
+      await pool.query(
+        "UPDATE dp_purchase_order SET status = 'FAILED' WHERE order_id = $1 AND status = 'PENDING'",
+        [order_id]
+      );
+      return res.json({ message: "Order marked as failed.", order_id });
+    }
+
+    if (nextStatus !== "COMPLETED" && nextStatus !== "PAID") {
+      return res.status(400).json({ error: "Unsupported webhook payment status." });
     }
 
     const result = await withTransaction(async (client) => {
@@ -279,6 +388,9 @@ router.post("/purchase/webhook", async (req, res) => {
       const order = orderRes.rows[0];
       if (order.status === "COMPLETED") {
         return { message: "Order already completed.", order, duplicate: true };
+      }
+      if (order.status === "REFUNDED") {
+        return { message: "Order was already refunded.", order, duplicate: true };
       }
 
       const dpToCredit = Number(order.dp_amount);
@@ -310,8 +422,8 @@ router.post("/purchase/webhook", async (req, res) => {
       );
 
       await client.query(
-        `INSERT INTO notification (god_id, category, title, body)
-         VALUES ($1, 'DP_GIFT', 'Divine Power Purchase Verified!', $2)`,
+        `INSERT INTO notification (god_id, category, title, body, target_tab)
+         VALUES ($1, 'GIFT_RECEIVED', 'Divine Power Purchase Verified!', $2, 'DP')`,
         [order.god_id, `+${dpToCredit} DP has been added to your celestial balance!`]
       );
 

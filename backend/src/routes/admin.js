@@ -8,7 +8,7 @@ const router = express.Router();
 // GET /api/admin/overview — Creation, Destruction & Modification governance center
 router.get("/overview", requireAuth, requireAdmin, async (_req, res) => {
   try {
-    const [policies, pendingConcepts, reports, godsRes, auditLogs, gamesRes, metrics] = await Promise.all([
+    const [policies, pendingConcepts, reports, godsRes, auditLogs, gamesRes, dpOrdersRes, liveRes, metrics] = await Promise.all([
       getAllPolicies(),
       pool.query("SELECT * FROM concept WHERE status = 'PENDING' ORDER BY created_at ASC"),
       pool.query(
@@ -35,14 +35,29 @@ router.get("/overview", requireAuth, requireAdmin, async (_req, res) => {
          JOIN god g ON g.god_id = pg.creator_god_id
          ORDER BY CASE pg.status WHEN 'PENDING_APPROVAL' THEN 0 ELSE 1 END, pg.created_at DESC`
       ),
+      pool.query(
+        `SELECT o.order_id, o.god_id, g.godname, o.dp_amount, o.php_amount, o.payment_provider, o.provider_tx_id, o.status, o.created_at, o.completed_at
+         FROM dp_purchase_order o
+         JOIN god g ON g.god_id = o.god_id
+         ORDER BY o.created_at DESC LIMIT 50`
+      ).catch(() => ({ rows: [] })),
+      pool.query(
+        `SELECT ls.stream_id, ls.title, ls.status, ls.viewer_count, ls.likes_count, ls.started_at, g.godname AS host_godname
+         FROM live_stream ls
+         JOIN god g ON g.god_id = ls.host_god_id
+         ORDER BY ls.started_at DESC LIMIT 25`
+      ).catch(() => ({ rows: [] })),
       pool.query(`
         SELECT
           (SELECT COUNT(*)::int FROM god) AS total_gods,
           (SELECT COUNT(*)::int FROM world WHERE status <> 'DELETED') AS total_worlds,
           (SELECT COUNT(*)::int FROM avatar) AS total_avatars,
-          (SELECT COALESCE(SUM(newly_issued_amount), 0)::numeric FROM dp_transaction) AS total_issued_dp
+          (SELECT COALESCE(SUM(newly_issued_amount), 0)::numeric FROM dp_transaction) AS total_issued_dp,
+          (SELECT COUNT(*)::int FROM live_stream WHERE status = 'LIVE') AS active_lives,
+          (SELECT COUNT(*)::int FROM content_report WHERE status = 'OPEN') AS open_reports
       `)
     ]);
+    const { getPushConfigStatus } = require("../config/notify");
     return res.json({
       policies,
       pending_concepts: pendingConcepts.rows,
@@ -50,22 +65,56 @@ router.get("/overview", requireAuth, requireAdmin, async (_req, res) => {
       gods: godsRes.rows,
       audit_logs: auditLogs.rows,
       games: gamesRes.rows,
-      metrics: metrics.rows[0]
+      dp_orders: dpOrdersRes.rows,
+      live_streams: liveRes.rows,
+      metrics: metrics.rows[0],
+      system_status: {
+        ...getPushConfigStatus(),
+        paymongoConfigured: Boolean((process.env.PAYMONGO_SECRET_KEY || "").trim()),
+        paymongoWebhookConfigured: Boolean((process.env.PAYMONGO_WEBHOOK_SECRET || process.env.PAYMENT_WEBHOOK_SECRET || "").trim()),
+        turnConfigured: Boolean((process.env.TURN_URL || "").trim()),
+        dbMode: process.env.USE_EMBEDDED_DB === "true" ? "EMBEDDED_PG" : "POSTGRES"
+      }
     });
   } catch (err) {
     return res.status(500).json({ error: "Failed to load Admin Console." });
   }
 });
 
-// PATCH /api/admin/policies/:key — MODIFICATION aspect: update configurable rule (OD-01..OD-10)
+const ALLOWED_ADMIN_SETTINGS = new Set([
+  "DP_PACKAGES",
+  "MODE_CONFIG",
+  "AUTOPLAY_CONFIG",
+  "WHISPER_CONFIG",
+  "LIVE_CONFIG",
+  "OD-01_WORLD_CREATE_THRESHOLDS",
+  "OD-02_WORLD_CREATE_LOGIC",
+  "OD-01_WORLD_THRESHOLD",
+  "OD-02_WORLD_COOLDOWN",
+  "OD-03_ANGEL_FOLLOW_COST",
+  "OD-04_POST_REWARD",
+  "OD-04_REACTION_DAILY_CAP",
+  "OD-05_DOMAIN_RENAME",
+  "OD-05_RENAME_POLICY",
+  "OD-06_GIFT_10X_LIMITS",
+  "OD-07_UNFOLLOW_PENALTY",
+  "OD-10_MEDIA_LIMITS"
+]);
+
+// PATCH /api/admin/policies/:key — MODIFICATION aspect: update allowlisted configurable rules only (never secrets)
 router.patch("/policies/:key", requireAuth, requireAdmin, async (req, res) => {
   try {
     const { key } = req.params;
+    if (!ALLOWED_ADMIN_SETTINGS.has(key)) {
+      return res.status(400).json({ error: `Setting key '${key}' is not configurable through the admin API.` });
+    }
     const { value } = req.body;
     await pool.query(
-      `UPDATE platform_setting SET setting_value = $1::jsonb, updated_by = $2, updated_at = NOW()
-       WHERE setting_key = $3`,
-      [JSON.stringify(value), req.god.god_id, key]
+      `INSERT INTO platform_setting (setting_key, setting_value, description, updated_by, updated_at)
+       VALUES ($3, $1::jsonb, $4, $2, NOW())
+       ON CONFLICT (setting_key)
+       DO UPDATE SET setting_value = EXCLUDED.setting_value, updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
+      [JSON.stringify(value), req.god.god_id, key, `Admin-configured ${key}`]
     );
     await pool.query(
       `INSERT INTO audit_log (actor_god_id, action_type, target_type, target_id, metadata)
@@ -74,6 +123,7 @@ router.patch("/policies/:key", requireAuth, requireAdmin, async (req, res) => {
     );
     return res.json({ message: `Policy ${key} updated.` });
   } catch (err) {
+    console.error("[PATCH /api/admin/policies/:key]", err);
     return res.status(500).json({ error: "Failed to update policy." });
   }
 });
@@ -356,6 +406,54 @@ router.post("/games/:gameId/review", requireAuth, requireAdmin, async (req, res)
     return res.json({ message: `Game "${game.title}" marked as ${nextStatus}.`, game });
   } catch (err) {
     return res.status(err.status || 500).json({ error: err.message || "Failed to review PaaS game." });
+  }
+});
+
+// POST /api/admin/dp/orders/:orderId/refund — Authorized admin refund marker & ledger reversal
+router.post("/dp/orders/:orderId/refund", requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const { orderId } = req.params;
+    const reason = String(req.body?.reason || "Admin refund").trim().slice(0, 180);
+    const result = await withTransaction(async (client) => {
+      const ordRes = await client.query(
+        "SELECT * FROM dp_purchase_order WHERE order_id = $1 FOR UPDATE",
+        [orderId]
+      );
+      if (ordRes.rows.length === 0) {
+        const err = new Error("Order not found.");
+        err.status = 404;
+        throw err;
+      }
+      const order = ordRes.rows[0];
+      if (order.status !== "COMPLETED") {
+        const err = new Error("Only COMPLETED orders can be refunded.");
+        err.status = 400;
+        throw err;
+      }
+      const dpAmount = Number(order.dp_amount);
+      await client.query(
+        "UPDATE dp_purchase_order SET status = 'REFUNDED' WHERE order_id = $1",
+        [orderId]
+      );
+      await client.query(
+        "UPDATE dp_account SET balance = GREATEST(0, balance - $1), updated_at = NOW() WHERE god_id = $2",
+        [dpAmount, order.god_id]
+      );
+      await client.query(
+        `INSERT INTO dp_transaction (idempotency_key, tx_type, sender_god_id, sender_debit, newly_issued_amount, note)
+         VALUES ($1, 'ADMIN_ERASE', $2, $3, $4, $5)`,
+        [`REFUND_${orderId}`, order.god_id, dpAmount, -dpAmount, `Refunded DP order ${orderId}: ${reason}`]
+      );
+      await client.query(
+        `INSERT INTO audit_log (actor_god_id, action_type, target_type, target_id, metadata)
+         VALUES ($1, 'DP_ORDER_REFUND', 'DP_ORDER', $2, $3::jsonb)`,
+        [req.god.god_id, orderId, JSON.stringify({ dp_amount: dpAmount, php_amount: order.php_amount, reason })]
+      );
+      return { order_id: orderId, dp_reversed: dpAmount };
+    });
+    return res.json({ message: `Order refunded (-${result.dp_reversed} DP).`, ...result });
+  } catch (err) {
+    return res.status(err.status || 500).json({ error: err.message || "Failed to refund order." });
   }
 });
 

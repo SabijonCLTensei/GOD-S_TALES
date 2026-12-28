@@ -1,6 +1,7 @@
 const express = require("express");
 const { pool } = require("../config/db");
 const { requireAuth } = require("../middleware/auth");
+const { sendNotification } = require("../config/notify");
 
 const router = express.Router();
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -44,8 +45,13 @@ router.get("/history", requireAuth, async (req, res) => {
     const rows = await pool.query(
       `SELECT c.call_id, c.caller_god_id, c.recipient_god_id, c.call_type, c.status,
               c.started_at, c.answered_at, c.ended_at, c.duration_sec, c.end_reason,
-              g1.godname AS caller_godname, p1.avatar_url AS caller_avatar_url,
-              g2.godname AS recipient_godname, p2.avatar_url AS recipient_avatar_url
+              g1.godname AS caller_godname, p1.avatar_url AS caller_avatar_url, g1.status AS caller_status,
+              g2.godname AS recipient_godname, p2.avatar_url AS recipient_avatar_url, g2.status AS recipient_status,
+              EXISTS (
+                SELECT 1 FROM god_block b
+                WHERE (b.blocker_god_id = c.caller_god_id AND b.blocked_god_id = c.recipient_god_id)
+                   OR (b.blocker_god_id = c.recipient_god_id AND b.blocked_god_id = c.caller_god_id)
+              ) AS is_blocked
        FROM whisper_call c
        JOIN god g1 ON g1.god_id = c.caller_god_id
        LEFT JOIN god_profile p1 ON p1.god_id = c.caller_god_id
@@ -58,7 +64,14 @@ router.get("/history", requireAuth, async (req, res) => {
       params
     );
 
-    return res.json({ calls: rows.rows });
+    const calls = rows.rows.map((row) => {
+      const peerIsActive = String(row.caller_god_id) === String(me)
+        ? row.recipient_status === "ACTIVE"
+        : row.caller_status === "ACTIVE";
+      return { ...row, peer_active: peerIsActive && !row.is_blocked };
+    });
+
+    return res.json({ calls });
   } catch (err) {
     console.error("[GET /api/calls/history]", err);
     return res.status(500).json({ error: "Failed to load call history." });
@@ -108,7 +121,7 @@ router.post("/", requireAuth, async (req, res) => {
 
     const type = String(call_type || "VIDEO").toUpperCase() === "AUDIO" ? "AUDIO" : "VIDEO";
 
-    const [peerRes, blockRes, callerRes, activeRes] = await Promise.all([
+    const [peerRes, blockRes, callerRes, activeRes, dupRes] = await Promise.all([
       pool.query(
         `SELECT g.god_id, g.godname, p.avatar_url
          FROM god g
@@ -135,11 +148,25 @@ router.post("/", requireAuth, async (req, res) => {
            AND started_at > NOW() - INTERVAL '2 minutes'
          LIMIT 1`,
         [recipient_god_id]
+      ),
+      pool.query(
+        `SELECT call_id, status FROM whisper_call
+         WHERE caller_god_id = $1 AND recipient_god_id = $2
+           AND status IN ('RINGING', 'CONNECTING', 'ACTIVE', 'RECONNECTING')
+           AND started_at > NOW() - INTERVAL '45 seconds'
+         LIMIT 1`,
+        [callerId, recipient_god_id]
       )
     ]);
 
     if (peerRes.rows.length === 0) return res.status(404).json({ error: "Recipient not found." });
     if (blockRes.rows.length > 0) return res.status(403).json({ error: "Cannot place a call to this user." });
+    if (dupRes.rows.length > 0) {
+      return res.status(409).json({
+        error: "A call session with this user is already in progress.",
+        existing_call_id: dupRes.rows[0].call_id
+      });
+    }
 
     const recipientBusy = activeRes.rows.length > 0 || isUserInCall(req, recipient_god_id);
     const initialStatus = recipientBusy ? "BUSY" : "RINGING";
@@ -172,16 +199,24 @@ router.post("/", requireAuth, async (req, res) => {
         type: "CALL_INVITE",
         call
       });
-      await pool.query(
-        `INSERT INTO notification (god_id, category, title, body, target_tab, target_id)
-         VALUES ($1, 'PRIVATE_MESSAGE', $2, $3, 'WHISPERS', $4)`,
-        [
-          recipient_god_id,
-          `Incoming ${type === "AUDIO" ? "Voice" : "Video"} Call`,
-          `${call.caller_godname} is calling you on Whisper.`,
-          callerId
-        ]
-      ).catch(() => {});
+      await sendNotification({
+        req,
+        godId: recipient_god_id,
+        actorGodId: callerId,
+        category: "INCOMING_CALL",
+        title: `Incoming ${type === "AUDIO" ? "Voice" : "Video"} Call`,
+        body: `${call.caller_godname} is calling you on Whisper.`,
+        targetTab: "WHISPERS",
+        targetId: callerId,
+        dedupeKey: `call-invite:${call.call_id}`,
+        data: {
+          action: "INCOMING_CALL",
+          callId: call.call_id,
+          callerId,
+          callerName: call.caller_godname,
+          callType: type
+        }
+      }).catch(() => {});
 
       // Schedule server-side 30s ring timeout -> MISSED
       const callId = call.call_id;
@@ -198,11 +233,20 @@ router.post("/", requireAuth, async (req, res) => {
             const payload = { type: "CALL_MISSED", callId, call: miss.rows[0] };
             notifyUser(req, callerId, payload);
             notifyUser(req, recipient_god_id, payload);
-            await pool.query(
-              `INSERT INTO notification (god_id, category, title, body, target_tab, target_id)
-               VALUES ($1, 'PRIVATE_MESSAGE', 'Missed Whisper Call', $2, 'WHISPERS', $3)`,
-              [recipient_god_id, `You missed a ${type.toLowerCase()} call from ${call.caller_godname}.`, callerId]
-            ).catch(() => {});
+            notifyUser(req, callerId, { type: "CALL_HISTORY_UPDATED", callId });
+            notifyUser(req, recipient_god_id, { type: "CALL_HISTORY_UPDATED", callId });
+            await sendNotification({
+              req,
+              godId: recipient_god_id,
+              actorGodId: callerId,
+              category: "MISSED_CALL",
+              title: `Missed ${type === "AUDIO" ? "Voice" : "Video"} Call`,
+              body: `You missed a ${type.toLowerCase()} call from ${call.caller_godname}.`,
+              targetTab: "WHISPERS",
+              targetId: callerId,
+              dedupeKey: `call-missed:${callId}`,
+              data: { action: "MISSED_CALL", callId, callerId, callType: type }
+            }).catch(() => {});
           }
         } catch (_) {}
       }, 30_000);
@@ -297,18 +341,24 @@ router.patch("/:callId", requireAuth, async (req, res) => {
       call: updated,
       fromGodId: me
     });
+    if (TERMINAL_STATUSES.has(nextStatus)) {
+      notifyUser(req, call.caller_god_id, { type: "CALL_HISTORY_UPDATED", callId, peerId: call.recipient_god_id });
+      notifyUser(req, call.recipient_god_id, { type: "CALL_HISTORY_UPDATED", callId, peerId: call.caller_god_id });
+    }
 
     if (TERMINAL_STATUSES.has(nextStatus) && (nextStatus === "MISSED" || nextStatus === "DECLINED") && isCaller) {
-      await pool.query(
-        `INSERT INTO notification (god_id, category, title, body, target_tab, target_id)
-         VALUES ($1, 'PRIVATE_MESSAGE', $2, $3, 'WHISPERS', $4)`,
-        [
-          call.recipient_god_id,
-          nextStatus === "MISSED" ? "Missed Whisper Call" : "Call Declined",
-          `${req.god.godname} tried to call you on Whisper.`,
-          call.caller_god_id
-        ]
-      ).catch(() => {});
+      await sendNotification({
+        req,
+        godId: call.recipient_god_id,
+        actorGodId: call.caller_god_id,
+        category: "MISSED_CALL",
+        title: nextStatus === "MISSED" ? "Missed Whisper Call" : "Call Declined",
+        body: `${req.god.godname} tried to call you on Whisper.`,
+        targetTab: "WHISPERS",
+        targetId: call.caller_god_id,
+        dedupeKey: `call-missed:${callId}`,
+        data: { action: "MISSED_CALL", callId, callerId: call.caller_god_id, callType: call.call_type }
+      }).catch(() => {});
     }
 
     return res.json({ call: updated });

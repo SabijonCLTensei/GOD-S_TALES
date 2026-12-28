@@ -3,6 +3,9 @@ const crypto = require("crypto");
 const { pool } = require("../config/db");
 
 const JWT_SECRET = process.env.JWT_SECRET || "change_this_divine_jwt_secret_in_production";
+if (process.env.NODE_ENV === "production" && (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32)) {
+  throw new Error("JWT_SECRET must be set to at least 32 characters in production.");
+}
 const SESSION_COOKIE_NAME = "gt_session";
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const lastSeenByGodId = new Map(); // godId -> epoch ms
@@ -101,7 +104,7 @@ function signGodToken(god, sessionId = null) {
     admin_aspect: god.admin_aspect || null
   };
   if (sessionId) payload.sid = sessionId;
-  return jwt.sign(payload, JWT_SECRET, { expiresIn: "7d" });
+  return jwt.sign(payload, JWT_SECRET, { expiresIn: "7d", algorithm: "HS256" });
 }
 
 async function createGodSession(god, req, platform = "WEB", deviceLabel = "") {
@@ -131,7 +134,7 @@ async function verifyTokenAndSession(token) {
   if (!token) return null;
   let decoded;
   try {
-    decoded = jwt.verify(token, JWT_SECRET);
+    decoded = jwt.verify(token, JWT_SECRET, { algorithms: ["HS256"] });
   } catch (_) {
     return null;
   }

@@ -55,6 +55,7 @@ export default function WhisperCallModal({
   const [speakerMuted, setSpeakerMuted] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [isSwapped, setIsSwapped] = useState(false);
+  const [layoutMode, setLayoutMode] = useState("PIP"); // PIP | SPLIT | FULL
   const [durationSec, setDurationSec] = useState(0);
   const [quality, setQuality] = useState("UNKNOWN"); // GOOD | FAIR | POOR | UNKNOWN
   const [errorMsg, setErrorMsg] = useState("");
@@ -70,28 +71,16 @@ export default function WhisperCallModal({
   const endedRef = useRef(false);
   const offerCreatedRef = useRef(false);
 
-  const [remoteVideoFit, setRemoteVideoFit] = useState(
-    () => localStorage.getItem("whisper_remote_video_fit") || "contain"
-  );
-
-  const [localVideoFit, setLocalVideoFit] = useState(
-    () => localStorage.getItem("whisper_local_video_fit") || "contain"
-  );
+  // Always default to FIT ("contain") so faces/frames are never unexpectedly cropped
+  const [remoteVideoFit, setRemoteVideoFit] = useState("contain");
+  const [localVideoFit, setLocalVideoFit] = useState("contain");
 
   const toggleRemoteVideoFit = () => {
-    setRemoteVideoFit((current) => {
-      const next = current === "contain" ? "cover" : "contain";
-      localStorage.setItem("whisper_remote_video_fit", next);
-      return next;
-    });
+    setRemoteVideoFit((current) => (current === "contain" ? "cover" : "contain"));
   };
 
   const toggleLocalVideoFit = () => {
-    setLocalVideoFit((current) => {
-      const next = current === "contain" ? "cover" : "contain";
-      localStorage.setItem("whisper_local_video_fit", next);
-      return next;
-    });
+    setLocalVideoFit((current) => (current === "contain" ? "cover" : "contain"));
   };
 
   const cleanupMedia = () => {
@@ -256,6 +245,25 @@ export default function WhisperCallModal({
       try { await pc.addIceCandidate(new RTCIceCandidate(cand)); } catch { }
     }
   };
+
+  // Continuously sync stream references to video elements across layout swaps and state changes
+  useEffect(() => {
+    if (localVideoRef.current && localStreamRef.current) {
+      if (localVideoRef.current.srcObject !== localStreamRef.current) {
+        localVideoRef.current.srcObject = localStreamRef.current;
+      }
+      localVideoRef.current.play().catch(() => {});
+    }
+  }, [camOn, isSwapped, layoutMode, uiState]);
+
+  useEffect(() => {
+    if (remoteVideoRef.current && remoteStreamRef.current) {
+      if (remoteVideoRef.current.srcObject !== remoteStreamRef.current) {
+        remoteVideoRef.current.srcObject = remoteStreamRef.current;
+      }
+      remoteVideoRef.current.play().catch(() => {});
+    }
+  }, [peerCamOn, isSwapped, layoutMode, uiState]);
 
   // Start outgoing camera preview immediately
   useEffect(() => {
@@ -423,31 +431,73 @@ export default function WhisperCallModal({
             </div>
           </div>
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-          <button
-            className="btn btn-pill"
-            onClick={toggleRemoteVideoFit}
-            title="Change remote video display"
-          >
-            Remote: {remoteVideoFit === "contain" ? "FIT" : "FILL"}
-          </button>
-
-          <button
-            className="btn btn-pill"
-            onClick={toggleLocalVideoFit}
-            title="Change your video display"
-          >
-            Mine: {localVideoFit === "contain" ? "FIT" : "FILL"}
-          </button>
-
-          <button
-            className="btn btn-pill"
-            onClick={() => setIsSwapped((current) => !current)}
-            title="Swap main video and picture-in-picture"
-          >
-            Swap
-          </button>
-
+        <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", flexWrap: "wrap", justifyContent: "flex-end" }}>
+          {isVideoCall && (
+            <>
+              <div
+                style={{
+                  display: "inline-flex",
+                  background: "rgba(255,255,255,0.08)",
+                  borderRadius: 999,
+                  padding: 2,
+                  border: "1px solid rgba(255,255,255,0.14)"
+                }}
+                role="group"
+                aria-label="Call layout"
+              >
+                {[
+                  { id: "PIP", label: "PiP" },
+                  { id: "SPLIT", label: "Split" },
+                  { id: "FULL", label: "Full" }
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setLayoutMode(opt.id)}
+                    title={`Switch layout to ${opt.label}`}
+                    style={{
+                      border: "none",
+                      borderRadius: 999,
+                      padding: "0.24rem 0.55rem",
+                      fontSize: "0.7rem",
+                      fontWeight: 700,
+                      cursor: "pointer",
+                      background: layoutMode === opt.id ? "#face15" : "transparent",
+                      color: layoutMode === opt.id ? "#090b14" : "#e2e8f0"
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <button
+                className="btn btn-pill"
+                onClick={toggleRemoteVideoFit}
+                title="Change remote video display"
+                style={{ fontSize: "0.72rem", padding: "0.28rem 0.55rem" }}
+              >
+                Remote: {remoteVideoFit === "contain" ? "FIT" : "FILL"}
+              </button>
+              <button
+                className="btn btn-pill"
+                onClick={toggleLocalVideoFit}
+                title="Change your video display"
+                style={{ fontSize: "0.72rem", padding: "0.28rem 0.55rem" }}
+              >
+                Mine: {localVideoFit === "contain" ? "FIT" : "FILL"}
+              </button>
+              {layoutMode !== "SPLIT" && (
+                <button
+                  className="btn btn-pill"
+                  onClick={() => setIsSwapped((current) => !current)}
+                  title={isSwapped ? "Show peer as main video" : "Show my camera as main video"}
+                  style={{ fontSize: "0.72rem", padding: "0.28rem 0.55rem" }}
+                >
+                  {isSwapped ? "Main: You" : "Main: Peer"}
+                </button>
+              )}
+            </>
+          )}
           <button
             className="btn btn-pill"
             onClick={() => setFullscreen((f) => !f)}
@@ -459,109 +509,115 @@ export default function WhisperCallModal({
       </div>
 
       {/* Main Video Stage */}
-      <div style={{ position: "relative", flex: 1, borderRadius: fullscreen ? 0 : 18, overflow: "hidden", background: "#0b0e1a", display: "flex", alignItems: "center", justifyContent: "center", margin: fullscreen ? 0 : "0.75rem 0" }}>
-        <video
-          ref={remoteVideoRef}
-          autoPlay
-          playsInline
-          muted={speakerMuted}
-          onClick={() => {
-            if (isSwapped) setIsSwapped(false);
-          }}
-          style={{
-            position: "absolute",
-            ...(isSwapped
-              ? {
-                right: 14,
-                bottom: 14,
-                width: 132,
-                height: 176,
-                borderRadius: 14,
-                border: "2px solid rgba(250,206,21,0.55)",
-                boxShadow: "0 10px 28px rgba(0,0,0,0.5)",
-              }
-              : {
-                inset: 0,
-                width: "100%",
-                height: "100%",
-                borderRadius: fullscreen ? 0 : 18,
-              }),
-            objectFit: remoteVideoFit,
-            display: uiState === "ACTIVE" && peerCamOn ? "block" : "none",
-            zIndex: isSwapped ? 3 : 1,
-            cursor: isSwapped ? "pointer" : "default",
-          }}
-        />
+      {(() => {
+        const isSplit = layoutMode === "SPLIT";
+        const isFull = layoutMode === "FULL";
+        const remoteHidden = isFull && isSwapped;
+        const localHidden = isFull && !isSwapped;
+        const remoteIsFloating = !isSplit && !isFull && isSwapped;
+        const localIsFloating = !isSplit && !isFull && !isSwapped;
 
-        {/* Self Preview PiP */}
-        <div
-          onClick={() => {
-            if (!isSwapped) setIsSwapped(true);
-          }}
-          style={{
-            position: "absolute",
-            ...(isSwapped
-              ? {
-                inset: 0,
-                width: "100%",
-                height: "100%",
-                borderRadius: fullscreen ? 0 : 18,
-                border: "none",
-                boxShadow: "none",
-              }
-              : {
-                right: 14,
-                bottom: 14,
-                width: 132,
-                height: 176,
-                borderRadius: 14,
-                border: "2px solid rgba(250,206,21,0.55)",
-                boxShadow: "0 10px 28px rgba(0,0,0,0.5)",
-              }),
-            overflow: "hidden",
-            background: "#111827",
-            zIndex: isSwapped ? 1 : 3,
-            cursor: !isSwapped ? "pointer" : "default",
-          }}
-        >
-          <video
-            ref={localVideoRef}
-            autoPlay
-            playsInline
-            muted
+        const remoteBoxStyle = isSplit
+          ? { position: "relative", flex: 1, width: "100%", height: "100%", borderRadius: 14, border: "1px solid rgba(255,255,255,0.14)", overflow: "hidden", background: "#0f172a" }
+          : remoteIsFloating
+            ? { position: "absolute", right: 14, bottom: 14, width: 132, height: 176, borderRadius: 14, border: "2px solid rgba(250,206,21,0.75)", boxShadow: "0 10px 28px rgba(0,0,0,0.55)", overflow: "hidden", background: "#0f172a", zIndex: 4, cursor: "pointer" }
+            : { position: "absolute", inset: 0, width: "100%", height: "100%", borderRadius: fullscreen ? 0 : 18, overflow: "hidden", background: "#0b0e1a", zIndex: 1 };
+
+        const localBoxStyle = isSplit
+          ? { position: "relative", flex: 1, width: "100%", height: "100%", borderRadius: 14, border: "1px solid rgba(255,255,255,0.14)", overflow: "hidden", background: "#111827" }
+          : localIsFloating
+            ? { position: "absolute", right: 14, bottom: 14, width: 132, height: 176, borderRadius: 14, border: "2px solid rgba(250,206,21,0.75)", boxShadow: "0 10px 28px rgba(0,0,0,0.55)", overflow: "hidden", background: "#111827", zIndex: 4, cursor: "pointer" }
+            : { position: "absolute", inset: 0, width: "100%", height: "100%", borderRadius: fullscreen ? 0 : 18, overflow: "hidden", background: "#111827", zIndex: 1 };
+
+        return (
+          <div
             style={{
-              width: "100%",
-              height: "100%",
-              objectFit: localVideoFit,
-              transform: "scaleX(-1)",
-              display: camOn ? "block" : "none",
+              position: "relative",
+              flex: 1,
+              minHeight: 0,
+              borderRadius: fullscreen ? 0 : 18,
+              overflow: "hidden",
+              background: "#0b0e1a",
+              display: isSplit ? "flex" : "block",
+              gap: isSplit ? "0.6rem" : 0,
+              padding: isSplit ? "0.5rem" : 0,
+              margin: fullscreen ? 0 : "0.75rem 0"
             }}
-          />
-
-          {!camOn && (
+          >
+            {/* Remote Participant Tile */}
             <div
-              style={{
-                width: "100%",
-                height: "100%",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                flexDirection: "column",
-                gap: 6,
-              }}
+              onClick={() => { if (remoteIsFloating) setIsSwapped(false); }}
+              title={remoteIsFloating ? "Tap to switch to main view" : peer.godname}
+              style={{ ...remoteBoxStyle, display: remoteHidden ? "none" : "block" }}
             >
-              <div className="avatar-orb">
-                {myAvatar
-                  ? <img src={myAvatar} alt="" className="avatar-img" />
-                  : getInitials(activeGod?.godname)}
-              </div>
-              <span style={{ fontSize: "0.68rem", color: "var(--text-muted)" }}>
-                Cam Off
-              </span>
+              <video
+                ref={remoteVideoRef}
+                autoPlay
+                playsInline
+                muted={speakerMuted}
+                style={{
+                  width: "100%",
+                  height: "100%",
+                  objectFit: remoteVideoFit,
+                  background: "#050710",
+                  display: uiState === "ACTIVE" && peerCamOn && isVideoCall ? "block" : "none"
+                }}
+              />
+              {!(uiState === "ACTIVE" && peerCamOn && isVideoCall) && (
+                <div style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center", flexDirection: "column", gap: 8, padding: 12, textAlign: "center" }}>
+                  <div className="avatar-orb" style={{ width: remoteIsFloating ? 48 : 88, height: remoteIsFloating ? 48 : 88, fontSize: remoteIsFloating ? "1rem" : "1.8rem", background: getConceptGradient("Time").background }}>
+                    {peerAvatar ? <img src={peerAvatar} alt={peer.godname} className="avatar-img" /> : getInitials(peer.godname)}
+                  </div>
+                  <strong style={{ fontSize: remoteIsFloating ? "0.75rem" : "1rem", color: "#fff" }}>{peer.godname}</strong>
+                  <span style={{ fontSize: "0.72rem", color: "var(--text-muted)" }}>
+                    {!isVideoCall ? "Voice Call" : uiState === "ACTIVE" ? "Camera Off" : statusNote}
+                  </span>
+                </div>
+              )}
+              {remoteIsFloating && (
+                <div style={{ position: "absolute", top: 6, left: 6, background: "rgba(0,0,0,0.65)", color: "#face15", fontSize: "0.62rem", fontWeight: 700, padding: "2px 6px", borderRadius: 999 }}>
+                  Tap to swap
+                </div>
+              )}
             </div>
-          )}
-        </div>
-      </div>
+
+            {/* Local Participant Tile */}
+            <div
+              onClick={() => { if (localIsFloating) setIsSwapped(true); }}
+              title={localIsFloating ? "Tap to switch to main view" : "You"}
+              style={{ ...localBoxStyle, display: localHidden ? "none" : "block" }}
+            >
+              <video
+                ref={localVideoRef}
+                autoPlay
+                playsInline
+                muted
+                style={{
+                  width: "100%",
+                  height: "100%",
+                  objectFit: localVideoFit,
+                  background: "#050710",
+                  transform: "scaleX(-1)",
+                  display: camOn && isVideoCall ? "block" : "none"
+                }}
+              />
+              {(!camOn || !isVideoCall) && (
+                <div style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center", flexDirection: "column", gap: 6, padding: 10 }}>
+                  <div className="avatar-orb" style={{ width: localIsFloating ? 44 : 80, height: localIsFloating ? 44 : 80 }}>
+                    {myAvatar ? <img src={myAvatar} alt="You" className="avatar-img" /> : getInitials(activeGod?.godname)}
+                  </div>
+                  <span style={{ fontSize: "0.7rem", color: "var(--text-muted)" }}>You • Cam Off</span>
+                </div>
+              )}
+              {localIsFloating && (
+                <div style={{ position: "absolute", top: 6, left: 6, background: "rgba(0,0,0,0.65)", color: "#face15", fontSize: "0.62rem", fontWeight: 700, padding: "2px 6px", borderRadius: 999 }}>
+                  You • Swap
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Bottom Controls */}
       <div style={{ display: "flex", justifyContent: "center", alignItems: "center", gap: "0.9rem", padding: fullscreen ? "1rem" : "0.25rem 0 0.5rem" }}>

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Film, Volume2, VolumeX, Play, RotateCcw, AlertCircle } from "lucide-react";
 import { resolveMediaUrl } from "../api";
 import { extractYouTubeEmbedUrl, getConceptGradient } from "../utils/cosmicArt";
+import { claimActiveVideo, releaseActiveVideo, useInViewport } from "../utils/useInViewport";
 
 export default function VideoPlayer({
   url,
@@ -14,8 +15,10 @@ export default function VideoPlayer({
   onToggleMute
 }) {
   const videoRef = useRef(null);
+  const { ref: containerRef, inView } = useInViewport({ rootMargin: "120px", threshold: 0.2 });
   const [paused, setPaused] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [hasActivated, setHasActivated] = useState(variant === "theater" || (variant === "short" && isActive));
   const [errorMsg, setErrorMsg] = useState(null);
   const [retryKey, setRetryKey] = useState(0);
 
@@ -30,51 +33,94 @@ export default function VideoPlayer({
 
   useEffect(() => {
     setErrorMsg(null);
-    setLoading(isPlayableFile);
+    setLoading(false);
   }, [resolvedUrl, retryKey, isPlayableFile]);
+
+  // Activate loading only when actually in viewport (or explicitly active/theater)
+  useEffect(() => {
+    if (inView || variant === "theater" || (variant === "short" && isActive)) {
+      setHasActivated(true);
+    }
+  }, [inView, variant, isActive]);
+
+  // Pause automatically when scrolled out of viewport so multiple videos never play simultaneously
+  useEffect(() => {
+    const vid = videoRef.current;
+    if (!vid) return;
+    if (!inView && variant !== "theater") {
+      if (!vid.paused) vid.pause();
+      releaseActiveVideo(vid);
+    }
+  }, [inView, variant]);
 
   useEffect(() => {
     if (variant !== "short" || !videoRef.current) return;
     const vid = videoRef.current;
-    if (isActive) {
+    if (isActive && inView) {
+      claimActiveVideo(vid);
       vid.play().then(() => setPaused(false)).catch(() => setPaused(true));
     } else {
       vid.pause();
+      releaseActiveVideo(vid);
     }
-  }, [isActive, variant, resolvedUrl]);
+  }, [isActive, inView, variant, resolvedUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (videoRef.current) releaseActiveVideo(videoRef.current);
+    };
+  }, []);
+
+  const handlePlay = () => {
+    if (videoRef.current) claimActiveVideo(videoRef.current);
+    setLoading(false);
+    setPaused(false);
+  };
 
   const togglePlay = () => {
     const vid = videoRef.current;
     if (!vid) return;
     if (vid.paused) {
+      claimActiveVideo(vid);
       vid.play().then(() => setPaused(false)).catch(() => {});
     } else {
       vid.pause();
+      releaseActiveVideo(vid);
       setPaused(true);
     }
   };
 
   if (ytEmbed) {
     return (
-      <iframe
-        src={ytEmbed}
-        title={title}
-        style={{
-          width: "100%",
-          height: variant === "short" ? 280 : "100%",
-          aspectRatio: variant === "short" ? undefined : "16 / 9",
-          borderRadius: 12,
-          border: "none",
-          background: "#000"
-        }}
-        allowFullScreen
-      />
+      <div ref={containerRef} style={{ width: "100%", height: variant === "short" ? 280 : undefined }}>
+        {hasActivated ? (
+          <iframe
+            src={ytEmbed}
+            title={title}
+            loading="lazy"
+            style={{
+              width: "100%",
+              height: variant === "short" ? 280 : "100%",
+              aspectRatio: variant === "short" ? undefined : "16 / 9",
+              borderRadius: 12,
+              border: "none",
+              background: "#000"
+            }}
+            allowFullScreen
+          />
+        ) : (
+          <div style={{ width: "100%", aspectRatio: "16 / 9", borderRadius: 12, background: "#090b14", display: "grid", placeItems: "center", color: "var(--text-muted)", fontSize: "0.82rem" }}>
+            Loading preview…
+          </div>
+        )}
+      </div>
     );
   }
 
   if (!isPlayableFile) {
     return (
       <div
+        ref={containerRef}
         className="card"
         style={{
           background: getConceptGradient(conceptName).background,
@@ -104,6 +150,7 @@ export default function VideoPlayer({
   if (errorMsg) {
     return (
       <div
+        ref={containerRef}
         className="card"
         style={{
           background: "#090b14",
@@ -139,20 +186,21 @@ export default function VideoPlayer({
 
   if (variant === "short") {
     return (
-      <div className="short-video-wrapper" onClick={togglePlay}>
+      <div ref={containerRef} className="short-video-wrapper" onClick={togglePlay}>
         <video
           key={retryKey}
           ref={videoRef}
-          src={resolvedUrl}
+          src={resolvedUrl || undefined}
           playsInline
           loop
           muted={muted}
           preload="metadata"
           className="short-video-el"
-          onLoadStart={() => setLoading(true)}
+          onLoadStart={() => { if (isActive) setLoading(true); }}
           onCanPlay={() => setLoading(false)}
-          onPlaying={() => { setLoading(false); setPaused(false); }}
+          onPlaying={handlePlay}
           onWaiting={() => setLoading(true)}
+          onPause={() => { if (videoRef.current) releaseActiveVideo(videoRef.current); }}
           onError={() => { setLoading(false); setErrorMsg("This video file is unavailable, unsupported, or could not be streamed."); }}
         />
         {loading && (
@@ -180,7 +228,7 @@ export default function VideoPlayer({
   }
 
   return (
-    <div style={{ position: "relative", width: "100%", height: variant === "theater" ? "100%" : "auto", background: "#000", borderRadius: 12, overflow: "hidden" }}>
+    <div ref={containerRef} style={{ position: "relative", width: "100%", height: variant === "theater" ? "100%" : "auto", background: "#000", borderRadius: 12, overflow: "hidden" }}>
       <video
         key={retryKey}
         ref={videoRef}
@@ -188,11 +236,12 @@ export default function VideoPlayer({
         playsInline
         preload="metadata"
         autoPlay={variant === "theater"}
-        src={resolvedUrl}
+        src={resolvedUrl || undefined}
         onLoadStart={() => setLoading(true)}
         onCanPlay={() => setLoading(false)}
-        onPlaying={() => setLoading(false)}
+        onPlaying={handlePlay}
         onWaiting={() => setLoading(true)}
+        onPause={() => { if (videoRef.current) releaseActiveVideo(videoRef.current); }}
         onError={() => { setLoading(false); setErrorMsg("This video file is unavailable, unsupported, or could not be streamed."); }}
         style={{
           width: "100%",

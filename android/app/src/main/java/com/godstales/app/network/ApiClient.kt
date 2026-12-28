@@ -29,7 +29,10 @@ interface GodsTalesApi {
     suspend fun login(@Body body: Map<String, String>): AuthResponse
 
     @POST("auth/register")
-    suspend fun register(@Body body: Map<String, String>): AuthResponse
+    suspend fun register(@Body body: Map<String, @JvmSuppressWildcards Any>): AuthResponse
+
+    @DELETE("auth/account")
+    suspend fun deleteAccount(@Body body: Map<String, String>): Map<String, @JvmSuppressWildcards Any>
 
     @GET("domain/dashboard")
     suspend fun getDashboard(): DashboardResponse
@@ -354,8 +357,9 @@ data class ServerHealthResult(
 )
 
 object ApiClient {
-    const val DEFAULT_API_ORIGIN = "http://192.168.1.1:4000"
-    const val EMULATOR_API_ORIGIN = "http://10.0.2.2:4000"
+    const val DEFAULT_API_ORIGIN = "http://10.0.2.2:4000"
+    const val LAN_API_ORIGIN = "http://192.168.1.1:4000"
+    const val EMULATOR_API_ORIGIN = DEFAULT_API_ORIGIN
     private const val PREFS_NAME = "gods_tales_dev_prefs"
     private const val KEY_API_ORIGIN = "api_origin"
     private const val KEY_AUTH_TOKEN = "auth_token"
@@ -472,6 +476,46 @@ object ApiClient {
                 val text = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) throw IllegalStateException(JSONObject(text).optString("error", "Call failed"))
                 JSONObject(text)
+            }
+        }
+
+    suspend fun getCallHistory(peerId: String = ""): List<JSONObject> =
+        withContext(Dispatchers.IO) {
+            val tok = authToken ?: return@withContext emptyList()
+            runCatching {
+                val suffix = if (peerId.isNotBlank()) "?peerId=${java.net.URLEncoder.encode(peerId, "UTF-8")}" else ""
+                val req = Request.Builder()
+                    .url("$currentOrigin/api/calls/history$suffix")
+                    .addHeader("Authorization", "Bearer $tok")
+                    .get()
+                    .build()
+                healthClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use emptyList()
+                    val arr = JSONObject(resp.body?.string().orEmpty()).optJSONArray("calls") ?: return@use emptyList()
+                    buildList {
+                        for (i in 0 until arr.length()) {
+                            arr.optJSONObject(i)?.let { add(it) }
+                        }
+                    }
+                }
+            }.getOrDefault(emptyList())
+        }
+
+    suspend fun getCallDetails(callId: String): JSONObject =
+        withContext(Dispatchers.IO) {
+            val tok = authToken ?: throw IllegalStateException("Not authenticated")
+            val req = Request.Builder()
+                .url("$currentOrigin/api/calls/$callId")
+                .addHeader("Authorization", "Bearer $tok")
+                .get()
+                .build()
+            healthClient.newCall(req).execute().use { resp ->
+                val text = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    throw IllegalStateException(JSONObject(text).optString("error", "Call is no longer available"))
+                }
+                JSONObject(text).optJSONObject("call")
+                    ?: throw IllegalStateException("Call details were unavailable")
             }
         }
 

@@ -44,7 +44,10 @@ describe("GOD'S TALES Master Spec V2.0 MVP Integration Suite", () => {
       email: "bad@universe.test",
       godname: "InvalidGod",
       weakness: "dev1234",
-      concept_name: "NonExistentConcept"
+      concept_name: "NonExistentConcept",
+      age_confirmed: true,
+      privacy_consent: true,
+      terms_consent: true
     });
     assert.equal(invalidConcept.status, 400);
 
@@ -53,7 +56,10 @@ describe("GOD'S TALES Master Spec V2.0 MVP Integration Suite", () => {
       godname: "Astra Nova",
       weakness: "dev1234",
       domain_name: "Starlight Bastion",
-      concept_name: "Space"
+      concept_name: "Space",
+      age_confirmed: true,
+      privacy_consent: true,
+      terms_consent: true
     });
     assert.equal(reg.status, 201);
     assert.ok(reg.body.token);
@@ -64,6 +70,14 @@ describe("GOD'S TALES Master Spec V2.0 MVP Integration Suite", () => {
       .set("Authorization", `Bearer ${reg.body.token}`);
     assert.equal(dash.status, 200);
     assert.equal(Number(dash.body.god.dp_balance), 200);
+
+    const deleted = await request(app)
+      .delete("/api/auth/account")
+      .set("Authorization", `Bearer ${reg.body.token}`)
+      .send({ confirmation: "DELETE MY ACCOUNT" });
+    assert.equal(deleted.status, 200);
+    const deletedLogin = await request(app).post("/api/auth/login").send({ godname: "Astra Nova", weakness: "dev1234" });
+    assert.equal(deletedLogin.status, 401);
   });
 
   it("3. Neighbor request/accept & Angel atomic follow + concept contribution + unfollow (OD-03 & OD-07)", async () => {

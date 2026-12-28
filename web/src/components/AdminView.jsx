@@ -1,7 +1,42 @@
 import React, { useEffect, useState } from "react";
 import { api, resolveMediaUrl } from "../api";
 
+const CATEGORIES = [
+  "1. Platform Overview",
+  "2. Users & Accounts",
+  "3. Content Management",
+  "4. Modes & Navigation",
+  "5. Whisper & Communication",
+  "6. Live Streaming",
+  "7. Arcade & Games",
+  "8. Worlds & Communities",
+  "9. Divine Power & Payments",
+  "10. Notifications",
+  "11. Media & Storage",
+  "12. Security & Privacy",
+  "13. System Configuration"
+];
+
+const POLICY_FORMATS = {
+  DP_PACKAGES: [
+    { package_id: "DP_10K", dp_amount: 10000, php_amount: 100, title: "10,000 DP", description: "₱100 PHP — Basic Divine Spark", enabled: true }
+  ],
+  MODE_CONFIG: { CLASSIC: true, GRAM: true, PANTHEON: true, default_mode: "CLASSIC" },
+  AUTOPLAY_CONFIG: { gram_reels_autoplay: true, pantheon_feed_autoplay: false, visibility_threshold: 0.6, default_muted: true },
+  WHISPER_CONFIG: { max_attachment_mb: 25, allow_voice_calls: true, allow_video_calls: true, ring_timeout_sec: 30 },
+  LIVE_CONFIG: { heartbeat_ttl_sec: 45, max_concurrent_per_god: 1, default_fit: "contain" },
+  "OD-01_WORLD_CREATE_THRESHOLDS": { min_angels: 500, min_dp: 5000, free_first_world: true },
+  "OD-02_WORLD_CREATE_LOGIC": { operator: "OR" },
+  "OD-03_ANGEL_FOLLOW_COST": { dp_cost: 50 },
+  "OD-04_POST_REWARD": { text_dp: 0.1, media_dp: 0.1, daily_cap_dp: 25 },
+  "OD-05_DOMAIN_RENAME": { free_edits: 1, dp_cost: 500, alt_angel_threshold: 50 },
+  "OD-06_GIFT_10X_LIMITS": { multiplier: 10, min_spend: 1, max_per_tx: 100, daily_spend_cap: 500 },
+  "OD-10_MEDIA_LIMITS": { max_mb: 100, allowed_types: ["IMAGE", "VIDEO", "DOCUMENT"] }
+};
+
 export default function AdminView({ notify, onRefreshDashboard }) {
+  // All hooks MUST be called before any conditional return (Rules of Hooks)
+  const [activeCategory, setActiveCategory] = useState(CATEGORIES[0]);
   const [overview, setOverview] = useState(null);
   const [policyDrafts, setPolicyDrafts] = useState({});
   const [dpTargetGodId, setDpTargetGodId] = useState("");
@@ -10,12 +45,19 @@ export default function AdminView({ notify, onRefreshDashboard }) {
   const [dpReason, setDpReason] = useState("");
   const [gameDrafts, setGameDrafts] = useState({});
   const [previewGameId, setPreviewGameId] = useState(null);
+  const [jsonDrafts, setJsonDrafts] = useState({});
 
   const loadAdmin = async () => {
     try {
       const res = await api.getAdminOverview();
       setOverview(res);
-      setPolicyDrafts(res.policies || {});
+      const pol = res.policies || {};
+      setPolicyDrafts(pol);
+      const nextJson = {};
+      for (const [k, v] of Object.entries(pol)) {
+        nextJson[k] = JSON.stringify(v, null, 2);
+      }
+      setJsonDrafts(nextJson);
       if (!dpTargetGodId && (res.gods || []).length > 0) {
         setDpTargetGodId(res.gods[0].god_id);
       }
@@ -36,21 +78,26 @@ export default function AdminView({ notify, onRefreshDashboard }) {
     loadAdmin();
   }, []);
 
-  if (!overview) return <p style={{ color: "var(--text-muted)" }}>Loading Platform Governance Console...</p>;
+  if (!overview) {
+    return <p style={{ color: "var(--text-muted)" }}>Loading Platform Governance Console...</p>;
+  }
 
-  const savePolicy = async (key) => {
+  const savePolicyJson = async (key) => {
     try {
-      await api.updatePolicy(key, policyDrafts[key]);
+      const parsed = JSON.parse(jsonDrafts[key] || "{}");
+      if (!window.confirm(`Apply changes to platform setting "${key}"?`)) return;
+      await api.updatePolicy(key, parsed);
       notify(`Updated ${key}`);
       loadAdmin();
     } catch (err) {
-      notify(err.message);
+      notify(err.message || `Invalid JSON for ${key}`);
     }
   };
 
   const handleAdjustDp = async (e) => {
     e.preventDefault();
     if (!dpTargetGodId) return;
+    if (!window.confirm(`Confirm DP ${dpAction} of ${dpAmount} DP?`)) return;
     try {
       const res = await api.adjustGodDp({
         target_god_id: dpTargetGodId,
@@ -66,67 +113,143 @@ export default function AdminView({ notify, onRefreshDashboard }) {
     }
   };
 
-  const [activeCategory, setActiveCategory] = useState("1. Platform Overview");
+  const renderPolicyEditor = (key, title, description) => (
+    <div className="card" key={key}>
+      <h4 style={{ marginTop: 0, color: "var(--gold)" }}>{title}</h4>
+      <p style={{ fontSize: "0.8rem", color: "var(--text-muted)", marginTop: 0 }}>{description}</p>
+      <p style={{ fontSize: "0.78rem", color: "var(--text-muted)", marginBottom: "0.3rem" }}>
+        Edit the values in the box below. Use valid JSON: keep property names and value types, put text in double quotes, and leave numbers unquoted.
+      </p>
+      <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontSize: "0.76rem", padding: "0.6rem", borderRadius: 8, background: "var(--bg-elevated)", color: "var(--text-primary)" }}>
+        {JSON.stringify(POLICY_FORMATS[key] || {}, null, 2)}
+      </pre>
+      <textarea
+        className="input"
+        aria-label={`${title} JSON configuration`}
+        rows={6}
+        style={{ fontFamily: "monospace", fontSize: "0.78rem" }}
+        value={jsonDrafts[key] ?? JSON.stringify(policyDrafts[key] ?? POLICY_FORMATS[key] ?? {}, null, 2)}
+        placeholder={JSON.stringify(POLICY_FORMATS[key] || {}, null, 2)}
+        onChange={(e) => setJsonDrafts({ ...jsonDrafts, [key]: e.target.value })}
+      />
+      <button className="btn btn-primary" onClick={() => savePolicyJson(key)} style={{ marginTop: "0.5rem" }}>
+        Save {key}
+      </button>
+    </div>
+  );
 
-  const categories = [
-    "1. Platform Overview",
-    "2. Users & Accounts",
-    "3. Content Management",
-    "4. Modes & Navigation",
-    "5. Whisper & Communication",
-    "6. Live Streaming",
-    "7. Arcade & Games",
-    "8. Worlds & Communities",
-    "9. Divine Power & Payments",
-    "10. Notifications",
-    "11. Media & Storage",
-    "12. Security & Privacy",
-    "13. System Configuration"
-  ];
+  const sys = overview.system_status || {};
+  const statusBadge = (ok, onLabel = "Configured", offLabel = "Not Configured") => (
+    <span className={`badge ${ok ? "badge-emerald" : "badge-rose"}`}>{ok ? onLabel : offLabel}</span>
+  );
 
   return (
     <div>
-      <h2>Platform Governance — 13 Admin Categories</h2>
+      <h2>Platform Governance — Organized Admin Console</h2>
 
-      <div style={{ display: "flex", gap: "0.4rem", overflowX: "auto", paddingBottom: "0.5rem", marginBottom: "1rem" }}>
-        {categories.map((cat) => (
+      <div style={{ display: "flex", gap: "0.4rem", overflowX: "auto", paddingBottom: "0.6rem", marginBottom: "1rem" }}>
+        {CATEGORIES.map((cat) => (
           <button
             key={cat}
             className={`btn ${activeCategory === cat ? "btn-primary" : ""}`}
             onClick={() => setActiveCategory(cat)}
-            style={{ fontSize: "0.78rem", whiteSpace: "nowrap", flexShrink: 0 }}
+            style={{ fontSize: "0.76rem", whiteSpace: "nowrap", flexShrink: 0 }}
           >
             {cat}
           </button>
         ))}
       </div>
 
-      <div className="grid-4" style={{ marginBottom: "1rem" }}>
-        <div className="card" style={{ marginBottom: 0 }}>
-          <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>TOTAL GODS</div>
-          <div style={{ fontSize: "1.4rem", fontWeight: 800 }}>{overview.metrics.total_gods}</div>
+      {/* 1. PLATFORM OVERVIEW */}
+      {activeCategory === "1. Platform Overview" && (
+        <div>
+          <div className="grid-4" style={{ marginBottom: "1rem" }}>
+            <div className="card" style={{ marginBottom: 0 }}>
+              <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>TOTAL GODS</div>
+              <div style={{ fontSize: "1.4rem", fontWeight: 800 }}>{overview.metrics.total_gods}</div>
+            </div>
+            <div className="card" style={{ marginBottom: 0 }}>
+              <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>ACTIVE WORLDS</div>
+              <div style={{ fontSize: "1.4rem", fontWeight: 800 }}>{overview.metrics.total_worlds}</div>
+            </div>
+            <div className="card" style={{ marginBottom: 0 }}>
+              <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>ACTIVE LIVES</div>
+              <div style={{ fontSize: "1.4rem", fontWeight: 800, color: "#fe2c55" }}>{overview.metrics.active_lives ?? 0}</div>
+            </div>
+            <div className="card" style={{ marginBottom: 0 }}>
+              <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>TOTAL ISSUED DP</div>
+              <div style={{ fontSize: "1.4rem", fontWeight: 800, color: "var(--gold)" }}>{Number(overview.metrics.total_issued_dp).toFixed(1)}</div>
+            </div>
+          </div>
+          <div className="card">
+            <h3 style={{ marginTop: 0 }}>System Service Status</h3>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: "0.6rem" }}>
+              <div>Database Mode: <span className="badge badge-cyan">{sys.dbMode || "POSTGRES"}</span></div>
+              <div>Web Push (VAPID): {statusBadge(sys.webPushEnabled)}</div>
+              <div>Android FCM: {statusBadge(sys.fcmEnabled)}</div>
+              <div>PayMongo Checkout: {statusBadge(sys.paymongoConfigured)}</div>
+              <div>Payment Webhook Secret: {statusBadge(sys.paymongoWebhookConfigured)}</div>
+              <div>WebRTC TURN Relay: {statusBadge(sys.turnConfigured)}</div>
+            </div>
+          </div>
         </div>
-        <div className="card" style={{ marginBottom: 0 }}>
-          <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>ACTIVE WORLDS</div>
-          <div style={{ fontSize: "1.4rem", fontWeight: 800 }}>{overview.metrics.total_worlds}</div>
-        </div>
-        <div className="card" style={{ marginBottom: 0 }}>
-          <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>TOTAL AVATARS</div>
-          <div style={{ fontSize: "1.4rem", fontWeight: 800 }}>{overview.metrics.total_avatars}</div>
-        </div>
-        <div className="card" style={{ marginBottom: 0 }}>
-          <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>TOTAL ISSUED DP</div>
-          <div style={{ fontSize: "1.4rem", fontWeight: 800, color: "var(--gold)" }}>{Number(overview.metrics.total_issued_dp).toFixed(1)}</div>
-        </div>
-      </div>
+      )}
 
-      <div className="grid-2">
+      {/* 2. USERS & ACCOUNTS */}
+      {activeCategory === "2. Users & Accounts" && (
         <div className="card">
-          <h3 style={{ marginTop: 0 }}>Pending Concept Dictionary Submissions</h3>
-          {overview.pending_concepts.length === 0 ? (
-            <p style={{ color: "var(--text-muted)" }}>No pending concept proposals.</p>
-          ) : (
-            overview.pending_concepts.map((c) => (
+          <h3 style={{ marginTop: 0 }}>Users & Accounts ({(overview.gods || []).length})</h3>
+          <div style={{ overflowX: "auto" }}>
+            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.84rem" }}>
+              <thead>
+                <tr style={{ textAlign: "left", borderBottom: "1px solid var(--border-subtle)" }}>
+                  <th style={{ padding: "0.5rem" }}>Godname</th>
+                  <th>Domain</th>
+                  <th>Balance</th>
+                  <th>Role</th>
+                  <th>Status</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(overview.gods || []).map((g) => (
+                  <tr key={g.god_id} style={{ borderBottom: "1px solid var(--border-subtle)" }}>
+                    <td style={{ padding: "0.5rem" }}><strong>{g.godname}</strong></td>
+                    <td>{g.domain_name}</td>
+                    <td style={{ color: "var(--gold)" }}>{Number(g.dp_balance).toFixed(1)} DP</td>
+                    <td>{g.is_admin ? `ADMIN (${g.admin_aspect || "ALL"})` : "GOD"}</td>
+                    <td><span className={`badge ${g.status === "ACTIVE" ? "badge-emerald" : "badge-rose"}`}>{g.status}</span></td>
+                    <td>
+                      {!g.is_admin && (
+                        <button
+                          className="btn"
+                          onClick={async () => {
+                            const next = g.status === "ACTIVE" ? "SUSPENDED" : "ACTIVE";
+                            if (!window.confirm(`Set ${g.godname} status to ${next}?`)) return;
+                            await api.setGodStatus(g.god_id, next);
+                            loadAdmin();
+                          }}
+                        >
+                          {g.status === "ACTIVE" ? "Suspend" : "Restore"}
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* 3. CONTENT MANAGEMENT */}
+      {activeCategory === "3. Content Management" && (
+        <div className="grid-2">
+          <div className="card">
+            <h3 style={{ marginTop: 0 }}>Pending Concept Dictionary Submissions</h3>
+            {(overview.pending_concepts || []).length === 0 ? (
+              <p style={{ color: "var(--text-muted)" }}>No pending concept proposals.</p>
+            ) : overview.pending_concepts.map((c) => (
               <div key={c.concept_id} style={{ padding: "0.55rem 0", borderBottom: "1px solid var(--border-subtle)" }}>
                 <strong>{c.name}</strong> ({c.category})
                 <div style={{ fontSize: "0.82rem", color: "var(--text-muted)" }}>{c.description}</div>
@@ -135,16 +258,14 @@ export default function AdminView({ notify, onRefreshDashboard }) {
                   <button className="btn" onClick={async () => { await api.reviewConcept(c.concept_id, "REJECTED"); loadAdmin(); }}>Reject</button>
                 </div>
               </div>
-            ))
-          )}
-        </div>
+            ))}
+          </div>
 
-        <div className="card">
-          <h3 style={{ marginTop: 0 }}>Content & Safety Reports</h3>
-          {overview.reports.length === 0 ? (
-            <p style={{ color: "var(--text-muted)" }}>No open reports.</p>
-          ) : (
-            overview.reports.map((r) => (
+          <div className="card">
+            <h3 style={{ marginTop: 0 }}>Content & Safety Reports ({overview.metrics.open_reports ?? 0} open)</h3>
+            {(overview.reports || []).length === 0 ? (
+              <p style={{ color: "var(--text-muted)" }}>No reports.</p>
+            ) : overview.reports.map((r) => (
               <div key={r.report_id} style={{ padding: "0.55rem 0", borderBottom: "1px solid var(--border-subtle)", fontSize: "0.85rem" }}>
                 <div>
                   <span className="badge badge-rose">{r.status}</span> <strong>{r.target_type}</strong> reported by {r.reporter_godname}
@@ -157,230 +278,204 @@ export default function AdminView({ notify, onRefreshDashboard }) {
                   </div>
                 )}
               </div>
-            ))
-          )}
-        </div>
-      </div>
-
-      {/* SOVEREIGN DIVINE POWER CONTROL & GAME PaaS APPROVALS */}
-      <div className="grid-2">
-        <form onSubmit={handleAdjustDp} className="card" style={{ borderColor: "var(--gold)" }}>
-          <h3 style={{ marginTop: 0 }}>Divine Power Sovereign Control (GOD Aspects)</h3>
-          <p style={{ fontSize: "0.82rem", color: "var(--text-muted)" }}>
-            Exercise <strong>Creation</strong> (mint DP), <strong>Destruction</strong> (erase DP), or <strong>Modification</strong> (set exact DP balance).
-          </p>
-          <label className="label">Target God</label>
-          <select className="select" value={dpTargetGodId} onChange={(e) => setDpTargetGodId(e.target.value)}>
-            {(overview.gods || []).map((g) => (
-              <option key={g.god_id} value={g.god_id}>
-                {g.godname} (Current: {Number(g.dp_balance).toFixed(1)} DP)
-              </option>
             ))}
-          </select>
-          <div className="grid-2" style={{ gap: "0.6rem" }}>
-            <div>
-              <label className="label">Aspect Action</label>
-              <select className="select" value={dpAction} onChange={(e) => setDpAction(e.target.value)}>
-                <option value="CREATE">CREATE (Mint +DP)</option>
-                <option value="ERASE">ERASE (Burn -DP)</option>
-                <option value="MODIFY">MODIFY (Set Exact DP)</option>
-              </select>
-            </div>
-            <div>
-              <label className="label">{dpAction === "MODIFY" ? "New Exact Balance (DP)" : "DP Amount"}</label>
-              <input className="input" type="number" min={0} step="0.1" value={dpAmount} onChange={(e) => setDpAmount(e.target.value)} required />
-            </div>
           </div>
-          <label className="label">Sovereign Decree / Reason</label>
-          <input className="input" value={dpReason} onChange={(e) => setDpReason(e.target.value)} placeholder="e.g. Celestial tournament blessing" />
-          <button className="btn btn-primary" type="submit" style={{ marginTop: "0.85rem" }}>
-            Execute {dpAction} Divine Power
-          </button>
-        </form>
-
-        <div className="card" style={{ borderColor: "var(--cyan)" }}>
-          <h3 style={{ marginTop: 0 }}>Celestial Game PaaS App Approvals</h3>
-          {(overview.games || []).length === 0 ? (
-            <p style={{ color: "var(--text-muted)" }}>No PaaS game submissions yet.</p>
-          ) : (
-            (overview.games || []).map((gm) => {
-              const draft = gameDrafts[gm.game_id] || {
-                dp_reward_per_win: Number(gm.dp_reward_per_win),
-                daily_win_cap: Number(gm.daily_win_cap)
-              };
-              const isPreviewing = previewGameId === gm.game_id;
-              return (
-                <div key={gm.game_id} style={{ padding: "0.7rem 0", borderBottom: "1px solid var(--border-subtle)" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.4rem", flexWrap: "wrap" }}>
-                    <strong>{gm.title}</strong>
-                    <span className={`badge ${gm.status === "APPROVED" ? "badge-emerald" : gm.status === "PENDING_APPROVAL" ? "badge-gold" : "badge-rose"}`}>
-                      {gm.status}
-                    </span>
-                  </div>
-                  <div style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>
-                    Creator: {gm.creator_godname} • {gm.runtime_type}
-                  </div>
-                  <div style={{ fontSize: "0.82rem", margin: "0.25rem 0" }}>{gm.description}</div>
-
-                  <div className="grid-2" style={{ gap: "0.5rem", marginTop: "0.4rem" }}>
-                    <div>
-                      <label className="label" style={{ marginTop: 0 }}>DP / Win</label>
-                      <input
-                        className="input"
-                        style={{ marginTop: 0 }}
-                        type="number"
-                        min={0}
-                        max={25}
-                        value={draft.dp_reward_per_win}
-                        onChange={(e) => setGameDrafts({
-                          ...gameDrafts,
-                          [gm.game_id]: { ...draft, dp_reward_per_win: Number(e.target.value) }
-                        })}
-                      />
-                    </div>
-                    <div>
-                      <label className="label" style={{ marginTop: 0 }}>Daily Win Cap</label>
-                      <input
-                        className="input"
-                        style={{ marginTop: 0 }}
-                        type="number"
-                        min={1}
-                        max={20}
-                        value={draft.daily_win_cap}
-                        onChange={(e) => setGameDrafts({
-                          ...gameDrafts,
-                          [gm.game_id]: { ...draft, daily_win_cap: Number(e.target.value) }
-                        })}
-                      />
-                    </div>
-                  </div>
-
-                  <div style={{ display: "flex", gap: "0.4rem", marginTop: "0.5rem", flexWrap: "wrap" }}>
-                    <button className="btn" onClick={() => setPreviewGameId(isPreviewing ? null : gm.game_id)}>
-                      {isPreviewing ? "Hide Preview" : "Preview Sandbox"}
-                    </button>
-                    {gm.status !== "APPROVED" && (
-                      <button
-                        className="btn btn-primary"
-                        onClick={async () => {
-                          const res = await api.reviewPaaSGame(gm.game_id, {
-                            status: "APPROVED",
-                            review_note: "Approved by GOD.",
-                            dp_reward_per_win: draft.dp_reward_per_win,
-                            daily_win_cap: draft.daily_win_cap
-                          });
-                          notify(res.message);
-                          loadAdmin();
-                        }}
-                      >
-                        Approve Game
-                      </button>
-                    )}
-                    {gm.status !== "REJECTED" && (
-                      <button
-                        className="btn"
-                        onClick={async () => {
-                          const res = await api.reviewPaaSGame(gm.game_id, {
-                            status: "REJECTED",
-                            review_note: "Needs revision.",
-                            dp_reward_per_win: draft.dp_reward_per_win,
-                            daily_win_cap: draft.daily_win_cap
-                          });
-                          notify(res.message);
-                          loadAdmin();
-                        }}
-                      >
-                        Reject
-                      </button>
-                    )}
-                  </div>
-
-                  {isPreviewing && (
-                    <div style={{ marginTop: "0.6rem" }}>
-                      {gm.runtime_type === "SANDBOX_HTML" ? (
-                        <iframe
-                          className="game-iframe"
-                          style={{ height: 260 }}
-                          sandbox="allow-scripts"
-                          title={`Preview ${gm.title}`}
-                          srcDoc={gm.html_bundle}
-                        />
-                      ) : (
-                        <iframe
-                          className="game-iframe"
-                          style={{ height: 260 }}
-                          sandbox="allow-scripts allow-same-origin"
-                          title={`Preview ${gm.title}`}
-                          src={resolveMediaUrl(gm.app_url)}
-                        />
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })
-          )}
         </div>
-      </div>
+      )}
 
-      {/* MODIFICATION: OPEN CONFIGURATION REGISTER */}
-      <div className="card">
-        <h3 style={{ marginTop: 0 }}>Open Configuration Policies (OD-01 – OD-10)</h3>
+      {/* 4. MODES & NAVIGATION */}
+      {activeCategory === "4. Modes & Navigation" && (
         <div className="grid-2">
-          {Object.entries(policyDrafts).map(([key, val]) => (
-            <div key={key} style={{ padding: "0.6rem", background: "var(--bg-elevated)", borderRadius: 10 }}>
-              <strong style={{ fontSize: "0.82rem", color: "var(--gold)" }}>{key}</strong>
-              <textarea
-                className="textarea"
-                rows={2}
-                value={typeof val === "string" ? val : JSON.stringify(val)}
-                onChange={(e) => {
-                  try {
-                    const parsed = JSON.parse(e.target.value);
-                    setPolicyDrafts({ ...policyDrafts, [key]: parsed });
-                  } catch {
-                    setPolicyDrafts({ ...policyDrafts, [key]: e.target.value });
-                  }
-                }}
-              />
-              <button className="btn" style={{ marginTop: "0.4rem" }} onClick={() => savePolicy(key)}>Save {key.split("_")[0]}</button>
-            </div>
-          ))}
+          {renderPolicyEditor("MODE_CONFIG", "Mode Availability", "Enable/disable Classic, GRAM, and Pantheon modes globally.")}
+          {renderPolicyEditor("AUTOPLAY_CONFIG", "Viewport Autoplay Thresholds", "Control Reels vs feed autoplay and default mute preferences.")}
         </div>
-      </div>
+      )}
 
-      <div className="grid-2">
-        <div className="card">
-          <h3 style={{ marginTop: 0 }}>God Accounts</h3>
-          {overview.gods.map((g) => (
-            <div key={g.god_id} style={{ padding: "0.45rem 0", borderBottom: "1px solid var(--border-subtle)", display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "0.85rem" }}>
-              <span><strong>{g.godname}</strong> ({g.status}) • {Number(g.dp_balance).toFixed(0)} DP</span>
-              {!g.is_admin && (
-                <button
-                  className="btn"
-                  onClick={async () => {
-                    await api.setGodStatus(g.god_id, g.status === "ACTIVE" ? "SUSPENDED" : "ACTIVE");
-                    loadAdmin();
-                  }}
-                >
-                  {g.status === "ACTIVE" ? "Suspend" : "Restore"}
-                </button>
-              )}
-            </div>
-          ))}
-        </div>
+      {/* 5. WHISPER & COMMUNICATION */}
+      {activeCategory === "5. Whisper & Communication" && (
+        renderPolicyEditor("WHISPER_CONFIG", "Whisper Messaging & Call Configuration", "Configure attachment limits, voice/video calling availability, and ring timeouts.")
+      )}
 
-        <div className="card">
-          <h3 style={{ marginTop: 0 }}>Audit Log</h3>
-          <div style={{ maxHeight: 260, overflowY: "auto" }}>
-            {overview.audit_logs.map((a) => (
-              <div key={a.audit_id} style={{ fontSize: "0.8rem", padding: "0.35rem 0", borderBottom: "1px solid var(--border-subtle)" }}>
-                <strong>{a.action_type}</strong> by {a.actor_godname || "System"} on {a.target_type} ({a.target_id.slice(0, 8)}…)
+      {/* 6. LIVE STREAMING */}
+      {activeCategory === "6. Live Streaming" && (
+        <div>
+          {renderPolicyEditor("LIVE_CONFIG", "Live Streaming Settings", "Configure heartbeat TTL, concurrent stream limits, and default video fit scaling.")}
+          <div className="card">
+            <h3 style={{ marginTop: 0 }}>Recent Live Streams</h3>
+            {(overview.live_streams || []).length === 0 ? (
+              <p style={{ color: "var(--text-muted)" }}>No live stream records.</p>
+            ) : overview.live_streams.map((ls) => (
+              <div key={ls.stream_id} style={{ display: "flex", justifyContent: "space-between", padding: "0.45rem 0", borderBottom: "1px solid var(--border-subtle)", fontSize: "0.84rem" }}>
+                <span><strong>{ls.host_godname}</strong> — {ls.title}</span>
+                <span className={`badge ${ls.status === "LIVE" ? "badge-rose" : ""}`}>{ls.status} • {ls.viewer_count} watching</span>
               </div>
             ))}
           </div>
         </div>
-      </div>
+      )}
+
+      {/* 7. ARCADE & GAMES */}
+      {activeCategory === "7. Arcade & Games" && (
+        <div className="card" style={{ borderColor: "var(--cyan)" }}>
+          <h3 style={{ marginTop: 0 }}>Celestial Game PaaS App Approvals</h3>
+          {(overview.games || []).length === 0 ? (
+            <p style={{ color: "var(--text-muted)" }}>No PaaS game submissions yet.</p>
+          ) : overview.games.map((gm) => {
+            const draft = gameDrafts[gm.game_id] || {
+              dp_reward_per_win: Number(gm.dp_reward_per_win),
+              daily_win_cap: Number(gm.daily_win_cap)
+            };
+            const isPreviewing = previewGameId === gm.game_id;
+            return (
+              <div key={gm.game_id} style={{ padding: "0.7rem 0", borderBottom: "1px solid var(--border-subtle)" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.4rem", flexWrap: "wrap" }}>
+                  <strong>{gm.title}</strong>
+                  <span className={`badge ${gm.status === "APPROVED" ? "badge-emerald" : gm.status === "PENDING_APPROVAL" ? "badge-gold" : "badge-rose"}`}>
+                    {gm.status}
+                  </span>
+                </div>
+                <div style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>Creator: {gm.creator_godname} • {gm.runtime_type}</div>
+                <div className="grid-2" style={{ gap: "0.5rem", marginTop: "0.4rem" }}>
+                  <div>
+                    <label className="label" style={{ marginTop: 0 }}>DP / Win</label>
+                    <input className="input" style={{ marginTop: 0 }} type="number" min={0} max={25} value={draft.dp_reward_per_win} onChange={(e) => setGameDrafts({ ...gameDrafts, [gm.game_id]: { ...draft, dp_reward_per_win: Number(e.target.value) } })} />
+                  </div>
+                  <div>
+                    <label className="label" style={{ marginTop: 0 }}>Daily Win Cap</label>
+                    <input className="input" style={{ marginTop: 0 }} type="number" min={1} max={20} value={draft.daily_win_cap} onChange={(e) => setGameDrafts({ ...gameDrafts, [gm.game_id]: { ...draft, daily_win_cap: Number(e.target.value) } })} />
+                  </div>
+                </div>
+                <div style={{ display: "flex", gap: "0.4rem", marginTop: "0.5rem", flexWrap: "wrap" }}>
+                  <button className="btn btn-primary" onClick={async () => { await api.reviewPaaSGame(gm.game_id, { status: "APPROVED", ...draft }); loadAdmin(); }}>Approve</button>
+                  <button className="btn" onClick={async () => { await api.reviewPaaSGame(gm.game_id, { status: "SUSPENDED", ...draft }); loadAdmin(); }}>Suspend</button>
+                  <button className="btn" onClick={() => setPreviewGameId(isPreviewing ? null : gm.game_id)}>{isPreviewing ? "Hide Preview" : "Preview"}</button>
+                </div>
+                {isPreviewing && gm.launch_url && (
+                  <iframe title={gm.title} src={resolveMediaUrl(gm.launch_url)} sandbox="allow-scripts allow-same-origin" style={{ width: "100%", height: 280, marginTop: "0.5rem", borderRadius: 10, border: "1px solid var(--border-subtle)" }} />
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* 8. WORLDS & COMMUNITIES */}
+      {activeCategory === "8. Worlds & Communities" && (
+        <div className="grid-2">
+          {renderPolicyEditor("OD-01_WORLD_CREATE_THRESHOLDS", "World Creation Threshold", "Set the Angel and DP requirements for creating additional Worlds, and whether the first World is free.")}
+          {renderPolicyEditor("OD-02_WORLD_CREATE_LOGIC", "World Requirement Logic", "Choose whether users need to meet either the Angel or DP requirement (OR), or both (AND).")}
+        </div>
+      )}
+
+      {/* 9. DIVINE POWER & PAYMENTS */}
+      {activeCategory === "9. Divine Power & Payments" && (
+        <div>
+          <div className="grid-2">
+            <form onSubmit={handleAdjustDp} className="card" style={{ borderColor: "var(--gold)" }}>
+              <h3 style={{ marginTop: 0 }}>Divine Power Sovereign Control</h3>
+              <label className="label">Target God</label>
+              <select className="select" value={dpTargetGodId} onChange={(e) => setDpTargetGodId(e.target.value)}>
+                {(overview.gods || []).map((g) => (
+                  <option key={g.god_id} value={g.god_id}>{g.godname} ({Number(g.dp_balance).toFixed(1)} DP)</option>
+                ))}
+              </select>
+              <div className="grid-2" style={{ gap: "0.6rem" }}>
+                <div>
+                  <label className="label">Aspect Action</label>
+                  <select className="select" value={dpAction} onChange={(e) => setDpAction(e.target.value)}>
+                    <option value="CREATE">CREATE (Mint +DP)</option>
+                    <option value="ERASE">ERASE (Burn -DP)</option>
+                    <option value="MODIFY">MODIFY (Set Exact DP)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="label">DP Amount</label>
+                  <input className="input" type="number" min={0} step="0.1" value={dpAmount} onChange={(e) => setDpAmount(e.target.value)} required />
+                </div>
+              </div>
+              <label className="label">Reason</label>
+              <input className="input" value={dpReason} onChange={(e) => setDpReason(e.target.value)} placeholder="e.g. Tournament blessing" />
+              <button className="btn btn-primary" type="submit" style={{ marginTop: "0.85rem" }}>Execute {dpAction}</button>
+            </form>
+
+            {renderPolicyEditor("DP_PACKAGES", "PHP-to-DP Packages", "Configure DP amounts, PHP prices, labels, and availability.")}
+          </div>
+
+          <div className="card">
+            <h3 style={{ marginTop: 0 }}>DP Purchase Orders</h3>
+            {(overview.dp_orders || []).length === 0 ? (
+              <p style={{ color: "var(--text-muted)" }}>No DP purchase orders yet.</p>
+            ) : overview.dp_orders.map((ord) => (
+              <div key={ord.order_id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "0.5rem 0", borderBottom: "1px solid var(--border-subtle)", fontSize: "0.84rem", gap: "0.5rem", flexWrap: "wrap" }}>
+                <div>
+                  <strong>{ord.godname}</strong> • {Number(ord.dp_amount).toLocaleString()} DP (₱{Number(ord.php_amount).toFixed(2)})
+                  <div style={{ fontSize: "0.72rem", color: "var(--text-muted)" }}>{ord.payment_provider} • {ord.status}</div>
+                </div>
+                {ord.status === "COMPLETED" && (
+                  <button
+                    className="btn"
+                    onClick={async () => {
+                      if (!window.confirm(`Refund and reverse ${ord.dp_amount} DP from ${ord.godname}?`)) return;
+                      try {
+                        const r = await api.refundDpOrder(ord.order_id, "Admin refund");
+                        notify(r.message);
+                        loadAdmin();
+                      } catch (err) {
+                        notify(err.message);
+                      }
+                    }}
+                  >
+                    Mark Refunded
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 10. NOTIFICATIONS */}
+      {activeCategory === "10. Notifications" && (
+        <div className="card">
+          <h3 style={{ marginTop: 0 }}>Push & Notification Provider Status</h3>
+          <p style={{ fontSize: "0.84rem", color: "var(--text-muted)" }}>Secrets are managed via server environment variables and are never editable from the browser.</p>
+          <div style={{ display: "flex", gap: "1rem", flexWrap: "wrap" }}>
+            <div>Web Push (VAPID): {statusBadge(sys.webPushEnabled)}</div>
+            <div>Android FCM: {statusBadge(sys.fcmEnabled)}</div>
+          </div>
+        </div>
+      )}
+
+      {/* 11. MEDIA & STORAGE */}
+      {activeCategory === "11. Media & Storage" && (
+        renderPolicyEditor("OD-10_MEDIA_LIMITS", "Media Upload Limits & Formats", "Configure maximum upload sizes and allowed media categories.")
+      )}
+
+      {/* 12. SECURITY & PRIVACY */}
+      {activeCategory === "12. Security & Privacy" && (
+        <div className="card">
+          <h3 style={{ marginTop: 0 }}>Recent Security & Admin Audit Logs</h3>
+          <div style={{ maxHeight: 420, overflowY: "auto" }}>
+            {(overview.audit_logs || []).length === 0 ? (
+              <p style={{ color: "var(--text-muted)" }}>No audit logs recorded yet.</p>
+            ) : overview.audit_logs.map((log) => (
+              <div key={log.log_id || log.audit_id} style={{ padding: "0.45rem 0", borderBottom: "1px solid var(--border-subtle)", fontSize: "0.8rem" }}>
+                <span className="badge badge-cyan">{log.action_type}</span> <strong>{log.actor_godname || "SYSTEM"}</strong> → {log.target_type} ({log.target_id})
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 13. SYSTEM CONFIGURATION */}
+      {activeCategory === "13. System Configuration" && (
+        <div className="grid-2">
+          {renderPolicyEditor("OD-03_ANGEL_FOLLOW_COST", "Angel Follow Cost", "DP cost for ascending as an Angel.")}
+          {renderPolicyEditor("OD-04_POST_REWARD", "Post & Reaction DP Rewards", "Set DP rewards for text/media posts and reactions, plus the daily reward cap.")}
+          {renderPolicyEditor("OD-05_DOMAIN_RENAME", "Domain Rename Policy", "Set free edits, the DP rename cost, and the alternate Angel threshold.")}
+          {renderPolicyEditor("OD-06_GIFT_10X_LIMITS", "10:100 Gift Limits", "Multiplier, min/max spend, and daily gift cap.")}
+        </div>
+      )}
     </div>
   );
 }

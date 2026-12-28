@@ -30,6 +30,9 @@ export default function AuthView({ onAuthSuccess, onOpenDemoSandbox, notify }) {
   const [regWeakness, setRegWeakness] = useState("");
   const [regDomain, setRegDomain] = useState("");
   const [regConceptId, setRegConceptId] = useState("");
+  const [ageConfirmed, setAgeConfirmed] = useState(false);
+  const [privacyConsent, setPrivacyConsent] = useState(false);
+  const [termsConsent, setTermsConsent] = useState(false);
 
   useEffect(() => {
     loadConcepts();
@@ -59,7 +62,10 @@ export default function AuthView({ onAuthSuccess, onOpenDemoSandbox, notify }) {
         weakness: regWeakness,
         domain_name: regDomain,
         concept_id: regConceptId || undefined,
-        concept_name: regConceptId ? undefined : "Time"
+        concept_name: regConceptId ? undefined : "Time",
+        age_confirmed: ageConfirmed,
+        privacy_consent: privacyConsent,
+        terms_consent: termsConsent
       });
       onAuthSuccess(res.token, res.god);
       notify(`Ascension complete! Welcome, ${res.god.godname}.`);
@@ -166,6 +172,21 @@ export default function AuthView({ onAuthSuccess, onOpenDemoSandbox, notify }) {
                 ))
               )}
             </select>
+
+            <div style={{ display: "grid", gap: "0.55rem", marginTop: "0.9rem", fontSize: "0.78rem" }}>
+              <label style={{ display: "flex", gap: "0.5rem", alignItems: "flex-start" }}>
+                <input type="checkbox" checked={ageConfirmed} onChange={(e) => setAgeConfirmed(e.target.checked)} required />
+                <span>I confirm that I am 18 or older, or I have verifiable parental/guardian consent.</span>
+              </label>
+              <label style={{ display: "flex", gap: "0.5rem", alignItems: "flex-start" }}>
+                <input type="checkbox" checked={privacyConsent} onChange={(e) => setPrivacyConsent(e.target.checked)} required />
+                <span>I agree to the <a href="/legal/privacy.html" target="_blank" rel="noopener noreferrer">Privacy Policy</a>.</span>
+              </label>
+              <label style={{ display: "flex", gap: "0.5rem", alignItems: "flex-start" }}>
+                <input type="checkbox" checked={termsConsent} onChange={(e) => setTermsConsent(e.target.checked)} required />
+                <span>I agree to the <a href="/legal/terms.html" target="_blank" rel="noopener noreferrer">Terms of Service</a>.</span>
+              </label>
+            </div>
 
             <button className="btn btn-primary" type="submit" disabled={loading} style={{ width: "100%", marginTop: "1.2rem" }}>
               {loading ? "Ascending..." : "Ascend & Enter New Domain"}

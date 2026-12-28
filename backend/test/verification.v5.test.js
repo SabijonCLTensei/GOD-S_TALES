@@ -155,7 +155,7 @@ describe("GOD'S TALES V5 End-to-End Verification Fixes", () => {
   });
 
   it("4. Media uploads return Cache-Control header alongside Range 206 support", async () => {
-    const payload = Buffer.from("0123456789abcdef-gods-tales-v5");
+    const payload = Buffer.concat([Buffer.from([0,0,0,24]), Buffer.from("ftypmp42"), Buffer.from("0123456789abcdef-gods-tales-v5")]);
     const up = await request(app)
       .post("/api/media/upload")
       .set("Authorization", `Bearer ${godAToken}`)
@@ -207,5 +207,21 @@ describe("GOD'S TALES V5 End-to-End Verification Fixes", () => {
     assert.equal(Number(r2.body.dp_rewarded), 0);
 
     assert.ok(godAId && godBId);
+  });
+
+  it("6. Admin can save active World and Domain policy keys", async () => {
+    const activePolicies = [
+      ["OD-01_WORLD_CREATE_THRESHOLDS", { min_angels: 500, min_dp: 5000, free_first_world: true }],
+      ["OD-02_WORLD_CREATE_LOGIC", { operator: "OR" }],
+      ["OD-05_DOMAIN_RENAME", { free_edits: 1, dp_cost: 500, alt_angel_threshold: 50 }]
+    ];
+
+    for (const [key, value] of activePolicies) {
+      const response = await request(app)
+        .patch(`/api/admin/policies/${key}`)
+        .set("Authorization", `Bearer ${adminToken}`)
+        .send({ value });
+      assert.equal(response.status, 200, `${key} should be configurable`);
+    }
   });
 });

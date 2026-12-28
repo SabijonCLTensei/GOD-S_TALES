@@ -1,5 +1,6 @@
 const API_ORIGIN_KEY = "gods_tales_api_origin";
 const TOKEN_KEY = "gods_tales_jwt";
+const PRODUCTION_WEB_HOSTS = new Set(["godstales.dpdns.org", "www.godstales.dpdns.org"]);
 
 function isPrivateOrLocalHost(hostname) {
   const h = String(hostname || "").toLowerCase();
@@ -51,6 +52,9 @@ export function getDefaultApiOrigin() {
     }
   }
   if (typeof window !== "undefined" && window.location?.origin) {
+    if (PRODUCTION_WEB_HOSTS.has(window.location.hostname.toLowerCase())) {
+      return "https://api.godstales.dpdns.org";
+    }
     return window.location.origin;
   }
   return "http://localhost:4000";
@@ -208,6 +212,7 @@ export const api = {
   logout: () => request("/auth/logout", { method: "POST" }),
   getSessions: () => request("/auth/sessions"),
   revokeSession: (sessionId) => request(`/auth/sessions/${sessionId}`, { method: "DELETE" }),
+  deleteAccount: () => request("/auth/account", { method: "DELETE", body: JSON.stringify({ confirmation: "DELETE MY ACCOUNT" }) }),
   me: () => request("/auth/me"),
 
   // Domain & Profile
@@ -362,6 +367,7 @@ export const api = {
 
   // Celestial Live Streams
   getLiveHealth: () => request("/live/health"),
+  getLiveStatusMap: () => request("/live/status-map"),
   getIceConfig: () => request("/live/ice-config"),
   getActiveLiveStreams: () => request("/live/active"),
   getLiveStream: (streamId) => request(`/live/${streamId}`),
@@ -404,6 +410,7 @@ export const api = {
   verifyDpPurchaseWebhook: (payload) => request("/dp/purchase/webhook", { method: "POST", body: JSON.stringify(payload) }),
 
   // Push Notifications & Settings
+  getVapidPublicKey: () => request("/notifications/vapid-public-key"),
   getNotificationPreferences: () => request("/notifications/preferences"),
   updateNotificationPreference: (category, enabled) => request("/notifications/preferences", { method: "POST", body: JSON.stringify({ category, enabled }) }),
   registerPushToken: (payload) => request("/notifications/push-token", { method: "POST", body: JSON.stringify(payload) }),
@@ -413,8 +420,32 @@ export const api = {
   searchUniverse: (q, type = "ALL") => request(`/search?q=${encodeURIComponent(q)}&type=${encodeURIComponent(type)}`),
   submitReport: (payload) => request("/reports", { method: "POST", body: JSON.stringify(payload) }),
 
+  // Whisper Messenger & Attachments
+  getWhisperConversations: () => request("/heavenly/conversations"),
+  uploadWhisperAttachment: async (file) => {
+    const token = getToken();
+    const headers = {
+      "Content-Type": file.type || "application/octet-stream",
+      "X-Filename": file.name || "attachment.bin"
+    };
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const res = await fetch(`${getApiBase()}/whispers/attachments`, {
+      method: "POST",
+      headers,
+      credentials: "include",
+      body: file
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || "Attachment upload failed.");
+    return data;
+  },
+  deleteMessageScope: (pmId, scope = "everyone") =>
+    request(`/heavenly/messages/${pmId}?scope=${encodeURIComponent(scope)}`, { method: "DELETE" }),
+
   // Admin
   getAdminOverview: () => request("/admin/overview"),
+  refundDpOrder: (orderId, reason = "Admin refund") =>
+    request(`/admin/dp/orders/${encodeURIComponent(orderId)}/refund`, { method: "POST", body: JSON.stringify({ reason }) }),
   updatePolicy: (key, value) => request(`/admin/policies/${encodeURIComponent(key)}`, { method: "PATCH", body: JSON.stringify({ value }) }),
   reviewConcept: (conceptId, status) => request(`/admin/concepts/${conceptId}/review`, { method: "POST", body: JSON.stringify({ status }) }),
   resolveReport: (reportId, payload) => request(`/admin/reports/${reportId}/resolve`, { method: "POST", body: JSON.stringify(payload) }),

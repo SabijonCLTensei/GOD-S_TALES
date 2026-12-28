@@ -5,6 +5,7 @@ const { pool, withTransaction } = require("../config/db");
 const { getPolicy } = require("../config/policy");
 const { logActivity, logLiveInteraction } = require("../config/activity");
 const { requireAuth, optionalAuth } = require("../middleware/auth");
+const { sendNotification } = require("../config/notify");
 
 const router = express.Router();
 
@@ -105,17 +106,36 @@ function filterVerifiedLiveStreams(rows, req) {
   });
 }
 
+async function clearGodLiveStatus(godIds, req = null) {
+  const uniqueIds = Array.from(new Set((godIds || []).filter(Boolean).map(String)));
+  if (uniqueIds.length === 0) return;
+  await pool.query(
+    `UPDATE god_profile
+     SET live_status = 'OFFLINE', active_stream_id = NULL
+     WHERE god_id = ANY($1::uuid[])`,
+    [uniqueIds]
+  ).catch(() => {});
+  const broadcast = req?.app?.locals?.broadcastLiveStatus;
+  if (typeof broadcast === "function") {
+    for (const gid of uniqueIds) {
+      broadcast(gid, "OFFLINE", null);
+    }
+  }
+}
+
 async function sweepStaleLiveStreams(req = null) {
   try {
     const isHostConnected = req?.app?.locals?.isHostConnectedForStream;
     const staleRes = await pool.query(
-      `SELECT stream_id FROM live_stream
+      `SELECT stream_id, host_god_id FROM live_stream
        WHERE status IN ('LIVE', 'CONNECTING', 'RECONNECTING')
          AND last_heartbeat_at < NOW() - INTERVAL '45 seconds'`
     );
-    const toEnd = staleRes.rows
-      .map((r) => r.stream_id)
-      .filter((id) => !(typeof isHostConnected === "function" && isHostConnected(id)));
+    const staleRows = staleRes.rows.filter(
+      (r) => !(typeof isHostConnected === "function" && isHostConnected(r.stream_id))
+    );
+    const toEnd = staleRows.map((r) => r.stream_id);
+    const hostIds = staleRows.map((r) => r.host_god_id);
     if (toEnd.length > 0) {
       await pool.query(
         `UPDATE live_stream
@@ -124,12 +144,41 @@ async function sweepStaleLiveStreams(req = null) {
         [toEnd]
       );
       await pool.query("DELETE FROM live_stream_participant WHERE stream_id = ANY($1::uuid[])", [toEnd]).catch(() => {});
+      await clearGodLiveStatus(hostIds, req);
     }
     return toEnd.length;
   } catch (_) {
     return 0;
   }
 }
+
+// GET /api/live/status-map — Authoritative live status map for instant UI sync & reconnects
+router.get("/status-map", optionalAuth, async (req, res) => {
+  try {
+    await sweepStaleLiveStreams(req);
+    const r = await pool.query(
+      `SELECT ls.host_god_id, ls.stream_id, ls.title, ls.status, ls.viewer_count, ls.started_at, ls.last_heartbeat_at
+       FROM live_stream ls
+       WHERE ls.status IN ('LIVE', 'RECONNECTING')
+       ORDER BY ls.started_at DESC`
+    );
+    const verified = filterVerifiedLiveStreams(r.rows, req);
+    const liveMap = {};
+    for (const s of verified) {
+      if (!liveMap[s.host_god_id]) {
+        liveMap[s.host_god_id] = {
+          live_status: "LIVE",
+          active_stream_id: s.stream_id,
+          title: s.title,
+          viewer_count: s.viewer_count
+        };
+      }
+    }
+    return res.json({ live_map: liveMap });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to load live status map." });
+  }
+});
 
 // GET /api/live/health — Actually probes MediaMTX TCP/HTTP ports & sweeps stale DB rows
 router.get("/health", async (req, res) => {
@@ -327,22 +376,24 @@ router.post("/start", requireAuth, async (req, res) => {
       req.app.locals.broadcastLiveStatus(req.god.god_id, "LIVE", stream.stream_id);
     }
 
-    // Push notification to followers
+    // Push notification to followers (respecting preferences & external push)
     pool.query(
       `SELECT angel_god_id FROM angel_follow WHERE followed_god_id = $1 AND is_active = TRUE`,
       [req.god.god_id]
     ).then((followers) => {
       for (const row of followers.rows) {
-        pool.query(
-          `INSERT INTO notification (god_id, category, title, body, target_tab, target_id)
-           VALUES ($1, 'LIVE_BROADCAST', $2, $3, 'live', $4)`,
-          [
-            row.angel_god_id,
-            `${req.god.godname} is NOW LIVE!`,
-            `Join "${streamTitle}" stream now`,
-            stream.stream_id
-          ]
-        ).catch(() => {});
+        sendNotification({
+          req,
+          godId: row.angel_god_id,
+          actorGodId: req.god.god_id,
+          category: "LIVE_BROADCAST",
+          title: `${req.god.godname} is NOW LIVE!`,
+          body: `Join "${streamTitle}" stream now`,
+          targetTab: "live",
+          targetId: stream.stream_id,
+          dedupeKey: `live:${stream.stream_id}:${row.angel_god_id}`,
+          data: { action: "LIVE_BROADCAST", streamId: stream.stream_id, hostGodId: req.god.god_id }
+        }).catch(() => {});
       }
     }).catch(() => {});
 
@@ -624,6 +675,17 @@ router.post("/:id/join", requireAuth, async (req, res) => {
     if (streamCheck.rows.length === 0) return res.status(404).json({ error: "Live stream not found." });
     if (streamCheck.rows[0].status !== "LIVE") return res.status(409).json({ error: "This live stream has already ended." });
 
+    const blockCheck = await pool.query(
+      `SELECT 1 FROM god_block
+       WHERE (blocker_god_id = $1 AND blocked_god_id = $2)
+          OR (blocker_god_id = $2 AND blocked_god_id = $1)
+       LIMIT 1`,
+      [streamCheck.rows[0].host_god_id, req.god.god_id]
+    );
+    if (blockCheck.rows.length > 0) {
+      return res.status(403).json({ error: "You cannot join this live stream." });
+    }
+
     const insP = await pool.query(
       `INSERT INTO live_stream_participant (stream_id, god_id) VALUES ($1, $2) ON CONFLICT (stream_id, god_id) DO NOTHING RETURNING participant_id`,
       [streamId, req.god.god_id]
@@ -694,4 +756,5 @@ router.post("/:id/reactions", requireAuth, async (req, res) => {
 });
 
 router.sweepStaleLiveStreams = sweepStaleLiveStreams;
+router.clearGodLiveStatus = clearGodLiveStatus;
 module.exports = router;

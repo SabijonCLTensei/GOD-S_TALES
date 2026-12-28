@@ -1,8 +1,8 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Heart, MessageCircle, Globe, Sparkles, BookOpen, Image, Film,
   FileText, Send, PlusCircle, Gift, Bookmark, Repeat2, Pencil,
-  Trash2, Flag, Hash, Gamepad2, Crown, X
+  Trash2, Flag, Hash, X
 } from "lucide-react";
 import { api, resolveMediaUrl } from "../api";
 import MediaUploadPicker from "./MediaUploadPicker";
@@ -51,14 +51,15 @@ export default function PantheonFeedView({
   onOpenGod,
   onOpenWorld,
   onOpenShorts,
-  onOpenGames,
-  onOpenDomain,
   onRefreshFeed,
   onRefreshDashboard,
   notify
 }) {
   const [feedScope, setFeedScope] = useState("FOR_YOU");
   const [activeTag, setActiveTag] = useState("");
+  const [showAllTrending, setShowAllTrending] = useState(false);
+  const [feedMuted, setFeedMuted] = useState(true);
+  const [immersiveFeed, setImmersiveFeed] = useState(false);
   const [expandedComments, setExpandedComments] = useState({});
   const [commentInputs, setCommentInputs] = useState({});
 
@@ -72,6 +73,18 @@ export default function PantheonFeedView({
   const [composerUrl, setComposerUrl] = useState("");
   const [composerMediaType, setComposerMediaType] = useState("VIDEO");
   const [composerFileSize, setComposerFileSize] = useState(0);
+
+  useEffect(() => {
+    const mediaQuery = window.matchMedia("(max-width: 900px)");
+    const updateImmersiveFeed = () => setImmersiveFeed(mediaQuery.matches);
+    updateImmersiveFeed();
+    if (mediaQuery.addEventListener) {
+      mediaQuery.addEventListener("change", updateImmersiveFeed);
+      return () => mediaQuery.removeEventListener("change", updateImmersiveFeed);
+    }
+    mediaQuery.addListener(updateImmersiveFeed);
+    return () => mediaQuery.removeListener(updateImmersiveFeed);
+  }, []);
 
   // Echo, Edit, Report Modals
   const [echoTarget, setEchoTarget] = useState(null);
@@ -384,6 +397,34 @@ export default function PantheonFeedView({
     <div>
       {/* Facebook-style Story Rings Strip */}
       <div className="card" style={{ padding: "0.9rem 1rem" }}>
+        <div
+          className="tux-composer-trigger"
+          onClick={() => setShowComposer(true)}
+          style={{ padding: "0 0 0.75rem", marginBottom: "0.75rem", borderBottom: "1px solid var(--border-subtle)" }}
+        >
+          <div className="avatar-orb" style={{ width: 36, height: 36, background: getConceptGradient("Time").background }}>
+            {myAvatarSrc ? <img src={myAvatarSrc} alt={activeGod.godname} className="avatar-img" /> : getInitials(activeGod.godname)}
+          </div>
+          <div className="tux-composer-fake-input">
+            Share a dispatch, tale, or video…
+          </div>
+          <button
+            type="button"
+            className="tux-icon-btn"
+            title="Post Video"
+            onClick={(e) => { e.stopPropagation(); setComposerMode("VIDEO"); setComposerMediaType("VIDEO"); setShowComposer(true); }}
+          >
+            <Film size={18} color="#fe2c55" />
+          </button>
+          <button
+            type="button"
+            className="tux-icon-btn"
+            title="Post Photo"
+            onClick={(e) => { e.stopPropagation(); setComposerMode("IMAGE"); setComposerMediaType("IMAGE"); setShowComposer(true); }}
+          >
+            <Image size={18} color="#20d5ec" />
+          </button>
+        </div>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.4rem", flexWrap: "wrap", gap: "0.4rem" }}>
           <strong style={{ fontSize: "0.86rem", color: "var(--gold)" }}>✦ Active Gods & Realms</strong>
           <button className="btn btn-pill btn-primary" onClick={onOpenShorts}>
@@ -406,54 +447,12 @@ export default function PantheonFeedView({
               </button>
             );
           })}
-          {(fyp.recommended_gods || []).map((g) => {
-            const grad = getConceptGradient(g.primary_concept_name);
-            const gAvatar = resolveMediaUrl(g.avatar_url);
-            return (
-              <button key={`g-${g.god_id}`} className="story-item" onClick={() => onOpenGod(g.god_id)}>
-                <div className="story-ring" style={{ background: `linear-gradient(135deg, ${grad.accent}, #f5c451)` }}>
-                  <div className="story-ring-inner" style={{ background: grad.background, overflow: "hidden" }}>
-                    {gAvatar ? <img src={gAvatar} alt={g.godname} className="avatar-img" /> : getInitials(g.godname)}
-                  </div>
-                </div>
-                <span style={{ fontSize: "0.73rem", color: "var(--text-muted)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", width: "100%" }}>
-                  {g.godname}
-                </span>
-              </button>
-            );
-          })}
         </div>
       </div>
 
       {/* 2-Column Facebook/X Desktop Feed Layout */}
       <div className="pantheon-grid">
         <div>
-          {/* Compact 1-Row TUX Composer Trigger (opens sheet modal on click) */}
-          <div className="card tux-composer-trigger" onClick={() => setShowComposer(true)}>
-            <div className="avatar-orb" style={{ width: 36, height: 36, background: getConceptGradient("Time").background }}>
-              {myAvatarSrc ? <img src={myAvatarSrc} alt={activeGod.godname} className="avatar-img" /> : getInitials(activeGod.godname)}
-            </div>
-            <div className="tux-composer-fake-input">
-              Share a dispatch, tale, or video…
-            </div>
-            <button
-              type="button"
-              className="tux-icon-btn"
-              title="Post Video"
-              onClick={(e) => { e.stopPropagation(); setComposerMode("VIDEO"); setComposerMediaType("VIDEO"); setShowComposer(true); }}
-            >
-              <Film size={18} color="#fe2c55" />
-            </button>
-            <button
-              type="button"
-              className="tux-icon-btn"
-              title="Post Photo"
-              onClick={(e) => { e.stopPropagation(); setComposerMode("IMAGE"); setComposerMediaType("IMAGE"); setShowComposer(true); }}
-            >
-              <Image size={18} color="#20d5ec" />
-            </button>
-          </div>
-
           {/* Composer Sheet Modal */}
           {showComposer && (
             <div className="modal-backdrop" onClick={() => setShowComposer(false)}>
@@ -563,7 +562,7 @@ export default function PantheonFeedView({
           )}
 
           {/* Feed Filter Pills + Active Hashtag Pill */}
-          <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center", marginBottom: "1rem" }}>
+          <div className="immersive-feed-filters" style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center", marginBottom: "1rem" }}>
             {[
               { id: "FOR_YOU", label: `For You (${allFeedItems.length})` },
               { id: "FOLLOWING", label: `Following (${(fyp.following_feed || []).length})` },
@@ -594,7 +593,8 @@ export default function PantheonFeedView({
               </p>
             </div>
           ) : (
-            displayedItems.map((item) => {
+            <div className="immersive-feed-scroll">
+              {displayedItems.map((item) => {
               const grad = getConceptGradient(item.primary_concept_name);
               const canGift = Boolean(item.revealedGodId && item.revealedGodId !== activeGod.god_id);
               const isOwner = item.feed_type === "HEAVENLY_POST" && (item.author_god_id === activeGod.god_id || activeGod.is_admin);
@@ -604,10 +604,11 @@ export default function PantheonFeedView({
               const itemId = item.post_id || item.tale_id || item.media_id;
               const isSaved = savedBookmarkKeys.has(`${item.feed_type}:${itemId}`);
               const authorAvatar = resolveMediaUrl(item.authorAvatarUrl);
+              const hasMedia = Boolean(mediaSrc && (isVideo || isImage));
 
               return (
-                <article key={item.key} className="card card-interactive">
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "0.75rem", flexWrap: "wrap" }}>
+                <article key={item.key} className={`card card-interactive immersive-feed-card${hasMedia ? " has-media" : " text-only"}`}>
+                  <div className="immersive-feed-header">
                     <div style={{ display: "flex", gap: "0.75rem", alignItems: "center" }}>
                       <div className="avatar-orb" style={{ background: grad.background }}>
                         {authorAvatar ? <img src={authorAvatar} alt={item.authorLabel} className="avatar-img" /> : getInitials(item.authorLabel)}
@@ -669,7 +670,31 @@ export default function PantheonFeedView({
                     </div>
                   </div>
 
-                  <div style={{ marginTop: "0.85rem" }}>
+                  <div className="immersive-feed-caption">
+                    <div className={`immersive-feed-backdrop${hasMedia ? " has-media" : " text-only"}`} style={{ background: grad.background }}>
+                      {isVideo && mediaSrc && (
+                        <div className="immersive-feed-media-slot">
+                          <VideoPlayer
+                            url={mediaSrc}
+                            title={item.title || "Video"}
+                            description={item.description || item.body}
+                            conceptName={item.primary_concept_name}
+                            variant={immersiveFeed ? "short" : "feed"}
+                            muted={feedMuted}
+                            onToggleMute={immersiveFeed ? () => setFeedMuted((muted) => !muted) : undefined}
+                          />
+                        </div>
+                      )}
+                      {isImage && mediaSrc && (
+                        <img
+                          src={mediaSrc}
+                          alt={item.title || "Post artwork"}
+                          className="immersive-feed-media-image"
+                        />
+                      )}
+                      {hasMedia && <div className="immersive-feed-scrim" />}
+                    </div>
+                    <div className="immersive-feed-copy">
                     {item.title && <h3 style={{ margin: "0 0 0.35rem" }}>{renderTextWithHashtags(item.title, setActiveTag)}</h3>}
                     {item.recommendation_reason && (
                       <div style={{ fontSize: "0.75rem", color: "var(--emerald)", marginBottom: "0.45rem" }}>
@@ -689,24 +714,6 @@ export default function PantheonFeedView({
                       </>
                     ) : (
                       <>
-                        {isVideo && mediaSrc && (
-                          <div style={{ marginBottom: "0.55rem" }}>
-                            <VideoPlayer
-                              url={mediaSrc}
-                              title={item.title || "Video"}
-                              description={item.description || item.body}
-                              conceptName={item.primary_concept_name}
-                              variant="feed"
-                            />
-                          </div>
-                        )}
-                        {isImage && mediaSrc && (
-                          <img
-                            src={mediaSrc}
-                            alt={item.title || "Post artwork"}
-                            style={{ width: "100%", height: "auto", maxHeight: "75vh", objectFit: "contain", background: "#000", display: "block", borderRadius: 12, border: "1px solid var(--border-subtle)", marginBottom: "0.5rem" }}
-                          />
-                        )}
                         {(item.media_type === "DOCUMENT" || item.post_type === "DOCUMENT") && (
                           <div style={{ background: "rgba(245, 196, 81, 0.08)", border: "1px solid rgba(245, 196, 81, 0.25)", padding: "0.9rem", borderRadius: 12, marginBottom: "0.45rem" }}>
                             <FileText size={16} color="var(--gold)" /> <strong style={{ color: "var(--gold)" }}>Lore Document</strong>
@@ -740,12 +747,13 @@ export default function PantheonFeedView({
                         )}
                       </div>
                     )}
+                    </div>
                   </div>
 
                   {/* Action Bar */}
-                  <div style={{ display: "flex", gap: "0.45rem", flexWrap: "wrap", alignItems: "center", marginTop: "0.85rem", paddingTop: "0.75rem", borderTop: "1px solid var(--border-subtle)" }}>
+                  <div className="immersive-feed-action-bar" style={{ display: "flex", gap: "0.45rem", flexWrap: "wrap", alignItems: "center", marginTop: "0.85rem", paddingTop: "0.75rem", borderTop: "1px solid var(--border-subtle)" }}>
                     {item.feed_type === "HEAVENLY_POST" ? (
-                      <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap" }}>
+                      <div className="immersive-feed-reactions" style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap" }}>
                         {REACTIONS.map((rx) => {
                           const count = item.reaction_counts?.[rx.key] ?? (rx.key === "LIKE" ? item.likes_count || 0 : 0);
                           return (
@@ -755,37 +763,38 @@ export default function PantheonFeedView({
                               onClick={() => handleLikeOrReact(item, rx.key)}
                               title={rx.label}
                             >
-                              {rx.emoji} {count > 0 ? count : ""}
+                              {rx.emoji} {count > 0 && <span className="immersive-feed-count">{count}</span>}
                             </button>
                           );
                         })}
                       </div>
                     ) : (
-                      <button className="btn" onClick={() => handleLikeOrReact(item, "LIKE")}>
-                        <Heart size={14} color="var(--rose)" /> {item.likes_count || 0}
+                      <button className="btn" title="Like" aria-label="Like post" onClick={() => handleLikeOrReact(item, "LIKE")}>
+                        <Heart size={14} color="var(--rose)" /> <span className="immersive-feed-count">{item.likes_count || 0}</span>
                       </button>
                     )}
 
-                    <button className="btn" onClick={() => handleToggleComments(item)}>
-                      <MessageCircle size={14} color="var(--cyan)" /> ({item.comments_count || 0})
+                    <button className="btn" title="Comments" aria-label={`Open ${item.comments_count || 0} comments`} onClick={() => handleToggleComments(item)}>
+                      <MessageCircle size={14} color="var(--cyan)" /> <span className="immersive-feed-count">{item.comments_count || 0}</span>
                     </button>
-                    <button className="btn" onClick={() => { setEchoTarget(item); setEchoComment(""); }} title="Echo / Repost to Heavenly Realm">
+                    <button className="btn" onClick={() => { setEchoTarget(item); setEchoComment(""); }} title="Echo / Repost to Heavenly Realm" aria-label="Echo post">
                       <Repeat2 size={14} color="var(--emerald)" /> Echo
                     </button>
                     <button
                       className={`btn ${isSaved ? "btn-primary" : ""}`}
                       onClick={() => handleBookmark(item)}
                       title="Save to Cosmic Vault"
+                      aria-label={isSaved ? "Remove saved post" : "Save post"}
                     >
                       <Bookmark size={14} /> {isSaved ? "Saved" : "Save"}
                     </button>
                     {canGift && (
-                      <button className="btn" onClick={() => handleQuickGift(item)}>
+                      <button className="btn" onClick={() => handleQuickGift(item)} title="Gift 10:100 DP" aria-label="Gift 10:100 DP">
                         <Gift size={14} color="var(--gold)" /> 10:100
                       </button>
                     )}
                     {item.world_id && (
-                      <button className="btn" style={{ marginLeft: "auto" }} onClick={() => onOpenWorld(item.world_id)}>
+                      <button className="btn" style={{ marginLeft: "auto" }} onClick={() => onOpenWorld(item.world_id)} title="Open world" aria-label="Open world">
                         <Globe size={14} /> World
                       </button>
                     )}
@@ -793,7 +802,7 @@ export default function PantheonFeedView({
 
                   {/* Inline Comments */}
                   {expandedComments[item.key] && (
-                    <div style={{ marginTop: "0.75rem", paddingTop: "0.7rem", borderTop: "1px solid rgba(255,255,255,0.06)" }}>
+                    <div className="immersive-feed-comments" style={{ marginTop: "0.75rem", paddingTop: "0.7rem", borderTop: "1px solid rgba(255,255,255,0.06)" }}>
                       {expandedComments[item.key].length === 0 ? (
                         <div style={{ fontSize: "0.82rem", color: "var(--text-muted)", marginBottom: "0.45rem" }}>No comments yet.</div>
                       ) : (
@@ -819,41 +828,13 @@ export default function PantheonFeedView({
                   )}
                 </article>
               );
-            })
+              })}
+            </div>
           )}
         </div>
 
         {/* Sticky Right Rail (Facebook / X Desktop Convenience) */}
         <aside className="pantheon-rail">
-          <div className="card" style={{ marginBottom: 0 }}>
-            <div style={{ display: "flex", gap: "0.7rem", alignItems: "center", marginBottom: "0.6rem" }}>
-              <div className="avatar-orb" style={{ background: getConceptGradient("Time").background }}>
-                {myAvatarSrc ? <img src={myAvatarSrc} alt={activeGod.godname} className="avatar-img" /> : getInitials(activeGod.godname)}
-              </div>
-              <div style={{ minWidth: 0 }}>
-                <div style={{ fontWeight: 800, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{activeGod.godname}</div>
-                <div style={{ fontSize: "0.76rem", color: "var(--gold)" }}>{activeGod.domain_name}</div>
-              </div>
-            </div>
-            <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.82rem", color: "var(--text-muted)", marginBottom: "0.65rem" }}>
-              <span>{Number(activeGod.dp_balance).toFixed(1)} DP</span>
-              <span>{dashboard?.stats?.angel_count ?? 0} Angels</span>
-              <span>{dashboard?.stats?.neighbor_count ?? 0} Neighbors</span>
-            </div>
-            <div style={{ display: "flex", gap: "0.4rem" }}>
-              {onOpenDomain && (
-                <button className="btn" style={{ flex: 1 }} onClick={onOpenDomain}>
-                  <Crown size={14} /> Domain
-                </button>
-              )}
-              {onOpenGames && (
-                <button className="btn btn-primary" style={{ flex: 1 }} onClick={onOpenGames}>
-                  <Gamepad2 size={14} /> Arcade
-                </button>
-              )}
-            </div>
-          </div>
-
           <div className="card" style={{ marginBottom: 0 }}>
             <h4 style={{ margin: "0 0 0.5rem" }}><Hash size={15} color="var(--cyan)" /> Trending Across Realms</h4>
             {(fyp.trending_tags || []).length === 0 ? (
@@ -861,33 +842,30 @@ export default function PantheonFeedView({
                 Add #hashtags to your Heavenly posts to start a cosmic trend!
               </p>
             ) : (
-              <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap" }}>
-                {fyp.trending_tags.map((t) => (
-                  <button
-                    key={t.tag}
-                    className={`hashtag-pill ${activeTag.toLowerCase() === t.tag.toLowerCase() ? "active" : ""}`}
-                    onClick={() => setActiveTag((prev) => (prev.toLowerCase() === t.tag.toLowerCase() ? "" : t.tag))}
-                  >
-                    {t.tag} <span style={{ opacity: 0.75 }}>({t.count})</span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="card" style={{ marginBottom: 0 }}>
-            <h4 style={{ margin: "0 0 0.5rem" }}><Sparkles size={15} color="var(--gold)" /> Suggested Gods</h4>
-            {(fyp.recommended_gods || []).slice(0, 4).map((g) => (
-              <div key={g.god_id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "0.4rem 0", borderBottom: "1px solid var(--border-subtle)", gap: "0.4rem" }}>
-                <div style={{ minWidth: 0 }}>
-                  <a href="#god" onClick={(e) => { e.preventDefault(); onOpenGod(g.god_id); }} style={{ color: "var(--text-main)", fontWeight: 700, fontSize: "0.84rem", textDecoration: "none" }}>
-                    {g.godname}
-                  </a>
-                  <div style={{ fontSize: "0.73rem", color: "var(--text-muted)" }}>{g.primary_concept_name || "Cosmos"} • {g.angel_count} Angels</div>
+              <>
+                <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap" }}>
+                  {(showAllTrending ? fyp.trending_tags : fyp.trending_tags.slice(0, 3)).map((t) => (
+                    <button
+                      key={t.tag}
+                      className={`hashtag-pill ${activeTag.toLowerCase() === t.tag.toLowerCase() ? "active" : ""}`}
+                      onClick={() => setActiveTag((prev) => (prev.toLowerCase() === t.tag.toLowerCase() ? "" : t.tag))}
+                    >
+                      {t.tag} <span style={{ opacity: 0.75 }}>({t.count})</span>
+                    </button>
+                  ))}
                 </div>
-                <button className="btn" onClick={() => onOpenGod(g.god_id)}>View</button>
-              </div>
-            ))}
+                {fyp.trending_tags.length > 3 && (
+                  <button
+                    className="btn btn-ghost"
+                    type="button"
+                    onClick={() => setShowAllTrending((show) => !show)}
+                    style={{ marginTop: "0.45rem", padding: "0.2rem 0.35rem", minHeight: 0, color: "var(--cyan)" }}
+                  >
+                    {showAllTrending ? "See less" : "See more"}
+                  </button>
+                )}
+              </>
+            )}
           </div>
         </aside>
       </div>

@@ -173,7 +173,8 @@ router.post("/", requireAuth, async (req, res) => {
         }
       }
 
-      const slug = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-") + "-" + Math.floor(100 + Math.random() * 900);
+      const crypto = require("crypto");
+      const slug = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-") + "-" + crypto.randomInt(100, 1000);
       const cleanQuestions = Array.isArray(entry_questions)
         ? entry_questions.map((q) => String(q || "").trim()).filter(Boolean).slice(0, 5)
         : [];

@@ -64,7 +64,20 @@ async function ensureSchemaUpgrades(executor) {
     "ALTER TABLE god_profile ADD COLUMN IF NOT EXISTS active_stream_id UUID NULL",
     "CREATE TABLE IF NOT EXISTS dp_purchase_order (order_id UUID PRIMARY KEY DEFAULT gen_random_uuid(), god_id UUID NOT NULL, dp_amount NUMERIC(16, 2) NOT NULL, php_amount NUMERIC(10, 2) NOT NULL, payment_provider VARCHAR(40) NOT NULL DEFAULT 'PAYMONGO', provider_tx_id VARCHAR(120) NULL, status VARCHAR(24) NOT NULL DEFAULT 'PENDING', idempotency_key VARCHAR(120) UNIQUE NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), completed_at TIMESTAMPTZ NULL)",
     "CREATE TABLE IF NOT EXISTS user_push_subscription (subscription_id UUID PRIMARY KEY DEFAULT gen_random_uuid(), god_id UUID NOT NULL, endpoint TEXT NOT NULL, keys_json JSONB NOT NULL DEFAULT '{}'::jsonb, platform VARCHAR(16) NOT NULL DEFAULT 'WEB', updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), UNIQUE (god_id, endpoint))",
-    "CREATE TABLE IF NOT EXISTS user_notification_setting (setting_id UUID PRIMARY KEY DEFAULT gen_random_uuid(), god_id UUID NOT NULL, category VARCHAR(40) NOT NULL, enabled BOOLEAN NOT NULL DEFAULT TRUE, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), UNIQUE (god_id, category))"
+    "CREATE TABLE IF NOT EXISTS user_notification_setting (setting_id UUID PRIMARY KEY DEFAULT gen_random_uuid(), god_id UUID NOT NULL, category VARCHAR(40) NOT NULL, enabled BOOLEAN NOT NULL DEFAULT TRUE, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), UNIQUE (god_id, category))",
+    "ALTER TABLE private_message ADD COLUMN IF NOT EXISTS attachment_url TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE private_message ADD COLUMN IF NOT EXISTS attachment_name VARCHAR(255) NOT NULL DEFAULT ''",
+    "ALTER TABLE private_message ADD COLUMN IF NOT EXISTS attachment_mime VARCHAR(120) NOT NULL DEFAULT ''",
+    "ALTER TABLE private_message ADD COLUMN IF NOT EXISTS attachment_size_bytes BIGINT NOT NULL DEFAULT 0",
+    "ALTER TABLE private_message ADD COLUMN IF NOT EXISTS attachment_type VARCHAR(24) NOT NULL DEFAULT ''",
+    "ALTER TABLE private_message ADD COLUMN IF NOT EXISTS deleted_for_god_ids JSONB NOT NULL DEFAULT '[]'::jsonb",
+    `INSERT INTO platform_setting (setting_key, setting_value, description) VALUES
+      ('DP_PACKAGES', '[{"package_id":"DP_10K","dp_amount":10000,"php_amount":100,"title":"10,000 DP","description":"₱100 PHP — Basic Divine Spark","enabled":true},{"package_id":"DP_50K","dp_amount":50000,"php_amount":450,"title":"50,000 DP","description":"₱450 PHP — Realm Builder (10% Bonus)","enabled":true},{"package_id":"DP_100K","dp_amount":100000,"php_amount":800,"title":"100,000 DP","description":"₱800 PHP — Celestial Supreme (20% Bonus)","enabled":true}]'::jsonb, 'Configurable PHP-to-DP purchase packages'),
+      ('MODE_CONFIG', '{"CLASSIC":true,"GRAM":true,"PANTHEON":true,"default_mode":"CLASSIC"}'::jsonb, 'Enabled platform modes and default mode'),
+      ('AUTOPLAY_CONFIG', '{"gram_reels_autoplay":true,"pantheon_feed_autoplay":false,"visibility_threshold":0.6,"default_muted":true}'::jsonb, 'Viewport autoplay thresholds per mode'),
+      ('WHISPER_CONFIG', '{"max_attachment_mb":25,"allow_voice_calls":true,"allow_video_calls":true,"ring_timeout_sec":30}'::jsonb, 'Whisper messaging, attachment, and calling settings'),
+      ('LIVE_CONFIG', '{"heartbeat_ttl_sec":45,"max_concurrent_per_god":1,"default_fit":"contain"}'::jsonb, 'Live streaming configuration and defaults')
+     ON CONFLICT (setting_key) DO NOTHING`
   ];
   for (const sql of statements) {
     await executor.query(sql);
@@ -89,9 +102,8 @@ async function initEmbeddedDb(dataDir = process.env.EMBEDDED_DB_DIR || undefined
   if (!check.rows[0]?.tbl) {
     await db.exec(schemaSql);
     await db.exec(seedSql);
-  } else {
-    await ensureSchemaUpgrades(db);
   }
+  await ensureSchemaUpgrades(db);
   return db;
 }
 

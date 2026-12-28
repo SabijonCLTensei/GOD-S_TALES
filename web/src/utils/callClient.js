@@ -11,6 +11,7 @@ class CallSignalingClient {
     this.ws = null;
     this.listeners = new Set();
     this.onlineGodIds = new Set();
+    this.liveGodMap = {}; // godId -> streamId
     this.connected = false;
     this.shouldReconnect = false;
     this.reconnectTimer = null;
@@ -62,11 +63,25 @@ class CallSignalingClient {
         } catch {
           return;
         }
-        if (data.type === "CALL_WS_READY" && Array.isArray(data.onlineGodIds)) {
-          this.onlineGodIds = new Set(data.onlineGodIds.map(String));
+        if (data.type === "CALL_WS_READY") {
+          if (Array.isArray(data.onlineGodIds)) {
+            this.onlineGodIds = new Set(data.onlineGodIds.map(String));
+          }
+          if (data.liveGodMap && typeof data.liveGodMap === "object") {
+            this.liveGodMap = { ...data.liveGodMap };
+          }
         } else if (data.type === "PRESENCE_UPDATE" && data.godId) {
           if (data.is_online) this.onlineGodIds.add(String(data.godId));
           else this.onlineGodIds.delete(String(data.godId));
+        } else if (data.type === "LIVE_STATUS_CHANGE" && data.godId) {
+          const gid = String(data.godId);
+          if (data.live_status === "LIVE" && data.active_stream_id) {
+            this.liveGodMap = { ...this.liveGodMap, [gid]: String(data.active_stream_id) };
+          } else {
+            const next = { ...this.liveGodMap };
+            delete next[gid];
+            this.liveGodMap = next;
+          }
         }
         this.emit(data);
       };
@@ -110,7 +125,10 @@ class CallSignalingClient {
       this.ws = null;
     }
     this.connected = false;
-    if (!keepReconnect) this.onlineGodIds.clear();
+    if (!keepReconnect) {
+      this.onlineGodIds.clear();
+      this.liveGodMap = {};
+    }
   }
 
   send(payload) {

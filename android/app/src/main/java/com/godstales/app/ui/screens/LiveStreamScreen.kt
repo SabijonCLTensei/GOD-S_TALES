@@ -104,6 +104,7 @@ fun LiveStreamScreen(
     var codecMode by remember { mutableStateOf("vp8") }
     var renderMode by remember { mutableStateOf("video") }
     var fitCover by remember { mutableStateOf(false) }
+    var switchingCamera by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
     var showDiagnostics by remember { mutableStateOf(false) }
     var camOn by remember { mutableStateOf(true) }
@@ -350,19 +351,21 @@ fun LiveStreamScreen(
                         onNotify("The host ended this live broadcast.")
                     }
                     "CAMERA_SWITCH_SUCCESS" -> {
-    val facing = json.optString("facing")
-    onNotify(
-        if (facing == "environment") {
-            "Switched to rear camera"
-        } else {
-            "Switched to front camera"
-        }
-    )
-}
-"CAMERA_SWITCH_ERROR" -> {
-    val msg = json.optString("message", "Unable to switch camera")
-    onNotify(msg)
-}
+                        switchingCamera = false
+                        val facing = json.optString("facing")
+                        onNotify(
+                            if (facing == "environment") {
+                                "Switched to rear camera"
+                            } else {
+                                "Switched to front camera"
+                            }
+                        )
+                    }
+                    "CAMERA_SWITCH_ERROR" -> {
+                        switchingCamera = false
+                        val msg = json.optString("message", "Unable to switch camera")
+                        onNotify(msg)
+                    }
 "ERROR" -> {
     val msg = json.optString("message")
     if (msg.isNotBlank()) {
@@ -547,6 +550,12 @@ fun LiveStreamScreen(
     }
 }
                                 webViewClient = object : WebViewClient() {
+                                    override fun onPageFinished(view: WebView?, url: String?) {
+                                        super.onPageFinished(view, url)
+                                        val mode = if (fitCover) "cover" else "contain"
+                                        view?.evaluateJavascript("window.__setFitMode && window.__setFitMode('$mode')", null)
+                                    }
+
                                     override fun onReceivedError(
                                         view: WebView?,
                                         request: WebResourceRequest?,
@@ -796,38 +805,35 @@ fun LiveStreamScreen(
                         }
                         
                         IconButton(
-    onClick = {
-        Log.d("LiveStreamCamera", "ANDROID BUTTON CLICKED")
+                            enabled = !switchingCamera,
+                            onClick = {
+                                if (switchingCamera) return@IconButton
+                                switchingCamera = true
+                                Log.d("LiveStreamCamera", "ANDROID BUTTON CLICKED")
 
-        sendBridgeJs("""
-            (function() {
-                console.log("[CAMERA] Android button clicked");
-                console.log("[CAMERA] Function:", typeof window.__switchCamera);
-
-                if (typeof window.__switchCamera !== "function") {
-                    window.AndroidLiveBridge.onEvent(JSON.stringify({
-                        type: "CAMERA_SWITCH_ERROR",
-                        message: "Camera switch function is unavailable."
-                    }));
-                    return "FUNCTION_UNAVAILABLE";
-                }
-
-                Promise.resolve(window.__switchCamera()).catch(function(error) {
-    console.error("[CAMERA] Switch failed:", error);
-    window.AndroidLiveBridge.onEvent(JSON.stringify({
-        type: "CAMERA_SWITCH_ERROR",
-        message: error.message || "Unable to switch camera."
-    }));
-});
-
-                return "SWITCH_REQUESTED";
-            })();
-        """.trimIndent())
-    },
-    modifier = Modifier
-        .size(42.dp)
-        .background(Color.Black.copy(alpha = 0.6f), CircleShape)
-) {
+                                sendBridgeJs("""
+                                    (function() {
+                                        if (typeof window.__switchCamera !== "function") {
+                                            window.AndroidLiveBridge.onEvent(JSON.stringify({
+                                                type: "CAMERA_SWITCH_ERROR",
+                                                message: "Camera switch function is unavailable."
+                                            }));
+                                            return "FUNCTION_UNAVAILABLE";
+                                        }
+                                        Promise.resolve(window.__switchCamera()).catch(function(error) {
+                                            window.AndroidLiveBridge.onEvent(JSON.stringify({
+                                                type: "CAMERA_SWITCH_ERROR",
+                                                message: error.message || "Unable to switch camera."
+                                            }));
+                                        });
+                                        return "SWITCH_REQUESTED";
+                                    })();
+                                """.trimIndent())
+                            },
+                            modifier = Modifier
+                                .size(42.dp)
+                                .background(Color.Black.copy(alpha = if (switchingCamera) 0.35f else 0.6f), CircleShape)
+                        ) {
     Icon(
         imageVector = Icons.Default.Cameraswitch,
         contentDescription = "Switch Camera",

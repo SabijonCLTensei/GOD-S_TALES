@@ -23,7 +23,7 @@
       inset: 0;
       width: 100vw;
       height: 100vh;
-      object-fit: cover;
+      object-fit: contain;
       background: #000;
       z-index: 1;
     }
@@ -43,7 +43,7 @@
       inset: 0;
       width: 100vw;
       height: 100vh;
-      object-fit: cover;
+      object-fit: contain;
       display: none;
       pointer-events: none;
       z-index: 3;
@@ -162,7 +162,7 @@
 
       let renderMode = "video"; // "video" | "canvas" | "frame"
       let canvasRaf = null;
-      let fitMode = "cover";
+      let fitMode = "contain";
       let frameRxCount = 0;
       let blackTickCount = 0;
       let triedVp9 = codecMode === "vp9";
@@ -828,37 +828,51 @@ window.__switchCamera = async () => {
   let newStream = null;
 
   async function acquireCamera(facing) {
-    const stream = await navigator.mediaDevices.getUserMedia({
+    // Try exact facingMode first; fall back to cycling enumerated videoinput devices on WebViews that reject exact constraints
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: { exact: facing },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+          frameRate: { ideal: 30 }
+        },
+        audio: false
+      });
+      const track = stream.getVideoTracks()[0];
+      if (track && track.readyState === "live") {
+        const reportedFacing = track.getSettings().facingMode;
+        if (!reportedFacing || reportedFacing === facing) {
+          return stream;
+        }
+        stream.getTracks().forEach(t => t.stop());
+      }
+    } catch (exactErr) {
+      console.warn("[CAMERA] Exact facingMode failed, trying deviceId fallback:", exactErr?.message || exactErr);
+    }
+
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const videoInputs = devices.filter(d => d.kind === "videoinput");
+    if (videoInputs.length < 2) {
+      throw new Error("Only one camera device is available.");
+    }
+    const oldDeviceId = oldVideoTrack.getSettings().deviceId;
+    const oldIdx = videoInputs.findIndex(d => d.deviceId === oldDeviceId);
+    const nextDevice = videoInputs[(oldIdx + 1) % videoInputs.length];
+    const fallbackStream = await navigator.mediaDevices.getUserMedia({
       video: {
-        facingMode: { exact: facing },
+        deviceId: { exact: nextDevice.deviceId },
         width: { ideal: 1280 },
-        height: { ideal: 720 },
-        frameRate: { ideal: 30 }
+        height: { ideal: 720 }
       },
       audio: false
     });
-
-    const track = stream.getVideoTracks()[0];
-
-    if (!track || track.readyState !== "live") {
-      stream.getTracks().forEach(t => t.stop());
-      throw new Error("Camera did not provide a valid video track.");
+    const fallbackTrack = fallbackStream.getVideoTracks()[0];
+    if (!fallbackTrack || fallbackTrack.readyState !== "live") {
+      fallbackStream.getTracks().forEach(t => t.stop());
+      throw new Error("Fallback camera did not provide a valid video track.");
     }
-
-    const reportedFacing = track.getSettings().facingMode;
-
-    if (
-      reportedFacing &&
-      reportedFacing !== facing
-    ) {
-      stream.getTracks().forEach(t => t.stop());
-      throw new Error(
-        "Wrong camera acquired. Requested " + facing +
-        ", received " + reportedFacing
-      );
-    }
-
-    return stream;
+    return fallbackStream;
   }
 
   async function replaceAllSenders(track) {

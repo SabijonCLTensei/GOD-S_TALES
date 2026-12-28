@@ -340,13 +340,13 @@ export default function DomainView({
                       >
                         {isVideo && (
                           <>
-                            <video src={thumbSrc} muted preload="metadata" playsInline style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                            <video src={thumbSrc} muted preload="none" playsInline style={{ width: "100%", height: "100%", objectFit: "cover" }} />
                             <div style={{ position: "absolute", inset: 0, background: "rgba(0,0,0,0.32)", display: "flex", alignItems: "center", justifyContent: "center" }}>
                               <Play size={22} color="#fff" fill="#fff" />
                             </div>
                           </>
                         )}
-                        {isImage && <img src={thumbSrc} alt={bm.title} style={{ width: "100%", height: "100%", objectFit: "cover" }} />}
+                        {isImage && <img src={thumbSrc} alt={bm.title} loading="lazy" decoding="async" style={{ width: "100%", height: "100%", objectFit: "cover" }} />}
                         {!isVideo && !isImage && <Bookmark size={22} color={bm.is_unavailable ? "var(--rose)" : "var(--gold)"} />}
                       </div>
                       <div style={{ flex: 1, minWidth: 0 }}>

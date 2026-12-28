@@ -21,8 +21,11 @@ import InstagramView from "./components/InstagramView";
 import FacebookModeView from "./components/FacebookModeView";
 import ModeSwitcher from "./components/ModeSwitcher";
 import WhisperCallModal from "./components/WhisperCallModal";
-import { rememberAccount } from "./components/SavedAccountsPanel";
+import SavedAccountsPanel, { getSavedAccounts, rememberAccount, removeSavedAccount } from "./components/SavedAccountsPanel";
+import { LiveStatusContext } from "./utils/liveStatusContext";
+import { getInitials } from "./utils/cosmicArt";
 import { callClient } from "./utils/callClient";
+import { registerServiceWorker, showLocalBrowserNotification } from "./utils/pushNotifications";
 import VideoPlayer from "./components/VideoPlayer";
 import DemoSandbox from "./DemoSandbox";
 
@@ -67,6 +70,9 @@ export default function App() {
   const [toast, setToast] = useState(null);
   const [liveSession, setLiveSession] = useState(null); // { streamId, mode: 'HOST'|'VIEWER', title, hostGod }
   const [callSession, setCallSession] = useState(null); // { call, direction: 'OUTGOING'|'INCOMING' }
+  const [liveGodMap, setLiveGodMap] = useState({}); // { [godId]: streamId }
+  const [showAccountSwitcher, setShowAccountSwitcher] = useState(false);
+  const [cookieConsent, setCookieConsent] = useState(() => localStorage.getItem("gods_tales_cookie_consent") === "accepted");
   const [appMode, setAppMode] = useState(() => {
     const saved = localStorage.getItem("gods_tales_app_mode");
     if (saved && ["CLASSIC", "GRAM", "PANTHEON"].includes(saved)) return saved;
@@ -215,15 +221,48 @@ export default function App() {
       .finally(() => setBooting(false));
   }, []);
 
-  // Connect authenticated /ws/calls signaling socket for global incoming calls & presence
+  // Connect authenticated /ws/calls signaling socket for global incoming calls, presence & OS notifications
   useEffect(() => {
     if (!dashboard?.god) {
       callClient.disconnect();
       return undefined;
     }
+    registerServiceWorker();
     callClient.connect();
+    // Hydrate authoritative live status on mount/login
+    api.getLiveStatusMap()
+      .then((r) => {
+        const next = {};
+        Object.entries(r?.live_map || {}).forEach(([gid, info]) => {
+          if (info?.active_stream_id) next[gid] = info.active_stream_id;
+        });
+        setLiveGodMap(next);
+        callClient.liveGodMap = { ...next };
+      })
+      .catch(() => {});
+
     const unsub = callClient.subscribe((msg) => {
-      if (msg?.type === "CALL_INVITE" && msg.call) {
+      if (msg?.type === "CALL_WS_READY" && msg.liveGodMap) {
+        setLiveGodMap({ ...msg.liveGodMap });
+      } else if (msg?.type === "LIVE_STATUS_CHANGE" && msg.godId) {
+        setLiveGodMap((prev) => {
+          const next = { ...prev };
+          if (msg.live_status === "LIVE" && msg.active_stream_id) {
+            next[String(msg.godId)] = String(msg.active_stream_id);
+          } else {
+            delete next[String(msg.godId)];
+          }
+          return next;
+        });
+      } else if (msg?.type === "CALL_INVITE" && msg.call) {
+        if (document.visibilityState !== "visible") {
+          showLocalBrowserNotification({
+            title: `Incoming ${String(msg.call.call_type || "VIDEO").toUpperCase() === "AUDIO" ? "Voice" : "Video"} Call`,
+            body: `${msg.call.caller_godname || "Someone"} is calling you on Whisper.`,
+            tag: `call:${msg.call.call_id}`,
+            targetTab: "HEAVENLY"
+          });
+        }
         setCallSession((prev) => {
           if (prev) {
             callClient.send({ type: "CALL_BUSY", callId: msg.call.call_id });
@@ -232,10 +271,50 @@ export default function App() {
           }
           return { call: msg.call, direction: "INCOMING" };
         });
+      } else if (msg?.type === "NOTIFICATION_CREATED" && msg.notification) {
+        setNotifications((prev) => {
+          const exists = prev.some((n) => n.notification_id && n.notification_id === msg.notification.notification_id);
+          return exists ? prev : [msg.notification, ...prev];
+        });
+        showLocalBrowserNotification({
+          title: msg.notification.title,
+          body: msg.notification.body,
+          tag: msg.tag || msg.notification.notification_id,
+          targetTab: msg.notification.target_tab,
+          targetId: msg.notification.target_id
+        });
       }
     });
+
+    const onSwMessage = (event) => {
+      if (event.data?.type === "GT_NOTIFICATION_CLICK") {
+        const { targetTab, targetId } = event.data.payload || {};
+        if (targetTab === "WHISPERS") {
+          setHeavenlySubMode("WHISPERS");
+          setActiveTab("HEAVENLY");
+        } else if (targetTab && VALID_TABS.has(targetTab)) {
+          setActiveTab(targetTab);
+        } else if (targetId && targetTab === "WORLDS") {
+          handleOpenWorld(targetId);
+        }
+      }
+    };
+    const onLocalNotifClick = (e) => {
+      const { targetTab } = e.detail || {};
+      if (targetTab === "WHISPERS") {
+        setHeavenlySubMode("WHISPERS");
+        setActiveTab("HEAVENLY");
+      } else if (targetTab && VALID_TABS.has(targetTab)) {
+        setActiveTab(targetTab);
+      }
+    };
+    navigator.serviceWorker?.addEventListener?.("message", onSwMessage);
+    window.addEventListener("gt:notification-click", onLocalNotifClick);
+
     return () => {
       unsub();
+      navigator.serviceWorker?.removeEventListener?.("message", onSwMessage);
+      window.removeEventListener("gt:notification-click", onLocalNotifClick);
     };
   }, [dashboard?.god?.god_id]);
 
@@ -247,6 +326,26 @@ export default function App() {
         .then((res) => setNotifications(res.notifications || []))
         .catch(() => {});
     }, 15000);
+    return () => clearInterval(id);
+  }, [dashboard?.god?.god_id]);
+
+  // Reconcile authoritative live status while connected, including after WebSocket reconnects.
+  useEffect(() => {
+    if (!dashboard?.god) return undefined;
+    const refreshLiveStatus = () => {
+      api.getLiveStatusMap()
+        .then((r) => {
+          const next = {};
+          Object.entries(r?.live_map || {}).forEach(([gid, info]) => {
+            if (info?.active_stream_id) next[String(gid)] = String(info.active_stream_id);
+          });
+          setLiveGodMap(next);
+          callClient.liveGodMap = { ...next };
+        })
+        .catch(() => {});
+    };
+    refreshLiveStatus();
+    const id = setInterval(refreshLiveStatus, 30000);
     return () => clearInterval(id);
   }, [dashboard?.god?.god_id]);
 
@@ -284,6 +383,30 @@ export default function App() {
     setActiveTab("HEAVENLY");
   };
 
+  const handleDeleteAccount = async () => {
+    if (!window.confirm("This permanently deletes your account, posts, whispers, DP, stories, and sessions. Continue?")) return;
+    if (!window.confirm("Final confirmation: permanently delete all GOD'S TALES account data?")) return;
+    try {
+      await api.deleteAccount();
+      removeSavedAccount(activeGod.god_id);
+      callClient.disconnect();
+      setToken(null);
+      setDashboard(null);
+      setNotifications([]);
+      setBookmarks([]);
+      notify("Your account and associated personal data were deleted.");
+    } catch (err) {
+      notify(err.message || "Account deletion failed.");
+    }
+  };
+
+  const liveContextValue = useMemo(() => ({
+    liveGodMap,
+    isGodLive: (gid) => Boolean(gid && liveGodMap[String(gid)]),
+    getLiveStreamId: (gid) => (gid ? liveGodMap[String(gid)] || null : null),
+    onWatchLive: handleWatchLive
+  }), [liveGodMap]);
+
   if (sandboxMode) {
     return <DemoSandbox onExitSandbox={() => setSandboxMode(false)} />;
   }
@@ -311,9 +434,33 @@ export default function App() {
 
   const activeGod = dashboard.god;
   const followCostDp = dashboard.policies?.["OD-03_ANGEL_FOLLOW_COST"]?.dp_cost ?? 50;
+  const isAlternateMode = activeTab === "HEAVENLY" && (appMode === "GRAM" || appMode === "PANTHEON");
+  const topBarVariant = activeTab === "DOMAIN"
+    ? "DOMAIN"
+    : (activeTab === "HEAVENLY" && appMode === "CLASSIC")
+      ? "CLASSIC_FEED"
+      : "DEFAULT";
+  const myAvatarSrc = resolveMediaUrl(activeGod?.avatar_url);
+  const topUtilityBar = (
+    <TopUtilityBar
+      god={activeGod}
+      notifications={notifications}
+      variant={topBarVariant}
+      onRefreshNotifications={refreshAll}
+      onOpenGod={(godId) => setProfileModalGodId(godId)}
+      onOpenWorld={(worldId) => navigateTo("WORLDS", { worldId })}
+      onNavigate={navigateTo}
+      onGoLive={handleGoLive}
+      onOpenAccountSwitcher={() => setShowAccountSwitcher(true)}
+      notify={notify}
+      onLogout={handleLogout}
+    />
+  );
 
   return (
-    <div className="app-shell">
+    <LiveStatusContext.Provider value={liveContextValue}>
+    <div className="app-shell" style={isAlternateMode ? { display: "block" } : undefined}>
+      {!isAlternateMode && (
       <aside className="sidebar">
         <div>
           <h2 className="brand-title">GOD'S TALES</h2>
@@ -324,7 +471,7 @@ export default function App() {
 
         <hr style={{ borderColor: "var(--border-subtle)", width: "100%" }} />
 
-        <button className={`nav-btn ${activeTab === "DOMAIN" ? "active" : ""}`} onClick={() => setActiveTab("DOMAIN")}>
+        <button className={`nav-btn ${activeTab === "DOMAIN" ? "active" : ""}`} onClick={() => setActiveTab("DOMAIN")} onContextMenu={(e) => { e.preventDefault(); setShowAccountSwitcher(true); }} title="Right-click to switch accounts">
           <Crown size={18} /> Domain (Home)
         </button>
         <button className={`nav-btn ${activeTab === "HEAVENLY" ? "active" : ""}`} onClick={() => setActiveTab("HEAVENLY")}>
@@ -359,24 +506,27 @@ export default function App() {
         </div>
 
         <div style={{ marginTop: "auto" }}>
+          <button className="nav-btn" onClick={handleDeleteAccount} style={{ color: "#ff6b6b" }}>
+            <Shield size={18} /> Delete My Account
+          </button>
           <button className="nav-btn" onClick={handleLogout}>
             <LogOut size={18} /> Leave Domain
           </button>
         </div>
       </aside>
+      )}
 
-      <main className="main-area">
-        <TopUtilityBar
-          god={activeGod}
-          notifications={notifications}
-          onRefreshNotifications={refreshAll}
-          onOpenGod={(godId) => setProfileModalGodId(godId)}
-          onOpenWorld={(worldId) => navigateTo("WORLDS", { worldId })}
-          onNavigate={navigateTo}
-          onGoLive={handleGoLive}
-          notify={notify}
-          onLogout={handleLogout}
-        />
+      <main className="main-area" style={isAlternateMode ? { padding: "0.5rem 0.5rem 4.5rem", maxWidth: "100%" } : undefined}>
+        {isAlternateMode ? (
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem", padding: "0.25rem 0.5rem 0.6rem", flexWrap: "wrap" }}>
+            <strong style={{ fontSize: "0.95rem", color: "var(--gold)", letterSpacing: "0.04em" }}>
+              {appMode === "GRAM" ? "GOD'S TALES • GRAM" : "GOD'S TALES • PANTHEON"}
+            </strong>
+            <ModeSwitcher appMode={appMode} onChangeMode={changeAppMode} compact />
+          </div>
+        ) : (
+          topBarVariant === "CLASSIC_FEED" ? null : topUtilityBar
+        )}
 
         {activeTab === "DOMAIN" && (
           <DomainView
@@ -431,6 +581,7 @@ export default function App() {
             savedBookmarkKeys={savedBookmarkKeys}
             subModeRequest={heavenlySubModeReq}
             followCostDp={followCostDp}
+            feedTopBar={topUtilityBar}
             onOpenGod={(gId) => setProfileModalGodId(gId)}
             onOpenWorld={(wId) => navigateTo("WORLDS", { worldId: wId })}
             onOpenGames={() => navigateTo("GAMES")}
@@ -564,6 +715,7 @@ export default function App() {
         </div>
       )}
 
+      {!isAlternateMode && (
       <nav className="mobile-bottom-nav" aria-label="Mobile navigation">
         <button className={`mobile-nav-item ${activeTab === "HEAVENLY" ? "active" : ""}`} onClick={() => setActiveTab("HEAVENLY")}>
           <Compass size={18} /> Feed
@@ -577,10 +729,79 @@ export default function App() {
         <button className={`mobile-nav-item ${activeTab === "SOCIAL" ? "active" : ""}`} onClick={() => setActiveTab("SOCIAL")}>
           <Users size={18} /> Social
         </button>
-        <button className={`mobile-nav-item ${activeTab === "DOMAIN" ? "active" : ""}`} onClick={() => setActiveTab("DOMAIN")}>
-          <Crown size={18} /> Domain
+        <button
+          className={`mobile-nav-item ${activeTab === "DOMAIN" ? "active" : ""}`}
+          onClick={() => setActiveTab("DOMAIN")}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setShowAccountSwitcher(true);
+          }}
+          title="Tap for Domain, right-click/hold to switch accounts"
+        >
+          <span
+            className="avatar-orb"
+            style={{
+              width: 24,
+              height: 24,
+              fontSize: "0.62rem",
+              border: activeTab === "DOMAIN" ? "2px solid var(--gold)" : "1.5px solid var(--border-subtle)"
+            }}
+          >
+            {myAvatarSrc ? <img src={myAvatarSrc} alt="Domain" className="avatar-img" /> : getInitials(activeGod.godname)}
+          </span>
+          Domain
         </button>
       </nav>
+      )}
+
+      {showAccountSwitcher && (
+        <div className="modal-backdrop" onClick={() => setShowAccountSwitcher(false)} style={{ zIndex: 3400 }}>
+          <div className="card modal-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 420 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.75rem" }}>
+              <strong>Switch Account</strong>
+              <button className="btn btn-pill" onClick={() => setShowAccountSwitcher(false)}>Close</button>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", padding: "0.5rem 0.65rem", borderRadius: 10, background: "var(--bg-elevated)", marginBottom: "0.75rem" }}>
+              <div className="avatar-orb" style={{ width: 36, height: 36 }}>
+                {myAvatarSrc ? <img src={myAvatarSrc} alt={activeGod.godname} className="avatar-img" /> : getInitials(activeGod.godname)}
+              </div>
+              <div>
+                <strong>{activeGod.godname}</strong>
+                <div style={{ fontSize: "0.74rem", color: "#22c55e" }}>Active Session • {activeGod.domain_name || "Domain"}</div>
+              </div>
+            </div>
+            <SavedAccountsPanel
+              accounts={getSavedAccounts()}
+              onSelect={(acc) => {
+                setShowAccountSwitcher(false);
+                if (acc?.god_id === activeGod.god_id) return;
+                handleLogout();
+                notify(`Sign in to switch to ${acc.godname}.`);
+              }}
+              onRemove={(id) => {
+                removeSavedAccount(id);
+                setShowAccountSwitcher(false);
+                notify("Removed saved account.");
+              }}
+              onAddAnother={() => {
+                setShowAccountSwitcher(false);
+                handleLogout();
+              }}
+            />
+            <button
+              type="button"
+              className="btn btn-primary"
+              style={{ width: "100%", marginTop: "0.75rem" }}
+              onClick={() => {
+                setShowAccountSwitcher(false);
+                handleLogout();
+              }}
+            >
+              Add / Sign In to Another Account
+            </button>
+          </div>
+        </div>
+      )}
 
       <YouTubeMusicPlayer notify={notify} />
       {liveSession && (
@@ -603,6 +824,19 @@ export default function App() {
         />
       )}
       {toast && <div className="toast">{toast}</div>}
+      {!cookieConsent && (
+        <div role="dialog" aria-label="Cookie and storage consent" style={{ position: "fixed", left: "1rem", right: "1rem", bottom: "5.5rem", zIndex: 3600, margin: "0 auto", maxWidth: 620, background: "#111827", border: "1px solid rgba(250,206,21,0.45)", borderRadius: 14, padding: "0.75rem", boxShadow: "0 12px 32px rgba(0,0,0,0.55)" }}>
+          <div style={{ fontSize: "0.82rem", marginBottom: "0.6rem" }}>
+            We use essential session/storage cookies for login and security. Optional analytics or advertising is not enabled.
+            <a href="/legal/cookies.html" target="_blank" rel="noopener noreferrer" style={{ color: "var(--cyan)", marginLeft: 6 }}>Read Cookie Policy</a>
+          </div>
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.5rem" }}>
+            <button className="btn btn-ghost" type="button" onClick={() => { localStorage.setItem("gods_tales_cookie_consent", "declined"); setCookieConsent(true); }}>Essential Only</button>
+            <button className="btn btn-primary" type="button" onClick={() => { localStorage.setItem("gods_tales_cookie_consent", "accepted"); setCookieConsent(true); }}>Accept Essential Storage</button>
+          </div>
+        </div>
+      )}
     </div>
+    </LiveStatusContext.Provider>
   );
 }

@@ -1654,17 +1654,28 @@ private fun WhispersMessengerTab(
     var pmBody by remember { mutableStateOf("") }
     val onlineIds = com.godstales.app.webrtc.WhisperCallManager.onlineGodIds.value
     val whisperEventTick = com.godstales.app.webrtc.WhisperCallManager.onWhisperEvent.value
+    val callHistoryEventTick = com.godstales.app.webrtc.WhisperCallManager.onCallHistoryEvent.value
+    var callHistory by remember(activePeerId) { mutableStateOf<List<org.json.JSONObject>>(emptyList()) }
 
-    // Instant refresh on real-time WS Whisper pushes + light fallback poll
+    // Instant refresh on real-time WS Whisper pushes + call history updates + light fallback poll
+    LaunchedEffect(activePeerId, callHistoryEventTick) {
+        if (activePeerId.isNotBlank()) {
+            callHistory = ApiClient.getCallHistory(activePeerId)
+        } else {
+            callHistory = emptyList()
+        }
+    }
     LaunchedEffect(whisperEventTick) {
         if (whisperEventTick > 0L) {
             runCatching { repo.refreshFypLive() }
+            if (activePeerId.isNotBlank()) callHistory = ApiClient.getCallHistory(activePeerId)
         }
     }
     LaunchedEffect(Unit) {
         while (true) {
             delay(15000)
             runCatching { repo.refreshFypLive() }
+            if (activePeerId.isNotBlank()) callHistory = ApiClient.getCallHistory(activePeerId)
         }
     }
 
@@ -1825,15 +1836,130 @@ private fun WhispersMessengerTab(
             }
         }
 
+        val timeline = remember(thread, callHistory) {
+            val msgs = thread.map { pm -> Triple(pm.createdAt, "MSG_${pm.pmId}", pm as Any) }
+            val calls = callHistory.map { ch ->
+                val ts = ch.optString("ended_at").takeIf { it.isNotBlank() && it != "null" }
+                    ?: ch.optString("started_at")
+                Triple(ts, "CALL_${ch.optString("call_id")}", ch as Any)
+            }
+            (msgs + calls).sortedBy { it.first }
+        }
+
         LazyColumn(
             state = listState,
             modifier = Modifier.weight(1f).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            if (thread.isEmpty()) {
+            if (timeline.isEmpty()) {
                 item { Text("No whispers yet. Start the conversation below.", color = TuxColors.TextTertiary) }
             } else {
-                items(thread, key = { it.pmId }) { pm ->
+                items(timeline, key = { it.second }) { entry ->
+                    val obj = entry.third
+                    if (obj is org.json.JSONObject) {
+                        val callId = obj.optString("call_id")
+                        val callerId = obj.optString("caller_god_id")
+                        val callerName = obj.optString("caller_godname", "Caller")
+                        val callerAvatar = obj.optString("caller_avatar_url")
+                        val recipientId = obj.optString("recipient_god_id")
+                        val recipientName = obj.optString("recipient_godname", "User")
+                        val recipientAvatar = obj.optString("recipient_avatar_url")
+                        val callType = obj.optString("call_type", "VIDEO").uppercase()
+                        val isAudio = callType == "AUDIO"
+                        val status = obj.optString("status", "ENDED").uppercase()
+                        val durationSec = obj.optInt("duration_sec", 0)
+                        val startedAt = obj.optString("started_at").take(16).replace("T", " ")
+                        val peerActive = obj.optBoolean("peer_active", true)
+                        val isCallerMe = callerId == me.id
+                        val targetId = if (isCallerMe) recipientId else callerId
+                        val targetName = if (isCallerMe) recipientName else callerName
+                        val targetAvatar = if (isCallerMe) recipientAvatar else callerAvatar
+                        val outcomeLabel = when (status) {
+                            "MISSED" -> "Missed ${if (isAudio) "voice" else "video"} call"
+                            "DECLINED" -> "Call declined"
+                            "BUSY" -> "User was busy"
+                            "FAILED" -> "Call failed"
+                            else -> "${if (isAudio) "Voice" else "Video"} call ended"
+                        }
+                        val accent = if (status == "MISSED" || status == "DECLINED") Color(0xFFFB7185) else TuxColors.AccentCyan
+                        val durLabel = if (durationSec > 0) " • ${durationSec / 60}:${"%02d".format(durationSec % 60)}" else ""
+
+                        Surface(
+                            color = Color(0xFF131A2B),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (status == "MISSED") Color(0xFFFB7185).copy(alpha = 0.55f) else TuxColors.BorderSubtle
+                            ),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Icon(
+                                            if (isAudio) Icons.Default.Call else Icons.Default.Videocam,
+                                            contentDescription = null,
+                                            tint = accent,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(outcomeLabel, color = accent, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    }
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        (if (isCallerMe) "You called $targetName" else "$targetName called you") + durLabel + " • $startedAt",
+                                        color = TuxColors.TextSecondary,
+                                        fontSize = 11.sp
+                                    )
+                                    if (!peerActive) {
+                                        Text("Unavailable or blocked", color = Color(0xFFFB7185), fontSize = 10.sp)
+                                    }
+                                }
+                                if (peerActive && targetId.isNotBlank() && status in setOf("MISSED", "DECLINED", "ENDED", "BUSY", "FAILED")) {
+                                    Button(
+                                        onClick = {
+                                            if (com.godstales.app.webrtc.WhisperCallManager.activeCall.value != null) {
+                                                onNotify("Another call is already active.")
+                                                return@Button
+                                            }
+                                            scope.launch {
+                                                runCatching {
+                                                    val res = ApiClient.createCall(targetId, callType)
+                                                    val c = res.getJSONObject("call")
+                                                    com.godstales.app.webrtc.WhisperCallManager.startOutgoingCall(
+                                                        com.godstales.app.webrtc.ActiveCallSession(
+                                                            callId = c.getString("call_id"),
+                                                            callerGodId = me.id,
+                                                            callerGodname = me.godname,
+                                                            callerAvatarUrl = me.avatarUrl,
+                                                            recipientGodId = targetId,
+                                                            recipientGodname = targetName,
+                                                            recipientAvatarUrl = targetAvatar,
+                                                            callType = callType,
+                                                            isOutgoing = true,
+                                                            initialStatus = if (res.optBoolean("busy")) "BUSY" else "OUTGOING"
+                                                        )
+                                                    )
+                                                }.onFailure { onNotify(it.message ?: "Unable to call back") }
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(999.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = TuxColors.AccentGold),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                        modifier = Modifier.height(32.dp)
+                                    ) {
+                                        Text("Call Back", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                        return@items
+                    }
+
+                    val pm = obj as com.godstales.app.model.PrivateMessageItem
                     val isMe = pm.senderGodId == me.id
                     var showPmMenu by remember { mutableStateOf(false) }
 

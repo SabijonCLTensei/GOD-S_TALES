@@ -66,7 +66,10 @@ describe("GOD'S TALES V8 — Whisper Calls, Live Stale Cleanup, Cookie Auth, Wor
       godname: "Spectator V8",
       weakness: "secret1234",
       domain_name: "Watchtower",
-      concept_id: conceptId
+      concept_id: conceptId,
+      age_confirmed: true,
+      privacy_consent: true,
+      terms_consent: true
     });
     assert.equal(cRes.status, 201);
     godCToken = cRes.body.token;

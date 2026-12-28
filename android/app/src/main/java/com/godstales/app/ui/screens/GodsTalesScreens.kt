@@ -1,5 +1,7 @@
 package com.godstales.app.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -25,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,6 +69,9 @@ fun LoginOrRegisterScreen(repo: UniverseRepository) {
     var weakness by remember { mutableStateOf("") }
     var domainName by remember { mutableStateOf("") }
     var selectedConcept by remember { mutableStateOf("Time") }
+    var ageConfirmed by remember { mutableStateOf(false) }
+    var privacyConsent by remember { mutableStateOf(false) }
+    var termsConsent by remember { mutableStateOf(false) }
     var showServerDialog by remember { mutableStateOf(false) }
     var serverNotice by remember { mutableStateOf<String?>(null) }
     var savedAccounts by remember { mutableStateOf(SecureAuthStore.getSavedAccounts()) }
@@ -176,6 +182,18 @@ fun LoginOrRegisterScreen(repo: UniverseRepository) {
                     if (isRegister) {
                         OutlinedTextField(value = domainName, onValueChange = { domainName = it }, label = { Text("Domain Name") }, colors = tuxTextFieldColors(), modifier = Modifier.fillMaxWidth(), singleLine = true)
                         OutlinedTextField(value = selectedConcept, onValueChange = { selectedConcept = it }, label = { Text("Primary Concept (Time, Fire, Water...)") }, colors = tuxTextFieldColors(), modifier = Modifier.fillMaxWidth(), singleLine = true)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = ageConfirmed, onCheckedChange = { ageConfirmed = it })
+                            Text("I am 18+ or have parent/guardian consent.", color = TuxColors.TextSecondary, fontSize = 12.sp)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = privacyConsent, onCheckedChange = { privacyConsent = it })
+                            Text("I agree to the Privacy Policy.", color = TuxColors.TextSecondary, fontSize = 12.sp)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = termsConsent, onCheckedChange = { termsConsent = it })
+                            Text("I agree to the Terms of Service.", color = TuxColors.TextSecondary, fontSize = 12.sp)
+                        }
                     }
 
                     repo.errorMessage.value?.let { err ->
@@ -186,7 +204,7 @@ fun LoginOrRegisterScreen(repo: UniverseRepository) {
                     Button(
                         onClick = {
                             scope.launch {
-                                if (isRegister) repo.registerLive(email, godname, weakness, domainName, selectedConcept)
+                                if (isRegister) repo.registerLive(email, godname, weakness, domainName, selectedConcept, ageConfirmed, privacyConsent, termsConsent)
                                 else repo.loginLive(godname, weakness)
                             }
                         },
@@ -248,7 +266,11 @@ fun LoginOrRegisterScreen(repo: UniverseRepository) {
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun UniverseHomeScaffold(repo: UniverseRepository) {
+fun UniverseHomeScaffold(
+    repo: UniverseRepository,
+    externalIntent: Intent? = null,
+    onExternalIntentHandled: () -> Unit = {}
+) {
     val scope = rememberCoroutineScope()
     // 0: Heavenly, 1: Worlds, 2: Arcade, 3: Social, 4: Domain, 5: DP Ledger, 6: Admin, 7: Settings, 8: Activity History
     var tabIndex by remember { mutableIntStateOf(0) }
@@ -262,6 +284,68 @@ fun UniverseHomeScaffold(repo: UniverseRepository) {
     var deepLinkGameId by remember { mutableStateOf<String?>(null) }
     var deepLinkPostId by remember { mutableStateOf<String?>(null) }
     var activeLiveSession by remember { mutableStateOf<Map<String, Any>?>(null) }
+
+    LaunchedEffect(externalIntent) {
+        val routeIntent = externalIntent ?: return@LaunchedEffect
+        val data = routeIntent.data
+        val targetTab = routeIntent.getStringExtra("targetTab")
+            .orEmpty()
+            .ifBlank {
+                data?.getQueryParameter("tab")
+                    .orEmpty()
+                    .ifBlank { data?.host.orEmpty().ifBlank { data?.pathSegments?.firstOrNull().orEmpty() } }
+            }
+            .uppercase()
+        val targetId = routeIntent.getStringExtra("targetId")
+            .orEmpty()
+            .ifBlank {
+                data?.getQueryParameter("targetId")
+                    .orEmpty()
+                    .ifBlank { data?.getQueryParameter("id").orEmpty().ifBlank { data?.pathSegments?.lastOrNull().orEmpty() } }
+            }
+
+        showNotifications = false
+        showSearch = false
+        showOverflow = false
+        when (targetTab) {
+            "WHISPERS" -> {
+                repo.appMode.value = "CLASSIC"
+                heavenlySubMode = "WHISPERS"
+                tabIndex = 0
+            }
+            "SHORTS" -> {
+                repo.appMode.value = "CLASSIC"
+                heavenlySubMode = "SHORTS"
+                tabIndex = 0
+            }
+            "GAMES", "GAME", "ARCADE" -> {
+                deepLinkGameId = targetId.takeIf(String::isNotBlank)
+                tabIndex = 2
+            }
+            "SOCIAL" -> tabIndex = 3
+            "DP", "DIVINE_POWER" -> tabIndex = 5
+            "ADMIN" -> tabIndex = if (repo.currentGod.value?.isAdmin == true) 6 else 0
+            "WORLDS", "WORLD" -> {
+                tabIndex = 1
+                if (targetId.isNotBlank()) scope.launch { repo.loadWorldLive(targetId) }
+            }
+            "GOD", "PROFILE" -> if (targetId.isNotBlank()) profileGodId = targetId
+            "POST", "HEAVENLY_POST" -> {
+                repo.appMode.value = "CLASSIC"
+                tabIndex = 0
+                deepLinkPostId = targetId.takeIf(String::isNotBlank)
+            }
+            "LIVE", "LIVE_STREAM" -> if (targetId.isNotBlank()) {
+                activeLiveSession = mapOf("stream_id" to targetId, "mode" to "VIEWER")
+            }
+            else -> {
+                repo.appMode.value = "CLASSIC"
+                heavenlySubMode = "FEED"
+                tabIndex = 0
+            }
+        }
+        onExternalIntentHandled()
+    }
 
     // Full-screen edge-to-edge Live Room (checked before me ?: return so it never drops/crashes)
     if (activeLiveSession != null) {
@@ -1195,18 +1279,20 @@ fun DivinePowerTab(repo: UniverseRepository, onBack: () -> Unit, onNotify: (Stri
                         Triple("DP_100K", "100,000 DP", "₱800 PHP (20% Bonus)")
                     )
                     dpPackages.forEach { (pkgId, title, price) ->
+                        val purchaseContext = LocalContext.current
                         OutlinedButton(
                             onClick = {
                                 scope.launch {
                                     runCatching {
                                         val res = ApiClient.service.initiateDpPurchase(mapOf("package_id" to pkgId))
-                                        val order = res["order"] as? Map<*, *>
-                                        val orderId = order?.get("order_id")?.toString() ?: ""
-                                        // Auto-verify test webhook for seamless demo purchasing
-                                        if (orderId.isNotBlank()) {
-                                            ApiClient.service.verifyDpPurchaseWebhook(mapOf("order_id" to orderId, "status" to "COMPLETED"))
-                                            repo.refreshAllLive()
-                                            onNotify("Purchase completed! $title credited to your balance.")
+                                        val checkoutUrl = res["checkout_url"]?.toString()?.takeIf { it.isNotBlank() }
+                                        if (checkoutUrl != null) {
+                                            purchaseContext.startActivity(
+                                                Intent(Intent.ACTION_VIEW, Uri.parse(checkoutUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            )
+                                            onNotify("Payment checkout opened. DP will be credited only after verified payment confirmation.")
+                                        } else {
+                                            onNotify(res["message"]?.toString() ?: "Purchase order created and awaiting verified payment.")
                                         }
                                     }.onFailure { onNotify(it.message ?: "Failed to initiate purchase") }
                                 }
@@ -1680,6 +1766,7 @@ fun AdvancedSettingsTab(
 ) {
     val scope = rememberCoroutineScope()
     var showUpdateDialog by remember { mutableStateOf(false) }
+    var showDeleteDialog by remember { mutableStateOf(false) }
     var latestVersionTag by remember { mutableStateOf("v2.1.0") }
 
     val fontScale = repo.fontScale.value
@@ -1728,6 +1815,15 @@ fun AdvancedSettingsTab(
                     ) {
                         Text("Privacy Settings", fontSize = 12.sp)
                     }
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { showDeleteDialog = true },
+                    shape = RoundedCornerShape(TuxRadius.pill),
+                    border = BorderStroke(1.dp, TuxColors.WarningCoral),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Delete My Account and Personal Data", color = TuxColors.WarningCoral)
                 }
             }
         }
@@ -1850,6 +1946,28 @@ fun AdvancedSettingsTab(
         }
     }
 
+    if (showDeleteDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteDialog = false },
+            containerColor = TuxColors.ElevatedCard,
+            title = { Text("Delete account?", color = TuxColors.WarningCoral) },
+            text = { Text("This permanently deletes your account, posts, whispers, DP history, stories, and sessions. This cannot be undone.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteDialog = false
+                        scope.launch {
+                            onNotify(repo.deleteAccount())
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = TuxColors.WarningCoral, contentColor = Color.White),
+                    shape = RoundedCornerShape(TuxRadius.pill)
+                ) { Text("Delete Permanently") }
+            },
+            dismissButton = { TextButton(onClick = { showDeleteDialog = false }) { Text("Cancel") } }
+        )
+    }
+
     if (showUpdateDialog) {
         AlertDialog(
             onDismissRequest = { showUpdateDialog = false },
@@ -1917,7 +2035,7 @@ fun DeveloperServerCard(
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
             AssistChip(
-                onClick = { draftUrl = ApiClient.DEFAULT_API_ORIGIN; statusText = null },
+                onClick = { draftUrl = ApiClient.LAN_API_ORIGIN; statusText = null },
                 label = { Text("LAN Default", fontSize = 11.sp) }
             )
             AssistChip(

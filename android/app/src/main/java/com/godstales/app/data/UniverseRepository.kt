@@ -6,6 +6,7 @@ import com.godstales.app.model.*
 import com.godstales.app.network.ApiClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -15,6 +16,19 @@ class UniverseRepository {
         if (!ApiClient.authToken.isNullOrBlank()) {
             CoroutineScope(Dispatchers.IO).launch {
                 runCatching { refreshAllLive() }
+            }
+            CoroutineScope(Dispatchers.IO).launch {
+                while (true) {
+                    delay(30_000)
+                    if (ApiClient.authToken.isNullOrBlank()) continue
+                    runCatching {
+                        val res = ApiClient.service.getActiveLiveStreams()
+                        @Suppress("UNCHECKED_CAST")
+                        val list = res["streams"] as? List<Map<String, Any>> ?: emptyList()
+                        activeLiveStreams.clear()
+                        activeLiveStreams.addAll(list)
+                    }
+                }
             }
         }
     }
@@ -125,7 +139,7 @@ class UniverseRepository {
         }
     }
 
-    suspend fun registerLive(email: String, godname: String, weakness: String, domainName: String, conceptName: String): Boolean {
+    suspend fun registerLive(email: String, godname: String, weakness: String, domainName: String, conceptName: String, ageConfirmed: Boolean = false, privacyConsent: Boolean = false, termsConsent: Boolean = false): Boolean {
         isLoading.value = true
         errorMessage.value = null
         return try {
@@ -136,7 +150,10 @@ class UniverseRepository {
                     "weakness" to weakness,
                     "domain_name" to domainName.trim(),
                     "concept_name" to conceptName.trim(),
-                    "platform" to "ANDROID"
+                    "platform" to "ANDROID",
+                    "age_confirmed" to ageConfirmed,
+                    "privacy_consent" to privacyConsent,
+                    "terms_consent" to termsConsent
                 )
             )
             ApiClient.saveAuthToken(res.token)
@@ -897,6 +914,24 @@ class UniverseRepository {
             "Message delivered."
         } catch (e: Exception) {
             e.message ?: "Failed to send message"
+        }
+    }
+
+    suspend fun deleteAccount(): String {
+        val godId = currentGod.value?.id
+        return try {
+            val res = ApiClient.service.deleteAccount(mapOf("confirmation" to "DELETE MY ACCOUNT"))
+            if (!godId.isNullOrBlank()) SecureAuthStore.removeAccount(godId)
+            ApiClient.saveAuthToken(null)
+            currentGod.value = null
+            messages.clear()
+            notifications.clear()
+            ownedConcepts.clear()
+            myWorlds.clear()
+            myAvatars.clear()
+            res["message"]?.toString() ?: "Account deleted."
+        } catch (e: Exception) {
+            e.message ?: "Account deletion failed."
         }
     }
 

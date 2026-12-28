@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Radio, Users, Heart, Gift, Send, X, Video, VideoOff, Mic, MicOff, Minimize2, Volume2, VolumeX, MoreHorizontal } from "lucide-react";
+import { Radio, Users, Heart, Gift, Send, X, Video, VideoOff, Mic, MicOff, Minimize2, Volume2, VolumeX, MoreHorizontal, SwitchCamera } from "lucide-react";
 import { api, getApiOrigin } from "../api";
 
 const RTC_CONFIG = {
@@ -110,6 +110,9 @@ export default function LiveStreamModal({
   const [cameraError, setCameraError] = useState(null);
   const [showDetails, setShowDetails] = useState(false);
   const [fitCover, setFitCover] = useState(false);
+  const [cameraMirror, setCameraMirror] = useState(true);
+  const [availableCameras, setAvailableCameras] = useState(0);
+  const [switchingCamera, setSwitchingCamera] = useState(false);
   const codecModeRef = useRef(codecMode);
 
   useEffect(() => {
@@ -765,12 +768,14 @@ export default function LiveStreamModal({
   };
 
   const switchCameraTrack = async () => {
-    if (!isHost) return;
+    if (!isHost || switchingCamera) return;
+    setSwitchingCamera(true);
     try {
       const devices = await navigator.mediaDevices.enumerateDevices();
       const videoInputs = devices.filter((d) => d.kind === "videoinput");
+      setAvailableCameras(videoInputs.length);
       if (videoInputs.length < 2) {
-        notify("Only 1 video input device detected.");
+        notify("Only 1 camera device detected on this browser.");
         return;
       }
       const currentTrack = localStreamRef.current?.getVideoTracks()[0];
@@ -786,7 +791,12 @@ export default function LiveStreamModal({
       const newVideoTrack = newStream.getVideoTracks()[0];
       if (!newVideoTrack) return;
 
+      const facing = newVideoTrack.getSettings()?.facingMode;
+      const shouldMirror = facing === "user" || (!facing && /front|user/i.test(nextDevice.label || ""));
+      setCameraMirror(shouldMirror);
+
       if (localStreamRef.current) {
+        newVideoTrack.enabled = camActive;
         const oldTrack = localStreamRef.current.getVideoTracks()[0];
         if (oldTrack) {
           localStreamRef.current.removeTrack(oldTrack);
@@ -797,19 +807,22 @@ export default function LiveStreamModal({
 
       if (videoRef.current) {
         videoRef.current.srcObject = localStreamRef.current;
+        videoRef.current.play().catch(() => {});
       }
 
-      peersRef.current.forEach((pc) => {
+      for (const pc of peersRef.current.values()) {
         const sender = pc.getSenders().find((s) => s.track && s.track.kind === "video");
         if (sender) {
-          sender.replaceTrack(newVideoTrack);
+          await sender.replaceTrack(newVideoTrack);
         }
-      });
+      }
 
-      notify(`Switched camera to ${nextDevice.label || `Device ${nextIdx + 1}`}`);
+      notify(`Switched camera to ${nextDevice.label || `Camera ${nextIdx + 1}`}`);
     } catch (err) {
       console.error("switchCameraTrack failed:", err);
-      notify("Could not switch camera track.");
+      notify(`Could not switch camera: ${err?.message || "Device unavailable"}`);
+    } finally {
+      setSwitchingCamera(false);
     }
   };
 
@@ -893,7 +906,7 @@ export default function LiveStreamModal({
   if (isPiP) {
     return (
       <div style={{ position: "fixed", bottom: "5rem", right: "1.25rem", width: 220, height: 320, background: "#000", borderRadius: 16, border: "2px solid var(--crimson)", zIndex: 2500, overflow: "hidden", boxShadow: "0 12px 30px rgba(0,0,0,0.7)" }}>
-        <video ref={videoRef} autoPlay playsInline muted={isHost || viewerMuted} style={{ width: "100%", height: "100%", objectFit: "cover", transform: isHost ? "scaleX(-1)" : "none" }} />
+        <video ref={videoRef} autoPlay playsInline muted={isHost || viewerMuted} style={{ width: "100%", height: "100%", objectFit: fitCover ? "cover" : "contain", background: "#000", transform: isHost && cameraMirror ? "scaleX(-1)" : "none" }} />
         <div style={{ position: "absolute", top: 8, right: 8, display: "flex", gap: 4 }}>
           <button className="btn btn-primary btn-pill" onClick={() => setIsPiP(false)} style={{ padding: "0.2rem 0.5rem", fontSize: "0.7rem" }}>Expand</button>
           <button className="btn btn-ghost" onClick={handleClose} style={{ color: "#fff", padding: "0.2rem" }}><X size={16} /></button>
@@ -929,24 +942,23 @@ export default function LiveStreamModal({
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
+          <button
+            className="btn btn-ghost"
+            onClick={() => setFitCover((f) => !f)}
+            title="Toggle video fit (default FIT shows full frame)"
+            style={{ background: "rgba(0,0,0,0.6)", border: "1px solid rgba(255,255,255,0.25)", color: "#fff", fontSize: "0.64rem", fontWeight: 700, padding: "0.22rem 0.5rem", borderRadius: "999px" }}
+          >
+            {fitCover ? "FILL" : "FIT"}
+          </button>
           {showDetails && (
-            <>
-              <button
-                className="btn btn-ghost"
-                onClick={() => setFitCover((f) => !f)}
-                style={{ background: "rgba(0,0,0,0.6)", border: "1px solid rgba(255,255,255,0.25)", color: "#fff", fontSize: "0.64rem", fontWeight: 700, padding: "0.22rem 0.5rem", borderRadius: "999px" }}
-              >
-                {fitCover ? "FILL" : "FIT"}
-              </button>
-              <button
-                className="btn btn-ghost"
-                onClick={cycleCodec}
-                title="Switch video codec preference (VP8 / H264 / Auto)"
-                style={{ background: "rgba(0,0,0,0.6)", border: "1px solid rgba(32,213,236,0.45)", color: "#20d5ec", fontSize: "0.64rem", fontWeight: 700, padding: "0.22rem 0.5rem", borderRadius: "999px" }}
-              >
-                {codecMode.toUpperCase()}
-              </button>
-            </>
+            <button
+              className="btn btn-ghost"
+              onClick={cycleCodec}
+              title="Switch video codec preference (VP8 / H264 / Auto)"
+              style={{ background: "rgba(0,0,0,0.6)", border: "1px solid rgba(32,213,236,0.45)", color: "#20d5ec", fontSize: "0.64rem", fontWeight: 700, padding: "0.22rem 0.5rem", borderRadius: "999px" }}
+            >
+              {codecMode.toUpperCase()}
+            </button>
           )}
           {!isHost && hostGod?.god_id && hostGod.god_id !== currentGod?.god_id && !followed && (
             <button className="btn btn-primary btn-pill" onClick={handleFollowHost} style={{ padding: "0.28rem 0.7rem", fontSize: "0.75rem" }}>
@@ -987,7 +999,7 @@ export default function LiveStreamModal({
               setOverlayMsg("");
             }
           }}
-          style={{ position: "absolute", inset: 0, width: "100%", height: "100%", display: "block", objectFit: fitCover ? "cover" : "contain", transform: isHost ? "scaleX(-1)" : "none" }}
+          style={{ position: "absolute", inset: 0, width: "100%", height: "100%", display: "block", objectFit: fitCover ? "cover" : "contain", background: "#000", transform: isHost && cameraMirror ? "scaleX(-1)" : "none" }}
         />
 
         {!isHost && (!videoReady || videoPaused) && overlayMsg && (
@@ -1042,6 +1054,15 @@ export default function LiveStreamModal({
             <>
               <button className="btn btn-ghost" onClick={toggleCamera} style={{ background: "rgba(0,0,0,0.6)", borderRadius: "999px", width: 42, height: 42, display: "grid", placeItems: "center", color: camActive ? "#fff" : "#ff4c3a" }} title="Toggle Camera">
                 {camActive ? <Video size={18} /> : <VideoOff size={18} />}
+              </button>
+              <button
+                className="btn btn-ghost"
+                onClick={switchCameraTrack}
+                disabled={switchingCamera}
+                style={{ background: "rgba(0,0,0,0.6)", borderRadius: "999px", width: 42, height: 42, display: "grid", placeItems: "center", color: "#fff", opacity: switchingCamera ? 0.6 : 1 }}
+                title={availableCameras > 1 ? `Switch Camera (${availableCameras} available)` : "Switch Camera"}
+              >
+                <SwitchCamera size={18} />
               </button>
               <button className="btn btn-ghost" onClick={toggleMic} style={{ background: "rgba(0,0,0,0.6)", borderRadius: "999px", width: 42, height: 42, display: "grid", placeItems: "center", color: micActive ? "#fff" : "#ff4c3a" }} title="Toggle Microphone">
                 {micActive ? <Mic size={18} /> : <MicOff size={18} />}

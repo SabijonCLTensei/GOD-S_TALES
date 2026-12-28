@@ -3,16 +3,28 @@ import { api } from "../api";
 
 export default function DivinePowerView({ activeGod, onRefreshDashboard, notify }) {
   const [ledgerData, setLedgerData] = useState({ account: null, transactions: [], gift_policy: {} });
+  const [packages, setPackages] = useState([]);
+  const [providerConfigured, setProviderConfigured] = useState(false);
+  const [orders, setOrders] = useState([]);
   const [gods, setGods] = useState([]);
   const [recipientId, setRecipientId] = useState("");
   const [spendAmount, setSpendAmount] = useState(10);
   const [note, setNote] = useState("");
   const [sending, setSending] = useState(false);
+  const [purchasingPkg, setPurchasingPkg] = useState(null);
 
   const loadData = async () => {
     try {
-      const [led, lb] = await Promise.all([api.getDpLedger(), api.getLeaderboard("angels")]);
+      const [led, lb, pkgRes, ordRes] = await Promise.all([
+        api.getDpLedger(),
+        api.getLeaderboard("angels"),
+        api.getDpPackages().catch(() => ({ packages: [], provider_configured: false })),
+        api.getDpOrders().catch(() => ({ orders: [] }))
+      ]);
       setLedgerData(led);
+      setPackages(pkgRes.packages || []);
+      setProviderConfigured(Boolean(pkgRes.provider_configured));
+      setOrders(ordRes.orders || []);
       const others = (lb.leaderboard || []).filter((g) => g.god_id !== activeGod.god_id);
       setGods(others);
       if (!recipientId && others.length > 0) setRecipientId(others[0].god_id);
@@ -52,46 +64,71 @@ export default function DivinePowerView({ activeGod, onRefreshDashboard, notify 
     }
   };
 
-  const handlePurchaseDp = async (packageId, dpTitle) => {
+  const handlePurchaseDp = async (packageId) => {
+    if (purchasingPkg) return;
+    setPurchasingPkg(packageId);
     try {
       const res = await api.initiateDpPurchase({ package_id: packageId });
-      if (res.order?.order_id) {
-        await api.verifyDpPurchaseWebhook({ order_id: res.order.order_id, status: "COMPLETED" });
-        notify(`Purchased ${dpTitle}! Balance credited.`);
-        await Promise.all([loadData(), onRefreshDashboard()]);
+      if (res.checkout_url) {
+        notify("Redirecting to verified payment checkout…");
+        window.location.href = res.checkout_url;
+        return;
       }
+      // Never credit DP client-side without verified payment webhook!
+      notify(res.message || "Order created as PENDING awaiting verified payment confirmation.");
+      await loadData();
     } catch (err) {
       notify(err.message || "DP purchase failed.");
+    } finally {
+      setPurchasingPkg(null);
     }
   };
 
   return (
     <div>
-      {/* Buy DP Section (Part 14) */}
+      {/* Buy DP Section (Part 14 — Server-verified checkout only) */}
       <div className="card" style={{ marginBottom: "1rem", borderColor: "var(--gold)" }}>
-        <h3 style={{ marginTop: 0, color: "var(--gold)" }}>Buy Divine Power (DP) — PHP Packages</h3>
-        <p style={{ fontSize: "0.85rem", color: "var(--text-muted)" }}>
-          Official PHP pricing packages with instant server-verified ledger crediting.
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.5rem" }}>
+          <h3 style={{ margin: 0, color: "var(--gold)" }}>Buy Divine Power (DP) — PHP Packages</h3>
+          <span className={`badge ${providerConfigured ? "badge-emerald" : "badge-rose"}`}>
+            {providerConfigured ? "PayMongo Live Checkout" : "Provider Not Configured (PENDING Only)"}
+          </span>
+        </div>
+        <p style={{ fontSize: "0.84rem", color: "var(--text-muted)", marginTop: "0.35rem" }}>
+          DP is credited <strong>only</strong> after a signed server-side payment confirmation webhook. Orders stay <code>PENDING</code> until verified.
         </p>
         <div className="grid-3">
-          <div className="card" style={{ background: "var(--bg-elevated)", marginBottom: 0 }}>
-            <strong>10,000 DP</strong>
-            <div style={{ color: "var(--gold)", fontWeight: 800, fontSize: "1.2rem", margin: "0.25rem 0" }}>₱100 PHP</div>
-            <button className="btn btn-primary" onClick={() => handlePurchaseDp("DP_10K", "10,000 DP")}>Buy Package</button>
-          </div>
-          <div className="card" style={{ background: "var(--bg-elevated)", marginBottom: 0 }}>
-            <strong>50,000 DP</strong>
-            <div style={{ color: "var(--gold)", fontWeight: 800, fontSize: "1.2rem", margin: "0.25rem 0" }}>₱450 PHP</div>
-            <span style={{ fontSize: "0.75rem", color: "var(--emerald)" }}>10% Bonus</span>
-            <button className="btn btn-primary" onClick={() => handlePurchaseDp("DP_50K", "50,000 DP")} style={{ marginTop: "0.25rem" }}>Buy Package</button>
-          </div>
-          <div className="card" style={{ background: "var(--bg-elevated)", marginBottom: 0 }}>
-            <strong>100,000 DP</strong>
-            <div style={{ color: "var(--gold)", fontWeight: 800, fontSize: "1.2rem", margin: "0.25rem 0" }}>₱800 PHP</div>
-            <span style={{ fontSize: "0.75rem", color: "var(--emerald)" }}>20% Bonus</span>
-            <button className="btn btn-primary" onClick={() => handlePurchaseDp("DP_100K", "100,000 DP")} style={{ marginTop: "0.25rem" }}>Buy Package</button>
-          </div>
+          {packages.map((pkg) => (
+            <div key={pkg.package_id} className="card" style={{ background: "var(--bg-elevated)", marginBottom: 0 }}>
+              <strong>{pkg.title || `${Number(pkg.dp_amount).toLocaleString()} DP`}</strong>
+              <div style={{ color: "var(--gold)", fontWeight: 800, fontSize: "1.2rem", margin: "0.25rem 0" }}>
+                ₱{Number(pkg.php_amount).toFixed(2)} PHP
+              </div>
+              <div style={{ fontSize: "0.74rem", color: "var(--text-muted)", marginBottom: "0.5rem" }}>{pkg.description}</div>
+              <button
+                className="btn btn-primary"
+                disabled={purchasingPkg === pkg.package_id}
+                onClick={() => handlePurchaseDp(pkg.package_id)}
+              >
+                {purchasingPkg === pkg.package_id ? "Creating Order…" : "Buy Package"}
+              </button>
+            </div>
+          ))}
         </div>
+
+        {orders.length > 0 && (
+          <div style={{ marginTop: "1rem", borderTop: "1px solid var(--border-subtle)", paddingTop: "0.75rem" }}>
+            <strong style={{ fontSize: "0.84rem" }}>Purchase History ({orders.length})</strong>
+            <div style={{ maxHeight: 160, overflowY: "auto", marginTop: "0.35rem" }}>
+              {orders.map((ord) => (
+                <div key={ord.order_id} style={{ display: "flex", justifyContent: "space-between", fontSize: "0.8rem", padding: "0.35rem 0", borderBottom: "1px solid var(--border-subtle)" }}>
+                  <span>{Number(ord.dp_amount).toLocaleString()} DP • ₱{Number(ord.php_amount).toFixed(2)} PHP ({ord.payment_provider})</span>
+                  <span className={`badge ${ord.status === "COMPLETED" ? "badge-emerald" : ord.status === "PENDING" ? "badge-gold" : "badge-rose"}`}>{ord.status}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="grid-2">

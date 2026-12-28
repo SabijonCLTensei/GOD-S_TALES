@@ -5,16 +5,20 @@ self.addEventListener("push", (event) => {
   try {
     data = event.data.json();
   } catch (_) {
-    data = { title: "GOD'S TALES Notification", body: event.data.text() };
+    data = { title: "GOD'S TALES", body: event.data.text() };
   }
 
   const title = data.title || "GOD'S TALES";
+  const tag = data.tag || data.data?.notificationId || `${data.category || "gt"}-${data.data?.targetId || "general"}`;
   const options = {
     body: data.body || "New activity in your celestial universe.",
     icon: "/favicon.svg",
     badge: "/favicon.svg",
+    tag,
+    renotify: false,
     data: data.data || {},
-    vibrate: [100, 50, 100],
+    vibrate: data.category === "INCOMING_CALL" ? [250, 100, 250, 100, 250] : [100, 50, 100],
+    requireInteraction: data.category === "INCOMING_CALL",
     actions: data.actions || []
   };
 
@@ -23,12 +27,14 @@ self.addEventListener("push", (event) => {
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const urlToOpen = event.notification.data?.url || "/";
+  const payload = event.notification.data || {};
+  const urlToOpen = payload.url || "/";
 
   event.waitUntil(
     clients.matchAll({ type: "window", includeUncontrolled: true }).then((clientList) => {
       for (const client of clientList) {
-        if (client.url === urlToOpen && "focus" in client) {
+        if ("focus" in client) {
+          client.postMessage({ type: "GT_NOTIFICATION_CLICK", payload });
           return client.focus();
         }
       }

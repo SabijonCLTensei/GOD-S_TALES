@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://godstales.dpdns.org/sitemap.xml

@@ -352,9 +352,9 @@ export default function InstagramView({
                 >
                   {slideUrl ? (
                     item.isVideo ? (
-                      <video src={slideUrl} controls playsInline style={{ width: "100%", height: "auto", maxHeight: "75vh", objectFit: "contain", display: "block" }} />
+                      <video src={slideUrl} controls playsInline preload="metadata" style={{ width: "100%", height: "auto", maxHeight: "75vh", objectFit: "contain", display: "block" }} />
                     ) : (
-                      <img src={slideUrl} alt={item.title || ""} style={{ width: "100%", height: "auto", maxHeight: "75vh", objectFit: "contain", display: "block" }} />
+                      <img src={slideUrl} alt={item.title || ""} loading="lazy" decoding="async" style={{ width: "100%", height: "auto", maxHeight: "75vh", objectFit: "contain", display: "block" }} />
                     )
                   ) : (
                     <div style={{ padding: "2rem", textAlign: "center", background: getConceptGradient(item.concept).background, width: "100%", height: "100%", display: "flex", flexDirection: "column", justifyContent: "center" }}>
@@ -448,9 +448,9 @@ export default function InstagramView({
                 style={{ aspectRatio: "1 / 1", background: getConceptGradient(item.concept).background, position: "relative", overflow: "hidden", cursor: "pointer" }}
               >
                 {thumb && !item.isVideo ? (
-                  <img src={thumb} alt="" style={{ width: "100%", height: "100%", objectFit: "contain", background: "#000" }} />
+                  <img src={thumb} alt="" loading="lazy" decoding="async" style={{ width: "100%", height: "100%", objectFit: "contain", background: "#000" }} />
                 ) : thumb && item.isVideo ? (
-                  <video src={thumb} muted style={{ width: "100%", height: "100%", objectFit: "contain", background: "#000" }} />
+                  <video src={thumb} muted preload="none" playsInline style={{ width: "100%", height: "100%", objectFit: "contain", background: "#000" }} />
                 ) : (
                   <div style={{ padding: "0.65rem", fontSize: "0.78rem", fontWeight: 700 }}>{item.title || item.caption?.slice(0, 60)}</div>
                 )}
@@ -557,7 +557,7 @@ export default function InstagramView({
               const thumb = item.slides[0] ? resolveMediaUrl(item.slides[0]) : "";
               return (
                 <div key={item.key} onClick={() => openComments(item)} style={{ aspectRatio: "1 / 1", background: getConceptGradient(item.concept).background, overflow: "hidden", cursor: "pointer" }}>
-                  {thumb && !item.isVideo ? <img src={thumb} alt="" style={{ width: "100%", height: "100%", objectFit: "contain", background: "#000" }} /> : <div style={{ padding: "0.5rem", fontSize: "0.75rem" }}>{item.title || item.caption?.slice(0, 48)}</div>}
+                  {thumb && !item.isVideo ? <img src={thumb} alt="" loading="lazy" decoding="async" style={{ width: "100%", height: "100%", objectFit: "contain", background: "#000" }} /> : <div style={{ padding: "0.5rem", fontSize: "0.75rem" }}>{item.title || item.caption?.slice(0, 48)}</div>}
                 </div>
               );
             })}

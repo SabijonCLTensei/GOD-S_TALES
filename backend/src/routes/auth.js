@@ -9,16 +9,55 @@ const {
 } = require("../middleware/auth");
 
 const router = express.Router();
+const loginAttempts = new Map();
+
+function normalizeName(value) {
+  return String(value || "")
+    .normalize("NFKC")
+    .replace(/[\u200B-\u200D\uFEFF]/g, "")
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
+function containsDangerousKey(value) {
+  if (!value || typeof value !== "object") return false;
+  return Object.keys(value).some((key) =>
+    ["__proto__", "prototype", "constructor"].includes(key.toLowerCase())
+  );
+}
 
 // POST /api/auth/register — "Register as God"
 router.post("/register", async (req, res) => {
   try {
-    const { email, godname, weakness, domain_name, concept_id, concept_name, platform, device_label } = req.body;
+    if (containsDangerousKey(req.body)) {
+      return res.status(400).json({ error: "Invalid registration fields." });
+    }
+    const { email, godname, weakness, domain_name, concept_id, concept_name, platform, device_label, age_confirmed, privacy_consent, terms_consent } = req.body;
     if (!email || !godname || !weakness || (!concept_id && !concept_name)) {
       return res.status(400).json({ error: "Email, Godname, Weakness (password), and a valid Primary Concept are required." });
     }
+    if (age_confirmed !== true) {
+      return res.status(400).json({ error: "You must confirm that you are eligible to use this service." });
+    }
+    if (privacy_consent !== true || terms_consent !== true) {
+      return res.status(400).json({ error: "Privacy Policy and Terms of Service consent are required." });
+    }
     if (String(weakness).length < 6) {
       return res.status(400).json({ error: "Weakness must be at least 6 characters." });
+    }
+    const cleanGodname = normalizeName(godname);
+    if (cleanGodname.length < 3 || cleanGodname.length > 20) {
+      return res.status(400).json({ error: "Godname must be between 3 and 20 characters." });
+    }
+    if (!/^[\p{L}\p{N}][\p{L}\p{N} _.-]*$/u.test(cleanGodname)) {
+      return res.status(400).json({ error: "Godname contains unsupported characters." });
+    }
+    if (/https?:|script|<[^>]*>/i.test(cleanGodname)) {
+      return res.status(400).json({ error: "Godname contains unsafe text." });
+    }
+    const cleanEmail = String(email).trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail) || cleanEmail.length > 255) {
+      return res.status(400).json({ error: "A valid email address is required." });
     }
 
     const result = await withTransaction(async (client) => {
@@ -34,13 +73,18 @@ router.post("/register", async (req, res) => {
       const primaryConcept = conceptQuery.rows[0];
 
       const weaknessHash = await bcrypt.hash(weakness, 10);
-      const finalDomainName = (domain_name && domain_name.trim()) || `${godname.trim()}'s Domain`;
+      const finalDomainName = normalizeName(domain_name) || `${cleanGodname}'s Domain`;
+      if (finalDomainName.length > 100) {
+        const err = new Error("Domain name must be 100 characters or fewer.");
+        err.status = 400;
+        throw err;
+      }
 
       const godRes = await client.query(
         `INSERT INTO god (email, godname, weakness_hash, domain_name)
          VALUES ($1, $2, $3, $4)
          RETURNING god_id, email, godname, domain_name, domain_rename_count, is_admin, admin_aspect, created_at`,
-        [email.trim().toLowerCase(), godname.trim(), weaknessHash, finalDomainName]
+        [cleanEmail, cleanGodname, weaknessHash, finalDomainName]
       );
       const newGod = godRes.rows[0];
 
@@ -101,6 +145,17 @@ router.post("/login", async (req, res) => {
     if (!godname || !weakness) {
       return res.status(400).json({ error: "Godname (or Email) and Weakness are required." });
     }
+    const identityKey = normalizeName(godname).toLowerCase();
+    const now = Date.now();
+    const entry = loginAttempts.get(identityKey) || { count: 0, lockedUntil: 0 };
+    if (entry.lockedUntil > now) {
+      const waitSeconds = Math.ceil((entry.lockedUntil - now) / 1000);
+      return res.status(429).json({ error: `Too many login attempts. Try again in ${waitSeconds} seconds.` });
+    }
+    if (entry.lockedUntil && entry.lockedUntil <= now) {
+      entry.count = 0;
+      entry.lockedUntil = 0;
+    }
 
     const resGod = await pool.query(
       `SELECT g.*, p.bio, p.avatar_url, p.cover_url, p.aura_theme, dp.balance AS dp_balance
@@ -111,6 +166,9 @@ router.post("/login", async (req, res) => {
       [godname.trim()]
     );
     if (resGod.rows.length === 0) {
+      entry.count += 1;
+      if (entry.count >= 5) entry.lockedUntil = now + 15 * 60 * 1000;
+      loginAttempts.set(identityKey, entry);
       return res.status(401).json({ error: "Unknown Godname or invalid Weakness." });
     }
 
@@ -121,8 +179,12 @@ router.post("/login", async (req, res) => {
 
     const valid = await bcrypt.compare(weakness, god.weakness_hash);
     if (!valid) {
+      entry.count += 1;
+      if (entry.count >= 5) entry.lockedUntil = now + 15 * 60 * 1000;
+      loginAttempts.set(identityKey, entry);
       return res.status(401).json({ error: "Unknown Godname or invalid Weakness." });
     }
+    loginAttempts.delete(identityKey);
 
     const { token, sessionId } = await createGodSession(god, req, platform || "WEB", device_label || "");
     setSessionCookie(req, res, token);
@@ -214,6 +276,51 @@ router.get("/me", requireAuth, async (req, res) => {
     return res.json({ god: godRes.rows[0], session_id: req.god.sid || null });
   } catch (err) {
     return res.status(500).json({ error: "Failed to load God profile." });
+  }
+});
+
+// DELETE /api/auth/account — Permanently close caller account and remove personal data
+router.delete("/account", requireAuth, async (req, res) => {
+  try {
+    const godId = req.god.god_id;
+    const confirmation = String(req.body?.confirmation || "").trim();
+    if (confirmation !== "DELETE MY ACCOUNT") {
+      return res.status(400).json({ error: "Type DELETE MY ACCOUNT to confirm." });
+    }
+
+    await withTransaction(async (client) => {
+      await client.query("DELETE FROM live_stream_participant WHERE god_id = $1", [godId]).catch(() => {});
+      await client.query("DELETE FROM live_stream_comment WHERE author_god_id = $1", [godId]).catch(() => {});
+      await client.query("DELETE FROM live_stream WHERE host_god_id = $1", [godId]).catch(() => {});
+      await client.query("DELETE FROM whisper_call WHERE caller_god_id = $1 OR recipient_god_id = $1", [godId]).catch(() => {});
+      await client.query("DELETE FROM private_message WHERE sender_god_id = $1 OR recipient_god_id = $1", [godId]).catch(() => {});
+      await client.query("DELETE FROM notification WHERE god_id = $1", [godId]).catch(() => {});
+      await client.query("DELETE FROM user_push_subscription WHERE god_id = $1", [godId]).catch(() => {});
+      await client.query("DELETE FROM user_notification_setting WHERE god_id = $1", [godId]).catch(() => {});
+      await client.query("DELETE FROM user_activity WHERE actor_god_id = $1 OR target_owner_god_id = $1", [godId]).catch(() => {});
+      await client.query("DELETE FROM dp_transaction WHERE sender_god_id = $1 OR recipient_god_id = $1", [godId]).catch(() => {});
+      await client.query("DELETE FROM dp_account WHERE god_id = $1", [godId]).catch(() => {});
+      await client.query("DELETE FROM dp_purchase_order WHERE god_id = $1", [godId]).catch(() => {});
+      await client.query("UPDATE user_session SET revoked_at = NOW() WHERE god_id = $1", [godId]).catch(() => {});
+      await client.query(
+        `UPDATE god
+         SET status = 'DELETED',
+             email = $2,
+             godname = $3,
+             domain_name = $4,
+             weakness_hash = $5,
+             updated_at = NOW()
+         WHERE god_id = $1`,
+        [godId, `deleted-${godId}@deleted.local`, `Deleted User ${godId.slice(0, 8)}`, `Deleted Domain ${godId.slice(0, 8)}`, require("crypto").randomBytes(32).toString("hex")]
+      );
+      await client.query("DELETE FROM god_profile WHERE god_id = $1", [godId]).catch(() => {});
+    });
+
+    clearSessionCookie(req, res);
+    return res.json({ message: "Account and associated personal data deleted." });
+  } catch (err) {
+    console.error("[DELETE /api/auth/account]", err);
+    return res.status(500).json({ error: "Failed to delete account." });
   }
 });
 

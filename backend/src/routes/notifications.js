@@ -1,25 +1,25 @@
 const express = require("express");
 const { pool } = require("../config/db");
 const { requireAuth } = require("../middleware/auth");
+const {
+  NOTIFICATION_CATEGORIES,
+  getPushConfigStatus,
+  normalizeCategory
+} = require("../config/notify");
 
 const router = express.Router();
 
-const DEFAULT_CATEGORIES = [
-  "PRIVATE_MESSAGE",
-  "MISSED_CALL",
-  "NEW_FOLLOWER",
-  "FOLLOW_REQUEST",
-  "LIKE",
-  "COMMENT",
-  "REPLY",
-  "MENTION",
-  "ECHO",
-  "GIFT_RECEIVED",
-  "LIVE_INVITATION",
-  "LIVE_BROADCAST",
-  "WORLD_INVITATION",
-  "WORLD_UPDATE"
-];
+const DEFAULT_CATEGORIES = NOTIFICATION_CATEGORIES.map((c) => c.key);
+
+// GET /api/notifications/vapid-public-key — Public key for Web Push subscription
+router.get("/vapid-public-key", (_req, res) => {
+  const status = getPushConfigStatus();
+  return res.json({
+    enabled: status.webPushEnabled,
+    publicKey: status.vapidPublicKey,
+    fcmEnabled: status.fcmEnabled
+  });
+});
 
 // GET /api/notifications/preferences — Get user's notification settings
 router.get("/preferences", requireAuth, async (req, res) => {
@@ -38,7 +38,12 @@ router.get("/preferences", requireAuth, async (req, res) => {
       map[row.category] = row.enabled;
     }
 
-    return res.json({ preferences: map, categories: DEFAULT_CATEGORIES });
+    return res.json({
+      preferences: map,
+      categories: DEFAULT_CATEGORIES,
+      categoryMeta: NOTIFICATION_CATEGORIES,
+      push: getPushConfigStatus()
+    });
   } catch (err) {
     console.error("[GET /api/notifications/preferences]", err);
     return res.status(500).json({ error: "Failed to fetch notification preferences." });
@@ -54,18 +59,47 @@ router.post("/preferences", requireAuth, async (req, res) => {
       return res.status(400).json({ error: "category and boolean enabled are required." });
     }
 
+    const cat = normalizeCategory(category);
     await pool.query(
       `INSERT INTO user_notification_setting (god_id, category, enabled, updated_at)
        VALUES ($1, $2, $3, NOW())
        ON CONFLICT (god_id, category)
        DO UPDATE SET enabled = EXCLUDED.enabled, updated_at = NOW()`,
-      [godId, String(category).toUpperCase(), enabled]
+      [godId, cat, enabled]
     );
 
-    return res.json({ message: "Notification preference updated.", category, enabled });
+    return res.json({ message: "Notification preference updated.", category: cat, enabled });
   } catch (err) {
     console.error("[POST /api/notifications/preferences]", err);
     return res.status(500).json({ error: "Failed to update notification preference." });
+  }
+});
+
+// POST /api/notifications/preferences/bulk — Update multiple categories at once
+router.post("/preferences/bulk", requireAuth, async (req, res) => {
+  try {
+    const godId = req.god.god_id;
+    const { preferences } = req.body || {};
+    if (!preferences || typeof preferences !== "object") {
+      return res.status(400).json({ error: "preferences object is required." });
+    }
+
+    for (const [k, v] of Object.entries(preferences)) {
+      if (typeof v !== "boolean") continue;
+      const cat = normalizeCategory(k);
+      await pool.query(
+        `INSERT INTO user_notification_setting (god_id, category, enabled, updated_at)
+         VALUES ($1, $2, $3, NOW())
+         ON CONFLICT (god_id, category)
+         DO UPDATE SET enabled = EXCLUDED.enabled, updated_at = NOW()`,
+        [godId, cat, v]
+      );
+    }
+
+    return res.json({ message: "Notification preferences updated." });
+  } catch (err) {
+    console.error("[POST /api/notifications/preferences/bulk]", err);
+    return res.status(500).json({ error: "Failed to update notification preferences." });
   }
 });
 

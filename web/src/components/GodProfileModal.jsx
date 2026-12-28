@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from "react";
-import { X, Users, Heart, Send, ShieldAlert, Ban, Globe, Sparkles } from "lucide-react";
+import { X, Users, Heart, Send, ShieldAlert, Ban, Globe, Sparkles, Play } from "lucide-react";
 import { api, resolveMediaUrl } from "../api";
 import { formatRelativeTime, getAuraBannerStyle, getConceptGradient, getInitials } from "../utils/cosmicArt";
+import MediaViewerModal from "./MediaViewerModal";
 
 export default function GodProfileModal({ godId, onClose, onOpenWorld, onWatchLive, onRefreshDashboard, notify }) {
   const [data, setData] = useState(null);
@@ -12,6 +13,7 @@ export default function GodProfileModal({ godId, onClose, onOpenWorld, onWatchLi
 
   const [activeStream, setActiveStream] = useState(null);
   const [profileTab, setProfileTab] = useState("OVERVIEW"); // OVERVIEW | VIDEOS | ECHOES | LIKED | COMMENTS | GAMES
+  const [viewerItem, setViewerItem] = useState(null);
 
   const load = async () => {
     try {
@@ -267,11 +269,28 @@ export default function GodProfileModal({ godId, onClose, onOpenWorld, onWatchLi
                 {(data.videos || []).length === 0 ? (
                   <p style={{ color: "var(--text-muted)", fontSize: "0.85rem" }}>No public videos yet.</p>
                 ) : (data.videos || []).map((v) => (
-                  <div key={v.post_id} className="card" style={{ padding: "0.5rem", marginBottom: 0, background: "var(--bg-elevated)" }}>
-                    {v.media_url && <video src={resolveMediaUrl(v.media_url)} controls playsInline preload="metadata" style={{ width: "100%", borderRadius: 8, maxHeight: 150, background: "#000" }} />}
-                    <div style={{ fontWeight: 700, fontSize: "0.82rem", marginTop: "0.3rem" }}>{v.title || "Video"}</div>
+                  <button
+                    key={v.post_id}
+                    type="button"
+                    className="card"
+                    onClick={() => setViewerItem({
+                      mediaType: "VIDEO",
+                      url: v.media_url,
+                      title: v.title || "Video",
+                      caption: v.body || "",
+                      authorGodId: data.god.god_id,
+                      authorName: data.god.godname,
+                      authorAvatar: data.god.avatar_url || ""
+                    })}
+                    style={{ padding: "0.5rem", marginBottom: 0, background: "var(--bg-elevated)", textAlign: "left", cursor: "pointer", border: "1px solid var(--border-subtle)" }}
+                  >
+                    <div style={{ width: "100%", height: 110, borderRadius: 8, background: "#050710", display: "grid", placeItems: "center", position: "relative" }}>
+                      <Play size={28} color="#face15" />
+                      <span style={{ position: "absolute", bottom: 6, right: 6, fontSize: "0.65rem", background: "rgba(0,0,0,0.72)", color: "#fff", padding: "1px 5px", borderRadius: 4 }}>VIDEO</span>
+                    </div>
+                    <div style={{ fontWeight: 700, fontSize: "0.82rem", marginTop: "0.3rem", color: "#fff" }}>{v.title || "Video"}</div>
                     <div style={{ fontSize: "0.72rem", color: "var(--gold)" }}>❤️ {v.likes_count || 0}</div>
-                  </div>
+                  </button>
                 ))}
               </div>
             )}
@@ -364,6 +383,13 @@ export default function GodProfileModal({ godId, onClose, onOpenWorld, onWatchLi
           </div>
         )}
       </div>
+      {viewerItem && (
+        <MediaViewerModal
+          item={viewerItem}
+          mode="CLASSIC"
+          onClose={() => setViewerItem(null)}
+        />
+      )}
     </div>
   );
 }

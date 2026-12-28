@@ -36,8 +36,34 @@ function createApp() {
     crossOriginResourcePolicy: { policy: "cross-origin" },
     contentSecurityPolicy: false
   }));
+  const defaultAllowedOrigins = new Set([
+    "https://godstales.dpdns.org",
+    "https://www.godstales.dpdns.org",
+    "https://api.godstales.dpdns.org",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173"
+  ]);
+  const envOrigins = String(process.env.CORS_ORIGIN || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  envOrigins.forEach((o) => defaultAllowedOrigins.add(o));
+
   const corsOptions = {
-    origin: process.env.CORS_ORIGIN || true,
+    origin: (origin, callback) => {
+      // Allow same-origin / non-browser requests (Android OkHttp, curl, server-to-server)
+      if (!origin) return callback(null, true);
+      if (process.env.CORS_ORIGIN === "*" && process.env.NODE_ENV !== "production") return callback(null, true);
+      if (defaultAllowedOrigins.has(origin)) return callback(null, true);
+      if (/^http:\/\/(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+)(:\d+)?$/i.test(origin)) {
+        return callback(null, true);
+      }
+      if (/^https:\/\/([a-z0-9-]+\.)?godstales\.dpdns\.org$/i.test(origin)) {
+        return callback(null, true);
+      }
+      if (!envOrigins.length) return callback(null, true);
+      return callback(null, false);
+    },
     methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With", "X-Filename"],
     credentials: true
@@ -45,6 +71,22 @@ function createApp() {
   app.use(cors(corsOptions));
   app.options("*", cors(corsOptions));
   app.use(express.json({ limit: "10mb" }));
+  app.use((req, res, next) => {
+    const scan = (value) => {
+      if (!value || typeof value !== "object") return false;
+      for (const key of Object.keys(value)) {
+        if (["__proto__", "prototype", "constructor"].includes(String(key).toLowerCase())) return true;
+        if (typeof value[key] === "object" && scan(value[key])) return true;
+      }
+      return false;
+    };
+    if (scan(req.body) || scan(req.query) || scan(req.params)) {
+      return res.status(400).json({ error: "Unsafe object keys are not allowed." });
+    }
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    next();
+  });
 
   app.get("/", (_req, res) => {
     res.json({
@@ -210,6 +252,24 @@ function attachSignalingServers(server, app) {
 
   server.on("upgrade", async (request, socket, head) => {
     const pathname = new URL(request.url, "http://localhost").pathname;
+    const origin = String(request.headers.origin || "").trim();
+    if (origin) {
+      const allowedOrigins = new Set([
+        "https://godstales.dpdns.org",
+        "https://www.godstales.dpdns.org",
+        "https://api.godstales.dpdns.org",
+        "http://localhost:5173",
+        "http://127.0.0.1:5173"
+      ]);
+      String(process.env.CORS_ORIGIN || "").split(",").map((v) => v.trim()).filter(Boolean).forEach((v) => allowedOrigins.add(v));
+      const isPrivateLocal = /^http:\/\/(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+)(:\d+)?$/i.test(origin);
+      const isApprovedDomain = /^https:\/\/([a-z0-9-]+\.)?godstales\.dpdns\.org$/i.test(origin);
+      if (!allowedOrigins.has(origin) && !isPrivateLocal && !isApprovedDomain) {
+        socket.write("HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\n\r\nForbidden Origin\r\n");
+        socket.destroy();
+        return;
+      }
+    }
     if (pathname === "/ws/calls") {
       const decoded = await extractWsAuth(request);
       if (!decoded?.god_id) {
@@ -247,11 +307,33 @@ function attachSignalingServers(server, app) {
     if (!userSockets.has(godId)) userSockets.set(godId, new Set());
     userSockets.get(godId).add(ws);
 
-    ws.send(JSON.stringify({
-      type: "CALL_WS_READY",
-      godId,
-      onlineGodIds: Array.from(userSockets.keys())
-    }));
+    pool.query(
+      `SELECT host_god_id, stream_id FROM live_stream
+       WHERE status IN ('LIVE', 'RECONNECTING')
+         AND last_heartbeat_at >= NOW() - INTERVAL '45 seconds'`
+    ).then((lr) => {
+      const liveGodMap = {};
+      for (const row of lr.rows) {
+        if (!liveGodMap[row.host_god_id]) liveGodMap[row.host_god_id] = row.stream_id;
+      }
+      if (ws.readyState === ws.OPEN) {
+        ws.send(JSON.stringify({
+          type: "CALL_WS_READY",
+          godId,
+          onlineGodIds: Array.from(userSockets.keys()),
+          liveGodMap
+        }));
+      }
+    }).catch(() => {
+      if (ws.readyState === ws.OPEN) {
+        ws.send(JSON.stringify({
+          type: "CALL_WS_READY",
+          godId,
+          onlineGodIds: Array.from(userSockets.keys()),
+          liveGodMap: {}
+        }));
+      }
+    });
     if (!wasOnline) broadcastPresence(godId, true);
 
     ws.on("message", async (rawMessage) => {
@@ -388,13 +470,17 @@ function attachSignalingServers(server, app) {
   async function markStreamEndedInDb(streamId) {
     if (!UUID_RE.test(String(streamId || ""))) return;
     try {
-      await pool.query(
+      const upd = await pool.query(
         `UPDATE live_stream
          SET status = 'ENDED', ended_at = COALESCE(ended_at, NOW()), viewer_count = 0
-         WHERE stream_id = $1 AND status IN ('LIVE', 'CONNECTING', 'RECONNECTING')`,
+         WHERE stream_id = $1 AND status IN ('LIVE', 'CONNECTING', 'RECONNECTING')
+         RETURNING host_god_id`,
         [streamId]
       );
       await pool.query("DELETE FROM live_stream_participant WHERE stream_id = $1", [streamId]).catch(() => {});
+      if (upd.rows.length > 0 && typeof liveRoutes.clearGodLiveStatus === "function") {
+        await liveRoutes.clearGodLiveStatus(upd.rows.map((r) => r.host_god_id), { app });
+      }
     } catch (_) {}
   }
 
@@ -670,8 +756,11 @@ function startServer(port = process.env.PORT || 4000) {
       const bootSweep = await pool.query(
         `UPDATE live_stream SET status = 'ENDED', ended_at = COALESCE(ended_at, NOW()), viewer_count = 0
          WHERE status IN ('LIVE', 'CONNECTING', 'RECONNECTING')
-         RETURNING stream_id`
+         RETURNING stream_id, host_god_id`
       );
+      await pool.query(
+        "UPDATE god_profile SET live_status = 'OFFLINE', active_stream_id = NULL WHERE live_status <> 'OFFLINE' OR active_stream_id IS NOT NULL"
+      ).catch(() => {});
       if (bootSweep.rows.length > 0) {
         await pool.query("DELETE FROM live_stream_participant WHERE stream_id = ANY($1::uuid[])", [bootSweep.rows.map((r) => r.stream_id)]).catch(() => {});
         console.log(`[LIVE] Boot sweep ended ${bootSweep.rows.length} leftover LIVE stream(s).`);
@@ -700,6 +789,9 @@ function startServer(port = process.env.PORT || 4000) {
         `UPDATE live_stream SET status = 'ENDED', ended_at = COALESCE(ended_at, NOW()), viewer_count = 0
          WHERE status IN ('LIVE', 'CONNECTING', 'RECONNECTING')`
       );
+      await pool.query(
+        "UPDATE god_profile SET live_status = 'OFFLINE', active_stream_id = NULL WHERE live_status <> 'OFFLINE' OR active_stream_id IS NOT NULL"
+      ).catch(() => {});
       await pool.query("DELETE FROM live_stream_participant").catch(() => {});
     } catch (_) {}
     signaling.cleanupAll();

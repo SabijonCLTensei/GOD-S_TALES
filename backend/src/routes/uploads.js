@@ -15,6 +15,11 @@ const MIME_MAP = {
   ".m4v": "video/mp4",
   ".ogg": "video/ogg",
   ".ogv": "video/ogg",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".m4a": "audio/mp4",
+  ".aac": "audio/aac",
+  ".flac": "audio/flac",
   ".png": "image/png",
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
@@ -23,6 +28,18 @@ const MIME_MAP = {
   ".svg": "image/svg+xml",
   ".pdf": "application/pdf",
   ".txt": "text/plain; charset=utf-8",
+  ".csv": "text/csv; charset=utf-8",
+  ".doc": "application/msword",
+  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  ".xls": "application/vnd.ms-excel",
+  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ".ppt": "application/vnd.ms-powerpoint",
+  ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  ".zip": "application/zip",
+  ".tar": "application/x-tar",
+  ".gz": "application/gzip",
+  ".7z": "application/x-7z-compressed",
+  ".rar": "application/vnd.rar",
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -34,16 +51,31 @@ const MIME_MAP = {
   ".unityweb": "application/octet-stream"
 };
 
+const BLOCKED_EXECUTABLES = new Set([
+  ".exe", ".bat", ".cmd", ".sh", ".ps1", ".vbs", ".msi", ".dll", ".apk", ".ipa", ".jar", ".scr", ".com"
+]);
+
+const WHISPER_DIR = path.resolve(__dirname, "../../uploads/whispers");
+
 const EXT_FROM_MIME = {
   "video/mp4": ".mp4",
   "video/webm": ".webm",
   "video/quicktime": ".mov",
   "video/ogg": ".ogv",
+  "audio/mpeg": ".mp3",
+  "audio/wav": ".wav",
+  "audio/mp4": ".m4a",
+  "audio/aac": ".aac",
+  "audio/flac": ".flac",
   "image/png": ".png",
   "image/jpeg": ".jpg",
   "image/webp": ".webp",
   "image/gif": ".gif",
   "application/pdf": ".pdf",
+  "text/plain": ".txt",
+  "text/csv": ".csv",
+  "application/zip": ".zip",
+  "application/gzip": ".gz",
   "text/html": ".html",
   "text/css": ".css",
   "text/javascript": ".js",
@@ -55,8 +87,22 @@ const EXT_FROM_MIME = {
 function inferMediaType(ext, mime) {
   const m = String(mime || "").toLowerCase();
   if (m.startsWith("video/") || [".mp4", ".webm", ".mov", ".m4v", ".ogv", ".ogg"].includes(ext)) return "VIDEO";
+  if (m.startsWith("audio/") || [".mp3", ".wav", ".m4a", ".aac", ".flac"].includes(ext)) return "AUDIO";
   if (m.startsWith("image/") || [".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg"].includes(ext)) return "IMAGE";
   return "DOCUMENT";
+}
+
+function validateFileSignature(buffer, ext) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 4) return false;
+  if (ext === ".png") return buffer.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
+  if (ext === ".jpg" || ext === ".jpeg") return buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+  if (ext === ".gif") return buffer.subarray(0, 6).toString("ascii").match(/^GIF8[7|9]a/);
+  if (ext === ".webp") return buffer.subarray(0, 4).toString("ascii") === "RIFF" && buffer.subarray(8, 12).toString("ascii") === "WEBP";
+  if (ext === ".pdf") return buffer.subarray(0, 5).toString("ascii") === "%PDF-";
+  if (ext === ".mp4" || ext === ".m4v") return buffer.subarray(4, 8).toString("ascii") === "ftyp";
+  if (ext === ".webm") return buffer.subarray(0, 4).toString("hex") === "1a45dfa3";
+  if (ext === ".mov") return buffer.subarray(4, 8).toString("ascii") === "ftyp" || buffer.subarray(4, 8).toString("ascii") === "moov";
+  return true;
 }
 
 // POST /api/media/upload — Upload raw local video, image, PDF, or HTML game bundle
@@ -94,6 +140,12 @@ router.post(
         return res.status(400).json({
           error: "Unsupported file extension. Supported: mp4, webm, mov, png, jpg, webp, gif, pdf, html."
         });
+      }
+      if (BLOCKED_EXECUTABLES.has(ext) || ext === ".svg" || ext === ".php" || ext === ".phtml") {
+        return res.status(400).json({ error: "This file type is not allowed." });
+      }
+      if (!validateFileSignature(req.body, ext)) {
+        return res.status(400).json({ error: "File content does not match its declared file type." });
       }
 
       const mediaType = inferMediaType(ext, contentType);
@@ -161,9 +213,111 @@ router.get("/uploads/:filename", (req, res) => {
     }
 
     res.setHeader("Content-Length", fileSize);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    if (![".mp4", ".webm", ".mov", ".m4v", ".ogg", ".ogv", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".html", ".css", ".js", ".mjs", ".json", ".wasm", ".data", ".pck", ".unityweb"].includes(ext)) {
+      res.setHeader("Content-Disposition", `attachment; filename="${safeName}"`);
+    }
     return fs.createReadStream(filePath).pipe(res);
   } catch (err) {
     return res.status(500).json({ error: "Failed to stream media file." });
+  }
+});
+
+// POST /api/whispers/attachments — Upload a private Whisper attachment (images, video, audio, docs, archives)
+router.post(
+  "/whispers/attachments",
+  requireAuth,
+  express.raw({ type: "*/*", limit: "50mb" }),
+  async (req, res) => {
+    try {
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+        return res.status(400).json({ error: "No attachment bytes received." });
+      }
+      const { pool } = require("../config/db");
+      let maxMb = 25;
+      try {
+        const cfg = await pool.query("SELECT setting_value FROM platform_setting WHERE setting_key = 'WHISPER_CONFIG' LIMIT 1");
+        if (cfg.rows[0]?.setting_value?.max_attachment_mb) {
+          maxMb = Math.max(1, Math.min(100, Number(cfg.rows[0].setting_value.max_attachment_mb)));
+        }
+      } catch (_) {}
+      if (req.body.length > maxMb * 1024 * 1024) {
+        return res.status(400).json({ error: `Attachment exceeds limit of ${maxMb} MB.` });
+      }
+
+      const origName = path.basename(String(req.headers["x-filename"] || "attachment.bin")).replace(/[^\w.\- ()]/g, "_");
+      const contentType = String(req.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
+      let ext = path.extname(origName).toLowerCase();
+      if (BLOCKED_EXECUTABLES.has(ext)) {
+        return res.status(400).json({ error: "Executable files are blocked for security." });
+      }
+      if (!ext || !MIME_MAP[ext]) {
+        ext = EXT_FROM_MIME[contentType] || "";
+      }
+      if (!ext || !MIME_MAP[ext] || ext === ".html") {
+        return res.status(400).json({ error: "Unsupported attachment file type." });
+      }
+      if ([".svg", ".php", ".phtml", ...BLOCKED_EXECUTABLES].includes(ext)) {
+        return res.status(400).json({ error: "Unsafe attachment file type." });
+      }
+      if (!validateFileSignature(req.body, ext)) {
+        return res.status(400).json({ error: "Attachment content does not match its declared file type." });
+      }
+
+      fs.mkdirSync(WHISPER_DIR, { recursive: true });
+      const storedName = `${uuidv4()}${ext}`;
+      fs.writeFileSync(path.join(WHISPER_DIR, storedName), req.body);
+
+      return res.status(201).json({
+        attachment_url: `/api/whispers/attachments/${storedName}`,
+        attachment_name: origName,
+        attachment_mime: MIME_MAP[ext],
+        attachment_type: inferMediaType(ext, contentType),
+        attachment_size_bytes: req.body.length
+      });
+    } catch (err) {
+      return res.status(500).json({ error: "Failed to store Whisper attachment." });
+    }
+  }
+);
+
+// GET /api/whispers/attachments/:filename — Authenticated private attachment download (sender/recipient only)
+router.get("/whispers/attachments/:filename", requireAuth, async (req, res) => {
+  try {
+    const safeName = path.basename(req.params.filename);
+    const filePath = path.join(WHISPER_DIR, safeName);
+    if (!fs.existsSync(filePath)) {
+      return res.status(404).json({ error: "Attachment not found." });
+    }
+
+    const { pool } = require("../config/db");
+    const attachmentUrl = `/api/whispers/attachments/${safeName}`;
+    const check = await pool.query(
+      `SELECT sender_god_id, recipient_god_id, attachment_name
+       FROM private_message
+       WHERE attachment_url = $1
+       LIMIT 1`,
+      [attachmentUrl]
+    );
+    if (check.rows.length > 0) {
+      const m = check.rows[0];
+      if (String(m.sender_god_id) !== String(req.god.god_id) && String(m.recipient_god_id) !== String(req.god.god_id)) {
+        return res.status(403).json({ error: "Not authorized to access this private attachment." });
+      }
+    }
+
+    const ext = path.extname(safeName).toLowerCase();
+    const contentType = MIME_MAP[ext] || "application/octet-stream";
+    const downloadName = path.basename(check.rows[0]?.attachment_name || safeName);
+    res.setHeader("Content-Type", contentType);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+    if (![".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".webm", ".mov", ".mp3", ".wav", ".m4a"].includes(ext)) {
+      res.setHeader("Content-Disposition", `attachment; filename="${downloadName}"`);
+    }
+    return fs.createReadStream(filePath).pipe(res);
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to retrieve attachment." });
   }
 });
 

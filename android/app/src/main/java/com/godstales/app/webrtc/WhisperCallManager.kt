@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
+import android.widget.Toast
 import androidx.compose.runtime.mutableStateOf
 import com.godstales.app.network.ApiClient
 import kotlinx.coroutines.CoroutineScope
@@ -55,6 +56,9 @@ object WhisperCallManager {
     private var connectedToken: String? = null
     private var shouldReconnect = false
     private var appContext: Context? = null
+    private val signalLock = Any()
+    private val pendingSignals = mutableListOf<String>()
+    @Volatile private var signalingReady = false
 
     val onlineGodIds = mutableStateOf<Set<String>>(emptySet())
     val activeCall = mutableStateOf<ActiveCallSession?>(null)
@@ -67,6 +71,9 @@ object WhisperCallManager {
     val isFrontCamera = mutableStateOf(true)
     val qualityLabel = mutableStateOf("GOOD")
     val onWhisperEvent = mutableStateOf<Long>(0L)
+    val onCallHistoryEvent = mutableStateOf<Long>(0L)
+    val onNotificationEvent = mutableStateOf<Long>(0L)
+    @Volatile var isAppInForeground: Boolean = true
 
     // Native WebRTC handles
     var eglBase: EglBase? = null
@@ -107,11 +114,25 @@ object WhisperCallManager {
         val req = Request.Builder().url("$wsBase/ws/calls?token=$encoded").build()
 
         ws = wsClient.newWebSocket(req, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                synchronized(signalLock) {
+                    signalingReady = true
+                    while (pendingSignals.isNotEmpty()) {
+                        if (!webSocket.send(pendingSignals.first())) {
+                            signalingReady = false
+                            break
+                        }
+                        pendingSignals.removeAt(0)
+                    }
+                }
+            }
+
             override fun onMessage(webSocket: WebSocket, text: String) {
                 runCatching { JSONObject(text) }.onSuccess { handleSignal(it) }
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                synchronized(signalLock) { signalingReady = false }
                 ws = null
                 connectedToken = null
                 if (shouldReconnect) {
@@ -120,6 +141,7 @@ object WhisperCallManager {
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                synchronized(signalLock) { signalingReady = false }
                 ws = null
                 connectedToken = null
                 if (shouldReconnect) {
@@ -134,11 +156,77 @@ object WhisperCallManager {
         runCatching { ws?.close(1000, "disconnect") }
         ws = null
         connectedToken = null
+        synchronized(signalLock) {
+            signalingReady = false
+            if (!keepReconnect) pendingSignals.clear()
+        }
         if (!keepReconnect) onlineGodIds.value = emptySet()
     }
 
     private fun sendSignal(obj: JSONObject) {
-        runCatching { ws?.send(obj.toString()) }
+        val message = obj.toString()
+        synchronized(signalLock) {
+            val socket = ws
+            if (!signalingReady || socket == null || !runCatching { socket.send(message) }.getOrDefault(false)) {
+                pendingSignals.add(message)
+            }
+        }
+    }
+
+    fun answerCallFromNotification(callId: String, currentGodId: String) {
+        if (callId.isBlank()) return
+        val currentCall = activeCall.value
+        if (currentCall?.callId == callId) {
+            if (!currentCall.isOutgoing) acceptIncomingCall()
+            return
+        }
+        if (currentCall != null) return
+
+        ioScope.launch {
+            runCatching {
+                val call = ApiClient.getCallDetails(callId)
+                val isIncoming = call.optString("recipient_god_id") == currentGodId
+                if (!isIncoming || call.optString("status").uppercase() != "RINGING") {
+                    error("This call is no longer available.")
+                }
+                ActiveCallSession(
+                    callId = callId,
+                    callerGodId = call.optString("caller_god_id"),
+                    callerGodname = call.optString("caller_godname", "Caller"),
+                    callerAvatarUrl = call.optString("caller_avatar_url"),
+                    recipientGodId = call.optString("recipient_god_id"),
+                    recipientGodname = call.optString("recipient_godname", "Me"),
+                    recipientAvatarUrl = call.optString("recipient_avatar_url"),
+                    callType = call.optString("call_type", "VIDEO"),
+                    isOutgoing = false
+                )
+            }
+            .onSuccess { session ->
+                mainHandler.post {
+                    when {
+                        activeCall.value == null -> {
+                            activeCall.value = session
+                            callUiState.value = "INCOMING"
+                            statusNote.value = "Incoming ${if (session.isVideo) "Video" else "Voice"} Call"
+                            acceptIncomingCall()
+                        }
+                        activeCall.value?.callId == session.callId && activeCall.value?.isOutgoing == false ->
+                            acceptIncomingCall()
+                    }
+                }
+            }
+            .onFailure { error ->
+                mainHandler.post {
+                    appContext?.let { context ->
+                        Toast.makeText(
+                            context,
+                            error.message ?: "This call is no longer available.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
+        }
     }
 
     private fun handleSignal(json: JSONObject) {
@@ -161,6 +249,55 @@ object WhisperCallManager {
                 }
                 "WHISPER_MESSAGE", "WHISPER_EDIT", "WHISPER_DELETE", "WHISPER_REACT", "WHISPER_READ" -> {
                     onWhisperEvent.value = System.currentTimeMillis()
+                    if (!isAppInForeground && type == "WHISPER_MESSAGE") {
+                        val m = json.optJSONObject("message_item")
+                        val sender = m?.optString("sender_godname", "Someone") ?: "Someone"
+                        val senderId = m?.optString("sender_god_id", "") ?: ""
+                        val body = m?.optString("body", "Sent you a Whisper") ?: "Sent you a Whisper"
+                        val pmId = m?.optString("pm_id", System.currentTimeMillis().toString()) ?: System.currentTimeMillis().toString()
+                        appContext?.let { ctx ->
+                            com.godstales.app.notifications.NotificationHelper.showGeneralNotification(
+                                context = ctx,
+                                notificationId = "whisper:$pmId".hashCode(),
+                                channelId = com.godstales.app.notifications.NotificationHelper.CHANNEL_MESSAGES,
+                                title = "New Whisper from $sender",
+                                body = body,
+                                groupKey = "whisper_messages",
+                                targetTab = "WHISPERS",
+                                targetId = senderId
+                            )
+                        }
+                    }
+                }
+                "CALL_HISTORY_UPDATED" -> {
+                    onCallHistoryEvent.value = System.currentTimeMillis()
+                }
+                "NOTIFICATION_CREATED" -> {
+                    onNotificationEvent.value = System.currentTimeMillis()
+                    if (!isAppInForeground) {
+                        val n = json.optJSONObject("notification")
+                        val cat = n?.optString("category", "WORLD_UPDATE") ?: "WORLD_UPDATE"
+                        if (cat != "INCOMING_CALL" && cat != "PRIVATE_MESSAGE") {
+                            val nid = n?.optString("notification_id", System.currentTimeMillis().toString()) ?: System.currentTimeMillis().toString()
+                            val channel = when (cat) {
+                                "MISSED_CALL" -> com.godstales.app.notifications.NotificationHelper.CHANNEL_MESSAGES
+                                "LIVE_BROADCAST", "LIVE_INVITATION" -> com.godstales.app.notifications.NotificationHelper.CHANNEL_LIVE
+                                else -> com.godstales.app.notifications.NotificationHelper.CHANNEL_SOCIAL
+                            }
+                            appContext?.let { ctx ->
+                                com.godstales.app.notifications.NotificationHelper.showGeneralNotification(
+                                    context = ctx,
+                                    notificationId = nid.hashCode(),
+                                    channelId = channel,
+                                    title = n?.optString("title", "GOD'S TALES") ?: "GOD'S TALES",
+                                    body = n?.optString("body", "") ?: "",
+                                    groupKey = "gt_$cat",
+                                    targetTab = n?.optString("target_tab", "HEAVENLY") ?: "HEAVENLY",
+                                    targetId = n?.optString("target_id", "") ?: ""
+                                )
+                            }
+                        }
+                    }
                 }
                 "CALL_INVITE" -> {
                     val c = json.optJSONObject("call") ?: return@post
@@ -191,6 +328,17 @@ object WhisperCallManager {
                     callUiState.value = "INCOMING"
                     statusNote.value = "Incoming ${if (sess.isVideo) "Video" else "Voice"} Call"
                     activeCall.value = sess
+                    if (!isAppInForeground) {
+                        appContext?.let { ctx ->
+                            com.godstales.app.notifications.NotificationHelper.showIncomingCallNotification(
+                                context = ctx,
+                                callId = callId,
+                                callerName = sess.callerGodname,
+                                callerId = sess.callerGodId,
+                                isVideo = sess.isVideo
+                            )
+                        }
+                    }
                 }
                 "CALL_ACCEPT" -> {
                     val sess = activeCall.value ?: return@post
@@ -262,6 +410,7 @@ object WhisperCallManager {
 
     fun acceptIncomingCall() {
         val sess = activeCall.value ?: return
+        appContext?.let { com.godstales.app.notifications.NotificationHelper.cancelCallNotification(it, sess.callId) }
         callUiState.value = "CONNECTING"
         statusNote.value = "Connecting…"
         ioScope.launch {
@@ -273,6 +422,7 @@ object WhisperCallManager {
 
     fun declineIncomingCall() {
         val sess = activeCall.value ?: return
+        appContext?.let { com.godstales.app.notifications.NotificationHelper.cancelCallNotification(it, sess.callId) }
         sendSignal(JSONObject().put("type", "CALL_DECLINE").put("callId", sess.callId))
         ioScope.launch { runCatching { ApiClient.updateCallStatus(sess.callId, "DECLINED", "DECLINED") } }
         finishLocalOnly("DECLINED", "Call declined.")
@@ -280,6 +430,7 @@ object WhisperCallManager {
 
     fun endCurrentCall(reason: String = "ENDED") {
         val sess = activeCall.value ?: return
+        appContext?.let { com.godstales.app.notifications.NotificationHelper.cancelCallNotification(it, sess.callId) }
         sendSignal(JSONObject().put("type", "CALL_END").put("callId", sess.callId))
         ioScope.launch { runCatching { ApiClient.updateCallStatus(sess.callId, reason, reason) } }
         finishLocalOnly(reason, "Call ended.")
@@ -328,8 +479,14 @@ object WhisperCallManager {
         runCatching { renderer.init(eglBase?.eglBaseContext, null) }
         renderer.setMirror(isFrontCamera.value)
         renderer.setEnableHardwareScaler(true)
+        localSink?.let { prev -> if (prev !== renderer) localVideoTrack?.removeSink(prev) }
         localSink = renderer
         localVideoTrack?.addSink(renderer)
+    }
+
+    fun detachLocalRenderer(renderer: SurfaceViewRenderer) {
+        runCatching { localVideoTrack?.removeSink(renderer) }
+        if (localSink === renderer) localSink = null
     }
 
     fun attachRemoteRenderer(renderer: SurfaceViewRenderer) {
@@ -337,8 +494,14 @@ object WhisperCallManager {
         runCatching { renderer.init(eglBase?.eglBaseContext, null) }
         renderer.setMirror(false)
         renderer.setEnableHardwareScaler(true)
+        remoteSink?.let { prev -> if (prev !== renderer) remoteVideoTrack?.removeSink(prev) }
         remoteSink = renderer
         remoteVideoTrack?.addSink(renderer)
+    }
+
+    fun detachRemoteRenderer(renderer: SurfaceViewRenderer) {
+        runCatching { remoteVideoTrack?.removeSink(renderer) }
+        if (remoteSink === renderer) remoteSink = null
     }
 
     private fun ensureFactory() {
@@ -515,9 +678,13 @@ object WhisperCallManager {
     private fun finishLocalOnly(state: String, note: String) {
         if (callEnded) return
         callEnded = true
+        activeCall.value?.let { sess ->
+            appContext?.let { com.godstales.app.notifications.NotificationHelper.cancelCallNotification(it, sess.callId) }
+        }
         callUiState.value = state
         statusNote.value = note
         teardownMedia()
+        onCallHistoryEvent.value = System.currentTimeMillis()
         mainHandler.postDelayed({ clearCall() }, 1600)
     }
 
