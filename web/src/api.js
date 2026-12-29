@@ -1,6 +1,11 @@
 const API_ORIGIN_KEY = "gods_tales_api_origin";
 const TOKEN_KEY = "gods_tales_jwt";
 const PRODUCTION_WEB_HOSTS = new Set(["godstales.dpdns.org", "www.godstales.dpdns.org"]);
+let inMemoryToken = null;
+
+try {
+  localStorage.removeItem(TOKEN_KEY);
+} catch (_) {}
 
 function isPrivateOrLocalHost(hostname) {
   const h = String(hostname || "").toLowerCase();
@@ -174,12 +179,14 @@ export function uploadMediaFile(file, onProgress) {
 }
 
 export function getToken() {
-  return localStorage.getItem(TOKEN_KEY);
+  return inMemoryToken;
 }
 
 export function setToken(token) {
-  if (token) localStorage.setItem(TOKEN_KEY, token);
-  else localStorage.removeItem(TOKEN_KEY);
+  inMemoryToken = token || null;
+  try {
+    localStorage.removeItem(TOKEN_KEY);
+  } catch (_) {}
 }
 
 async function request(path, options = {}) {
@@ -198,7 +205,9 @@ async function request(path, options = {}) {
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.error || `Request failed (${res.status})`);
+    const error = new Error(data.error || `Request failed (${res.status})`);
+    error.status = res.status;
+    throw error;
   }
   return data;
 }
@@ -212,7 +221,7 @@ export const api = {
   logout: () => request("/auth/logout", { method: "POST" }),
   getSessions: () => request("/auth/sessions"),
   revokeSession: (sessionId) => request(`/auth/sessions/${sessionId}`, { method: "DELETE" }),
-  deleteAccount: () => request("/auth/account", { method: "DELETE", body: JSON.stringify({ confirmation: "DELETE MY ACCOUNT" }) }),
+  deleteAccount: (confirmation) => request("/auth/account", { method: "DELETE", body: JSON.stringify({ confirmation }) }),
   me: () => request("/auth/me"),
 
   // Domain & Profile
@@ -444,6 +453,12 @@ export const api = {
 
   // Admin
   getAdminOverview: () => request("/admin/overview"),
+  getAdminStorage: () => request("/admin/storage"),
+  updateAdminStorage: (backup_relative_path) =>
+    request("/admin/storage", { method: "PATCH", body: JSON.stringify({ backup_relative_path }) }),
+  createAdminMediaBackup: () => request("/admin/storage/backup", { method: "POST", body: JSON.stringify({}) }),
+  promoteAdminMediaBackup: (backup_relative_path) =>
+    request("/admin/storage/promote-backup", { method: "POST", body: JSON.stringify({ backup_relative_path }) }),
   refundDpOrder: (orderId, reason = "Admin refund") =>
     request(`/admin/dp/orders/${encodeURIComponent(orderId)}/refund`, { method: "POST", body: JSON.stringify({ reason }) }),
   updatePolicy: (key, value) => request(`/admin/policies/${encodeURIComponent(key)}`, { method: "PATCH", body: JSON.stringify({ value }) }),

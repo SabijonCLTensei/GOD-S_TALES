@@ -42,7 +42,7 @@ gods-tales-app/
 │   ├── index.html
 │   └── src/
 │       ├── main.jsx
-│       ├── api.js                 # Live REST API client with JWT persistence
+│       ├── api.js                 # Live REST API client with cookie auth and in-memory bearer token
 │       ├── App.jsx                # Live API-connected application shell
 │       ├── DemoSandbox.jsx        # Separate standalone offline demo sandbox
 │       ├── components/            # Modular views (Domain, Heavenly, Worlds, Social, Concepts, DP, Admin)
@@ -85,6 +85,22 @@ docker-compose up --build
 - **Web Client**: `http://localhost:5173`
 - **Backend API**: `http://localhost:4000/api/health`
 - **PostgreSQL**: `localhost:5432` (auto-initialized with `database/schema.sql` and `database/seed.sql`)
+
+#### Store uploads on a Windows external drive
+The API stores uploaded media and private-message attachments in its upload directory. To use an external drive with Docker Desktop:
+
+1. Assign the drive a stable letter in Windows Disk Management and create a storage root on it, for example `D:\GODS_TALES_MEDIA`.
+2. Create a root `.env` file next to `docker-compose.yml` with:
+   ```dotenv
+   UPLOAD_HOST_PATH=D:/GODS_TALES_MEDIA
+   UPLOAD_RELATIVE_PATH=backend/uploads
+   ```
+3. Keep the drive connected before starting the stack with `docker-compose up --build`. Compose will refuse to start if the configured root is missing. Reconnect it with the same drive letter before restarting the stack; media URLs will work again once the drive is available.
+4. In the admin Media & Storage panel, set a backup folder relative to that root, such as `backups`. Both uploads and backups then persist on the external drive, and the admin panel can promote a verified backup as active storage.
+
+`UPLOAD_HOST_PATH` now means the **storage root**, not the upload folder. If an existing root `.env` points it at `D:/GODS_TALES_MEDIA/backend/uploads`, change it to `D:/GODS_TALES_MEDIA` and set `UPLOAD_RELATIVE_PATH=backend/uploads` so existing media remains in the same host folder.
+
+For a backend started directly on Windows instead of Docker, set `MEDIA_STORAGE_ROOT=D:/GODS_TALES_MEDIA` and `UPLOAD_DIR=D:/GODS_TALES_MEDIA/backend/uploads` in `backend/.env`, then restart the backend. The admin backup folder is chosen relative to `MEDIA_STORAGE_ROOT`, for example `backups`. The default remains `backend/uploads`. If the drive is disconnected, uploads will fail rather than being redirected to the default folder.
 
 ### Option B: Run Locally Without Docker (Embedded PostgreSQL)
 You can run the full Express + PostgreSQL schema locally using the built-in embedded PostgreSQL engine (`@electric-sql/pglite`) and start the Web client (or use its separate Offline Demo Sandbox):

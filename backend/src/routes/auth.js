@@ -1,6 +1,8 @@
 const express = require("express");
 const bcrypt = require("bcryptjs");
+const { rateLimit } = require("express-rate-limit");
 const { pool, withTransaction } = require("../config/db");
+const { getAccountMediaUrls, removeAccountMediaFiles } = require("../utils/deleteAccountMedia");
 const {
   createGodSession,
   setSessionCookie,
@@ -10,6 +12,22 @@ const {
 
 const router = express.Router();
 const loginAttempts = new Map();
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 120,
+  skipSuccessfulRequests: true,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: { error: "Too many failed sign-in requests. Try again in 15 minutes." }
+});
+const registrationLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 20,
+  skipSuccessfulRequests: true,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: { error: "Too many registration requests. Try again later." }
+});
 
 function normalizeName(value) {
   return String(value || "")
@@ -27,7 +45,7 @@ function containsDangerousKey(value) {
 }
 
 // POST /api/auth/register — "Register as God"
-router.post("/register", async (req, res) => {
+router.post("/register", registrationLimiter, async (req, res) => {
   try {
     if (containsDangerousKey(req.body)) {
       return res.status(400).json({ error: "Invalid registration fields." });
@@ -37,7 +55,7 @@ router.post("/register", async (req, res) => {
       return res.status(400).json({ error: "Email, Godname, Weakness (password), and a valid Primary Concept are required." });
     }
     if (age_confirmed !== true) {
-      return res.status(400).json({ error: "You must confirm that you are eligible to use this service." });
+      return res.status(400).json({ error: "You must confirm that you are at least 18 years old to use this service." });
     }
     if (privacy_consent !== true || terms_consent !== true) {
       return res.status(400).json({ error: "Privacy Policy and Terms of Service consent are required." });
@@ -139,7 +157,7 @@ router.post("/register", async (req, res) => {
 });
 
 // POST /api/auth/login — "Enter Domain"
-router.post("/login", async (req, res) => {
+router.post("/login", loginLimiter, async (req, res) => {
   try {
     const { godname, weakness, platform, device_label } = req.body;
     if (!godname || !weakness) {
@@ -287,40 +305,52 @@ router.delete("/account", requireAuth, async (req, res) => {
     if (confirmation !== "DELETE MY ACCOUNT") {
       return res.status(400).json({ error: "Type DELETE MY ACCOUNT to confirm." });
     }
+    const accountMediaUrls = await getAccountMediaUrls(godId);
 
     await withTransaction(async (client) => {
-      await client.query("DELETE FROM live_stream_participant WHERE god_id = $1", [godId]).catch(() => {});
-      await client.query("DELETE FROM live_stream_comment WHERE author_god_id = $1", [godId]).catch(() => {});
-      await client.query("DELETE FROM live_stream WHERE host_god_id = $1", [godId]).catch(() => {});
-      await client.query("DELETE FROM whisper_call WHERE caller_god_id = $1 OR recipient_god_id = $1", [godId]).catch(() => {});
-      await client.query("DELETE FROM private_message WHERE sender_god_id = $1 OR recipient_god_id = $1", [godId]).catch(() => {});
-      await client.query("DELETE FROM notification WHERE god_id = $1", [godId]).catch(() => {});
-      await client.query("DELETE FROM user_push_subscription WHERE god_id = $1", [godId]).catch(() => {});
-      await client.query("DELETE FROM user_notification_setting WHERE god_id = $1", [godId]).catch(() => {});
-      await client.query("DELETE FROM user_activity WHERE actor_god_id = $1 OR target_owner_god_id = $1", [godId]).catch(() => {});
-      await client.query("DELETE FROM dp_transaction WHERE sender_god_id = $1 OR recipient_god_id = $1", [godId]).catch(() => {});
-      await client.query("DELETE FROM dp_account WHERE god_id = $1", [godId]).catch(() => {});
-      await client.query("DELETE FROM dp_purchase_order WHERE god_id = $1", [godId]).catch(() => {});
-      await client.query("UPDATE user_session SET revoked_at = NOW() WHERE god_id = $1", [godId]).catch(() => {});
-      await client.query(
-        `UPDATE god
-         SET status = 'DELETED',
-             email = $2,
-             godname = $3,
-             domain_name = $4,
-             weakness_hash = $5,
-             updated_at = NOW()
-         WHERE god_id = $1`,
-        [godId, `deleted-${godId}@deleted.local`, `Deleted User ${godId.slice(0, 8)}`, `Deleted Domain ${godId.slice(0, 8)}`, require("crypto").randomBytes(32).toString("hex")]
+      if (req.god.is_admin) {
+        const admins = await client.query(
+          "SELECT COUNT(*)::int AS count FROM god WHERE is_admin = TRUE AND status = 'ACTIVE'"
+        );
+        if (admins.rows[0].count <= 1) {
+          const err = new Error("The last active admin account cannot be deleted.");
+          err.status = 409;
+          throw err;
+        }
+      }
+
+      const deleted = await client.query(
+        "DELETE FROM god WHERE god_id = $1 RETURNING god_id",
+        [godId]
       );
-      await client.query("DELETE FROM god_profile WHERE god_id = $1", [godId]).catch(() => {});
+      if (deleted.rows.length !== 1) {
+        const err = new Error("Account was not found or was already deleted.");
+        err.status = 404;
+        throw err;
+      }
     });
 
     clearSessionCookie(req, res);
-    return res.json({ message: "Account and associated personal data deleted." });
+    let cleanupFailures = [];
+    try {
+      cleanupFailures = await removeAccountMediaFiles(accountMediaUrls);
+    } catch (cleanupError) {
+      console.error("[DELETE /api/auth/account] Media cleanup failed:", cleanupError);
+      cleanupFailures = [cleanupError];
+    }
+    if (cleanupFailures.length > 0) {
+      console.error(`[DELETE /api/auth/account] ${cleanupFailures.length} active media file(s) need manual cleanup.`);
+      return res.status(202).json({
+        message: "Account and database records were deleted, but some active media files need administrator cleanup.",
+        media_cleanup_pending: cleanupFailures.length
+      });
+    }
+    return res.json({
+      message: "Account-linked database records and unshared active media files were deleted. Manual backup copies may remain."
+    });
   } catch (err) {
     console.error("[DELETE /api/auth/account]", err);
-    return res.status(500).json({ error: "Failed to delete account." });
+    return res.status(err.status || 500).json({ error: err.status ? err.message : "Failed to delete account." });
   }
 });
 

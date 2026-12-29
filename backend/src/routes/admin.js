@@ -1,9 +1,265 @@
 const express = require("express");
+const crypto = require("crypto");
+const fs = require("fs");
+const path = require("path");
 const { pool, withTransaction } = require("../config/db");
 const { getAllPolicies } = require("../config/policy");
+const {
+  assertNoSymlinkPath,
+  getStorageConfig,
+  getStorageRoot,
+  isWithinDirectory,
+  resolveStoragePath,
+  saveStorageConfig
+} = require("../config/mediaStorage");
 const { requireAuth, requireAdmin } = require("../middleware/auth");
 
 const router = express.Router();
+
+function pathsOverlap(first, second) {
+  return isWithinDirectory(first, second) || isWithinDirectory(second, first);
+}
+
+function hashFile(filePath) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash("sha256");
+    const stream = fs.createReadStream(filePath);
+    stream.on("data", (chunk) => hash.update(chunk));
+    stream.on("error", reject);
+    stream.on("end", () => resolve(hash.digest("hex")));
+  });
+}
+
+async function copyMediaTree(sourceDir, destinationDir, relativeDir = "", files = [], skippedSymlinks = 0) {
+  assertNoSymlinkPath(sourceDir);
+  const entries = await fs.promises.readdir(sourceDir, { withFileTypes: true });
+  let skipped = skippedSymlinks;
+  for (const entry of entries) {
+    if (!relativeDir && entry.name === "backup-manifest.json") continue;
+    const relativePath = path.join(relativeDir, entry.name);
+    const sourcePath = path.join(sourceDir, entry.name);
+    const targetPath = path.join(destinationDir, relativePath);
+    if (entry.isSymbolicLink()) {
+      skipped += 1;
+      continue;
+    }
+    assertNoSymlinkPath(sourcePath);
+    if (entry.isDirectory()) {
+      await fs.promises.mkdir(targetPath, { recursive: true });
+      skipped = await copyMediaTree(sourcePath, destinationDir, relativePath, files, skipped);
+      continue;
+    }
+    if (!entry.isFile()) continue;
+    await fs.promises.mkdir(path.dirname(targetPath), { recursive: true });
+    await fs.promises.copyFile(sourcePath, targetPath);
+    const sourceHash = await hashFile(sourcePath);
+    const backupHash = await hashFile(targetPath);
+    if (sourceHash !== backupHash) {
+      throw new Error(`Backup verification failed for ${relativePath}.`);
+    }
+    const stat = await fs.promises.stat(targetPath);
+    files.push({ path: relativePath.split(path.sep).join("/"), size_bytes: stat.size, sha256: backupHash });
+  }
+  return skipped;
+}
+
+async function collectBackupFiles(directory, relativeDir = "", files = []) {
+  const entries = await fs.promises.readdir(directory, { withFileTypes: true });
+  for (const entry of entries) {
+    const relativePath = path.join(relativeDir, entry.name);
+    const absolutePath = path.join(directory, entry.name);
+    if (entry.isSymbolicLink()) throw new Error("Verified backups cannot contain symbolic links.");
+    assertNoSymlinkPath(absolutePath);
+    if (entry.isDirectory()) {
+      await collectBackupFiles(absolutePath, relativePath, files);
+    } else if (entry.isFile() && relativePath !== "backup-manifest.json") {
+      files.push(relativePath.split(path.sep).join("/"));
+    }
+  }
+  return files;
+}
+
+async function verifyMediaBackup(backupDir) {
+  assertNoSymlinkPath(backupDir);
+  const manifestPath = path.join(backupDir, "backup-manifest.json");
+  assertNoSymlinkPath(manifestPath);
+  const manifest = JSON.parse(await fs.promises.readFile(manifestPath, "utf8"));
+  if (manifest.version !== 1 || !Array.isArray(manifest.files)) {
+    throw new Error("Backup manifest is invalid or unsupported.");
+  }
+  const actualFiles = (await collectBackupFiles(backupDir)).sort();
+  const manifestFiles = manifest.files.map((file) => String(file.path || "")).sort();
+  if (
+    actualFiles.length !== manifestFiles.length ||
+    actualFiles.some((filePath, index) => filePath !== manifestFiles[index])
+  ) {
+    throw new Error("Backup contents changed after its manifest was created. Create a new backup before promoting it.");
+  }
+  let totalBytes = 0;
+  for (const file of manifest.files) {
+    const relative = String(file.path || "").replace(/[\\/]+/g, path.sep);
+    if (!relative || path.isAbsolute(relative) || relative.split(path.sep).some((part) => part === ".." || part === ".")) {
+      throw new Error("Backup manifest contains an unsafe file path.");
+    }
+    const filePath = path.resolve(backupDir, relative);
+    if (!isWithinDirectory(backupDir, filePath)) throw new Error("Backup manifest path escaped its folder.");
+    assertNoSymlinkPath(filePath);
+    const stat = await fs.promises.stat(filePath);
+    if (!stat.isFile() || stat.size !== Number(file.size_bytes) || await hashFile(filePath) !== file.sha256) {
+      throw new Error(`Backup verification failed for ${file.path}.`);
+    }
+    totalBytes += stat.size;
+  }
+  return { file_count: manifest.files.length, total_bytes: totalBytes, created_at: manifest.created_at };
+}
+
+router.get("/storage", requireAuth, requireAdmin, async (_req, res) => {
+  try {
+    const config = await getStorageConfig();
+    const root = getStorageRoot();
+    await fs.promises.mkdir(root, { recursive: true });
+    assertNoSymlinkPath(root);
+    return res.json({
+      storage: {
+        active_relative_path: config.active_relative_path,
+        backup_relative_path: config.backup_relative_path,
+        last_backup_relative_path: config.last_backup_relative_path,
+        last_backup_at: config.last_backup_at,
+        root_ready: true
+      }
+    });
+  } catch (err) {
+    console.error("[GET /api/admin/storage]", err);
+    return res.status(500).json({ error: err.message || "Failed to load storage settings." });
+  }
+});
+
+router.patch("/storage", requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const current = await getStorageConfig();
+    const backupRelative = String(req.body?.backup_relative_path || "").trim();
+    const backupPath = resolveStoragePath(backupRelative);
+    const activePath = resolveStoragePath(current.active_relative_path);
+    if (pathsOverlap(activePath, backupPath)) {
+      return res.status(400).json({ error: "Backup destination cannot overlap the active upload folder." });
+    }
+    assertNoSymlinkPath(backupPath);
+
+    const updated = { ...current, backup_relative_path: backupRelative.replace(/[\\/]+/g, "/") };
+    const saved = await withTransaction(async (client) => {
+      const value = await saveStorageConfig(client, updated, req.god.god_id);
+      await client.query(
+        `INSERT INTO audit_log (actor_god_id, action_type, target_type, target_id, metadata)
+         VALUES ($1, 'MEDIA_BACKUP_DESTINATION_UPDATED', 'MEDIA_STORAGE', 'CONFIG', $2::jsonb)`,
+        [req.god.god_id, JSON.stringify({ backup_relative_path: updated.backup_relative_path })]
+      );
+      return value;
+    });
+    return res.json({ message: "Backup destination saved.", storage: saved });
+  } catch (err) {
+    console.error("[PATCH /api/admin/storage]", err);
+    return res.status(err.status || 500).json({ error: err.message || "Failed to save backup destination." });
+  }
+});
+
+router.post("/storage/backup", requireAuth, requireAdmin, async (req, res) => {
+  let createdBackupDir = null;
+  try {
+    const config = await getStorageConfig();
+    if (!config.backup_relative_path) {
+      return res.status(400).json({ error: "Set a backup destination before creating a backup." });
+    }
+    const root = getStorageRoot();
+    const sourceDir = resolveStoragePath(config.active_relative_path);
+    const backupBase = resolveStoragePath(config.backup_relative_path);
+    if (pathsOverlap(sourceDir, backupBase)) {
+      return res.status(400).json({ error: "Backup destination cannot overlap the active upload folder." });
+    }
+    await fs.promises.mkdir(sourceDir, { recursive: true });
+    await fs.promises.mkdir(backupBase, { recursive: true });
+    assertNoSymlinkPath(sourceDir);
+    assertNoSymlinkPath(backupBase);
+
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const folderName = `${stamp}-${crypto.randomBytes(3).toString("hex")}`;
+    createdBackupDir = path.join(backupBase, folderName);
+    await fs.promises.mkdir(createdBackupDir);
+    const files = [];
+    const skippedSymlinks = await copyMediaTree(sourceDir, createdBackupDir, "", files);
+    const createdAt = new Date().toISOString();
+    const manifest = { version: 1, created_at: createdAt, files };
+    await fs.promises.writeFile(
+      path.join(createdBackupDir, "backup-manifest.json"),
+      JSON.stringify(manifest, null, 2),
+      { flag: "wx" }
+    );
+    const verified = await verifyMediaBackup(createdBackupDir);
+    const relativeBackup = path.relative(root, createdBackupDir).split(path.sep).join("/");
+    const updated = {
+      ...config,
+      last_backup_relative_path: relativeBackup,
+      last_backup_at: createdAt
+    };
+    const saved = await withTransaction(async (client) => {
+      const value = await saveStorageConfig(client, updated, req.god.god_id);
+      await client.query(
+        `INSERT INTO audit_log (actor_god_id, action_type, target_type, target_id, metadata)
+         VALUES ($1, 'MEDIA_BACKUP_CREATED', 'MEDIA_STORAGE', $2, $3::jsonb)`,
+        [req.god.god_id, relativeBackup, JSON.stringify({ ...verified, skipped_symlinks: skippedSymlinks })]
+      );
+      return value;
+    });
+    return res.status(201).json({
+      message: "Media backup created and verified.",
+      storage: saved,
+      verification: { ...verified, skipped_symlinks: skippedSymlinks }
+    });
+  } catch (err) {
+    if (createdBackupDir) {
+      try {
+        await fs.promises.rm(createdBackupDir, { recursive: true, force: true });
+      } catch (cleanupError) {
+        console.error("[POST /api/admin/storage/backup] Failed to remove incomplete backup:", cleanupError);
+      }
+    }
+    console.error("[POST /api/admin/storage/backup]", err);
+    return res.status(err.status || 500).json({ error: err.message || "Failed to create and verify media backup." });
+  }
+});
+
+router.post("/storage/promote-backup", requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const config = await getStorageConfig();
+    const relativeBackup = String(req.body?.backup_relative_path || "").trim();
+    if (!relativeBackup || relativeBackup !== config.last_backup_relative_path) {
+      return res.status(400).json({ error: "Only the latest verified backup can be promoted." });
+    }
+    const backupDir = resolveStoragePath(relativeBackup);
+    const activeDir = resolveStoragePath(config.active_relative_path);
+    if (pathsOverlap(activeDir, backupDir)) {
+      return res.status(400).json({ error: "The selected backup overlaps the current active upload folder." });
+    }
+    const verification = await verifyMediaBackup(backupDir);
+    const updated = { ...config, active_relative_path: relativeBackup };
+    const saved = await withTransaction(async (client) => {
+      const value = await saveStorageConfig(client, updated, req.god.god_id);
+      await client.query(
+        `INSERT INTO audit_log (actor_god_id, action_type, target_type, target_id, metadata)
+         VALUES ($1, 'MEDIA_BACKUP_PROMOTED', 'MEDIA_STORAGE', $2, $3::jsonb)`,
+        [req.god.god_id, relativeBackup, JSON.stringify(verification)]
+      );
+      return value;
+    });
+    return res.json({
+      message: "Verified backup is now the active upload storage. The previous storage folder was not deleted.",
+      storage: saved,
+      verification
+    });
+  } catch (err) {
+    console.error("[POST /api/admin/storage/promote-backup]", err);
+    return res.status(err.status || 500).json({ error: err.message || "Failed to promote verified backup." });
+  }
+});
 
 // GET /api/admin/overview — Creation, Destruction & Modification governance center
 router.get("/overview", requireAuth, requireAdmin, async (_req, res) => {

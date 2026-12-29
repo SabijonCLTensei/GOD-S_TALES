@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Film, Volume2, VolumeX, Play, RotateCcw, AlertCircle } from "lucide-react";
+import { Film, Volume2, VolumeX, Play, Pause, RotateCcw, AlertCircle } from "lucide-react";
 import { resolveMediaUrl } from "../api";
 import { extractYouTubeEmbedUrl, getConceptGradient } from "../utils/cosmicArt";
 import { claimActiveVideo, releaseActiveVideo, useInViewport } from "../utils/useInViewport";
@@ -16,9 +16,9 @@ export default function VideoPlayer({
 }) {
   const videoRef = useRef(null);
   const { ref: containerRef, inView } = useInViewport({ rootMargin: "120px", threshold: 0.2 });
-  const [paused, setPaused] = useState(false);
+  const [paused, setPaused] = useState(true);
   const [loading, setLoading] = useState(false);
-  const [hasActivated, setHasActivated] = useState(variant === "theater" || (variant === "short" && isActive));
+  const [hasActivated, setHasActivated] = useState(variant === "theater");
   const [errorMsg, setErrorMsg] = useState(null);
   const [retryKey, setRetryKey] = useState(0);
 
@@ -30,18 +30,19 @@ export default function VideoPlayer({
     !resolvedUrl.startsWith("cosmic-reel://") &&
     !resolvedUrl.startsWith("lore://")
   );
+  const shouldLoadMedia = hasActivated;
 
   useEffect(() => {
     setErrorMsg(null);
     setLoading(false);
   }, [resolvedUrl, retryKey, isPlayableFile]);
 
-  // Activate loading only when actually in viewport (or explicitly active/theater)
+  // Defer media requests until the player is visible, except in theater mode.
   useEffect(() => {
-    if (inView || variant === "theater" || (variant === "short" && isActive)) {
+    if (inView || variant === "theater") {
       setHasActivated(true);
     }
-  }, [inView, variant, isActive]);
+  }, [inView, variant]);
 
   // Pause automatically when scrolled out of viewport so multiple videos never play simultaneously
   useEffect(() => {
@@ -56,14 +57,14 @@ export default function VideoPlayer({
   useEffect(() => {
     if (variant !== "short" || !videoRef.current) return;
     const vid = videoRef.current;
-    if (isActive && inView) {
+    if (isActive && inView && hasActivated) {
       claimActiveVideo(vid);
       vid.play().then(() => setPaused(false)).catch(() => setPaused(true));
     } else {
       vid.pause();
       releaseActiveVideo(vid);
     }
-  }, [isActive, inView, variant, resolvedUrl]);
+  }, [isActive, inView, variant, resolvedUrl, hasActivated]);
 
   useEffect(() => {
     return () => {
@@ -82,7 +83,7 @@ export default function VideoPlayer({
     if (!vid) return;
     if (vid.paused) {
       claimActiveVideo(vid);
-      vid.play().then(() => setPaused(false)).catch(() => {});
+      vid.play().then(() => setPaused(false)).catch(() => setPaused(true));
     } else {
       vid.pause();
       releaseActiveVideo(vid);
@@ -186,21 +187,25 @@ export default function VideoPlayer({
 
   if (variant === "short") {
     return (
-      <div ref={containerRef} className="short-video-wrapper" onClick={togglePlay}>
+      <div ref={containerRef} className="short-video-wrapper">
         <video
           key={retryKey}
           ref={videoRef}
-          src={resolvedUrl || undefined}
+          src={shouldLoadMedia ? resolvedUrl || undefined : undefined}
+          controls
           playsInline
           loop
           muted={muted}
-          preload="metadata"
+          preload={inView ? "metadata" : "none"}
           className="short-video-el"
           onLoadStart={() => { if (isActive) setLoading(true); }}
           onCanPlay={() => setLoading(false)}
           onPlaying={handlePlay}
           onWaiting={() => setLoading(true)}
-          onPause={() => { if (videoRef.current) releaseActiveVideo(videoRef.current); }}
+          onPause={() => {
+            if (videoRef.current) releaseActiveVideo(videoRef.current);
+            setPaused(true);
+          }}
           onError={() => { setLoading(false); setErrorMsg("This video file is unavailable, unsupported, or could not be streamed."); }}
         />
         {loading && (
@@ -213,12 +218,22 @@ export default function VideoPlayer({
             <Play size={30} color="#fff" />
           </div>
         )}
+        <button
+          type="button"
+          className="short-play-toggle"
+          onClick={togglePlay}
+          aria-label={paused ? "Play video" : "Pause video"}
+          title={paused ? "Play video" : "Pause video"}
+        >
+          {paused ? <Play size={16} /> : <Pause size={16} />}
+        </button>
         {typeof onToggleMute === "function" && (
           <button
             type="button"
             className="mute-pill"
             onClick={(e) => { e.stopPropagation(); onToggleMute(); }}
             title={muted ? "Unmute" : "Mute"}
+            aria-label={muted ? "Unmute video" : "Mute video"}
           >
             {muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
           </button>
@@ -234,9 +249,10 @@ export default function VideoPlayer({
         ref={videoRef}
         controls
         playsInline
-        preload="metadata"
+        muted={muted}
+        preload={inView ? "metadata" : "none"}
         autoPlay={variant === "theater"}
-        src={resolvedUrl || undefined}
+        src={shouldLoadMedia ? resolvedUrl || undefined : undefined}
         onLoadStart={() => setLoading(true)}
         onCanPlay={() => setLoading(false)}
         onPlaying={handlePlay}
@@ -254,9 +270,20 @@ export default function VideoPlayer({
         }}
       />
       {loading && (
-        <div style={{ position: "absolute", top: 10, right: 10, background: "rgba(0,0,0,0.68)", color: "#fff", padding: "0.2rem 0.55rem", borderRadius: 999, fontSize: "0.74rem", pointerEvents: "none" }}>
+        <div style={{ position: "absolute", top: 10, left: 10, background: "rgba(0,0,0,0.68)", color: "#fff", padding: "0.2rem 0.55rem", borderRadius: 999, fontSize: "0.74rem", pointerEvents: "none" }}>
           Buffering…
         </div>
+      )}
+      {typeof onToggleMute === "function" && (
+        <button
+          type="button"
+          className="mute-pill"
+          onClick={onToggleMute}
+          title={muted ? "Unmute" : "Mute"}
+          aria-label={muted ? "Unmute video" : "Mute video"}
+        >
+          {muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
+        </button>
       )}
     </div>
   );

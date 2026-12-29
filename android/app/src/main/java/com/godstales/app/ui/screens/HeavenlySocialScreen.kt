@@ -1197,6 +1197,8 @@ private fun ShortsVerticalPagerTab(
                         autoPlay = isActive,
                         muted = muted,
                         useController = false,
+                        showMuteButton = false,
+                        showPlaybackButton = true,
                         modifier = Modifier.fillMaxSize()
                     )
                 } else if (item.mediaType == "IMAGE" && item.mediaUrl.isNotBlank()) {
@@ -1257,7 +1259,7 @@ private fun ShortsVerticalPagerTab(
                         ) {
                             Icon(
                                 imageVector = if (muted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
-                                contentDescription = "Mute",
+                                contentDescription = if (muted) "Unmute video" else "Mute video",
                                 tint = TuxColors.TextPrimary,
                                 modifier = Modifier.size(18.dp)
                             )

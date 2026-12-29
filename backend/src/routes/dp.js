@@ -211,25 +211,25 @@ function getWebhookSecret() {
   return (process.env.PAYMONGO_WEBHOOK_SECRET || process.env.PAYMENT_WEBHOOK_SECRET || "").trim();
 }
 
-function verifyWebhookSignature(rawPayload, signatureHeader, secret) {
+function verifyWebhookSignature(rawPayload, signatureHeader, secret, liveMode) {
   if (!secret || !signatureHeader) return false;
   const crypto = require("crypto");
-  // Support raw hex HMAC-SHA256 or PayMongo-style "t=...,te=...,li=..." header
-  let candidate = String(signatureHeader).trim();
-  let signedBody = rawPayload;
-  if (candidate.includes("te=") || candidate.includes("li=")) {
-    const parts = {};
-    candidate.split(",").forEach((kv) => {
-      const [k, v] = kv.split("=");
-      if (k && v) parts[k.trim()] = v.trim();
-    });
-    const ts = parts.t || "";
-    candidate = parts.li || parts.te || "";
-    signedBody = `${ts}.${rawPayload}`;
-  }
-  const expected = crypto.createHmac("sha256", secret).update(signedBody).digest("hex");
-  const a = Buffer.from(expected, "utf8");
-  const b = Buffer.from(candidate, "utf8");
+  const parts = {};
+  String(signatureHeader).split(",").forEach((kv) => {
+    const [key, value] = kv.split("=");
+    if (key && value) parts[key.trim()] = value.trim();
+  });
+  const timestamp = Number(parts.t);
+  if (!Number.isFinite(timestamp) || Math.abs(Date.now() / 1000 - timestamp) > 300) return false;
+  const candidate = liveMode ? parts.li : parts.te;
+  if (!candidate || !/^[a-f0-9]{64}$/i.test(candidate)) return false;
+
+  const expected = crypto.createHmac("sha256", secret)
+    .update(`${parts.t}.${rawPayload.toString("utf8")}`)
+    .digest();
+  const actual = Buffer.from(candidate, "hex");
+  const a = expected;
+  const b = actual;
   if (a.length !== b.length) return false;
   return crypto.timingSafeEqual(a, b);
 }
@@ -300,7 +300,7 @@ router.post("/purchase/initiate", requireAuth, async (req, res) => {
     // Create real PayMongo Checkout Session when secret key is configured
     const authHeader = "Basic " + Buffer.from(`${paymongoKey}:`).toString("base64");
     const webOrigin = (process.env.PUBLIC_WEB_ORIGIN || "https://godstales.dpdns.org").replace(/\/+$/, "");
-    const pmResp = await fetch("https://api.paymongo.com/v1/checkout_sessions", {
+    const pmResp = await fetch("https://api.paymongo.com/v2/checkout_sessions", {
       method: "POST",
       headers: {
         Authorization: authHeader,
@@ -309,8 +309,6 @@ router.post("/purchase/initiate", requireAuth, async (req, res) => {
       body: JSON.stringify({
         data: {
           attributes: {
-            description: `GOD'S TALES — ${dpAmount.toLocaleString()} DP`,
-            send_email_receipt: true,
             payment_method_types: ["gcash", "paymaya", "card"],
             line_items: [{
               currency: "PHP",
@@ -318,18 +316,29 @@ router.post("/purchase/initiate", requireAuth, async (req, res) => {
               name: pkg.title || `${dpAmount} DP`,
               quantity: 1
             }],
-            metadata: { order_id: order.order_id, god_id: godId },
+            reference_number: String(order.order_id),
             success_url: `${webOrigin}/?tab=DP&order=${encodeURIComponent(order.order_id)}&status=pending`,
             cancel_url: `${webOrigin}/?tab=DP&order=${encodeURIComponent(order.order_id)}&status=cancelled`
           }
         }
       })
     });
-    const pmData = await pmResp.json().catch(() => ({}));
+    let pmData;
+    try {
+      pmData = await pmResp.json();
+    } catch (parseError) {
+      await pool.query("UPDATE dp_purchase_order SET status = 'FAILED' WHERE order_id = $1", [order.order_id]);
+      console.error("[POST /api/dp/purchase/initiate] Invalid PayMongo response:", parseError);
+      return res.status(502).json({ error: "Payment provider returned an unreadable checkout response." });
+    }
     if (!pmResp.ok || !pmData?.data?.attributes?.checkout_url) {
-      await pool.query("UPDATE dp_purchase_order SET status = 'FAILED' WHERE order_id = $1", [order.order_id]).catch(() => {});
+      await pool.query("UPDATE dp_purchase_order SET status = 'FAILED' WHERE order_id = $1", [order.order_id]);
       return res.status(502).json({ error: "Payment provider failed to create checkout session." });
     }
+    await pool.query(
+      "UPDATE dp_purchase_order SET provider_tx_id = $1 WHERE order_id = $2 AND status = 'PENDING'",
+      [pmData.data.id, order.order_id]
+    );
 
     return res.status(201).json({
       message: "Checkout session created. DP will be credited after verified payment confirmation.",
@@ -350,34 +359,47 @@ router.post("/purchase/webhook", async (req, res) => {
     if (!secret) {
       return res.status(503).json({ error: "Payment webhook secret is not configured on the server." });
     }
-    const sigHeader = req.headers["paymongo-signature"] || req.headers["x-webhook-signature"] || req.body?.signature || "";
-    const rawBody = JSON.stringify(req.body || {});
-    if (!verifyWebhookSignature(rawBody, sigHeader, secret)) {
+    if (!Buffer.isBuffer(req.rawBody)) {
+      return res.status(400).json({ error: "Raw webhook body is required for signature verification." });
+    }
+    const event = req.body?.data;
+    const eventAttributes = event?.attributes || {};
+    const liveMode = eventAttributes.livemode === true;
+    const sigHeader = req.headers["paymongo-signature"] || "";
+    if (!verifyWebhookSignature(req.rawBody, sigHeader, secret, liveMode)) {
       return res.status(401).json({ error: "Invalid webhook signature." });
     }
 
-    const { order_id, provider_tx_id, status } = req.body || {};
-    const nextStatus = String(status || "COMPLETED").toUpperCase();
-    if (!order_id) {
-      return res.status(400).json({ error: "Missing order_id." });
+    if (String(process.env.PAYMONGO_SECRET_KEY || "").startsWith("sk_live_") !== liveMode) {
+      return res.status(401).json({ error: "Webhook mode does not match the configured PayMongo key." });
+    }
+    if (eventAttributes.type !== "checkout_session.payment.paid") {
+      return res.json({ message: "Signed event acknowledged; no DP purchase action was needed." });
     }
 
-    if (nextStatus === "FAILED" || nextStatus === "CANCELLED") {
-      await pool.query(
-        "UPDATE dp_purchase_order SET status = 'FAILED' WHERE order_id = $1 AND status = 'PENDING'",
-        [order_id]
-      );
-      return res.json({ message: "Order marked as failed.", order_id });
+    const session = eventAttributes.data;
+    const sessionAttributes = session?.attributes || {};
+    const orderId = String(sessionAttributes.reference_number || "");
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(orderId)) {
+      return res.status(400).json({ error: "Checkout session has no valid GOD'S TALES order reference." });
     }
-
-    if (nextStatus !== "COMPLETED" && nextStatus !== "PAID") {
-      return res.status(400).json({ error: "Unsupported webhook payment status." });
+    const paidPayments = (sessionAttributes.payments || []).filter(
+      (payment) => String(payment?.attributes?.status || "").toLowerCase() === "paid"
+    );
+    if (paidPayments.length !== 1) {
+      return res.status(400).json({ error: "Checkout session must contain exactly one verified paid payment." });
+    }
+    const payment = paidPayments[0];
+    const paymentAttributes = payment.attributes || {};
+    const paidAmount = Number(paymentAttributes.amount);
+    if (!Number.isSafeInteger(paidAmount) || String(paymentAttributes.currency || "").toUpperCase() !== "PHP") {
+      return res.status(400).json({ error: "Paid payment amount or currency is invalid." });
     }
 
     const result = await withTransaction(async (client) => {
       const orderRes = await client.query(
-        "SELECT * FROM dp_purchase_order WHERE order_id = $1 FOR UPDATE",
-        [order_id]
+        "SELECT * FROM dp_purchase_order WHERE order_id::text = $1 FOR UPDATE",
+        [orderId]
       );
       if (orderRes.rows.length === 0) {
         const err = new Error("Purchase order not found.");
@@ -386,6 +408,11 @@ router.post("/purchase/webhook", async (req, res) => {
       }
 
       const order = orderRes.rows[0];
+      if (Math.round(Number(order.php_amount) * 100) !== paidAmount) {
+        const err = new Error("Paid amount does not match the server-side purchase order.");
+        err.status = 409;
+        throw err;
+      }
       if (order.status === "COMPLETED") {
         return { message: "Order already completed.", order, duplicate: true };
       }
@@ -399,7 +426,7 @@ router.post("/purchase/webhook", async (req, res) => {
         `UPDATE dp_purchase_order
          SET status = 'COMPLETED', provider_tx_id = $1, completed_at = NOW()
          WHERE order_id = $2`,
-        [provider_tx_id || `TX_${Date.now()}`, order_id]
+        [payment.id || session.id, orderId]
       );
 
       await client.query(
@@ -414,7 +441,7 @@ router.post("/purchase/webhook", async (req, res) => {
          (idempotency_key, tx_type, recipient_god_id, recipient_credit, newly_issued_amount, note)
          VALUES ($1, 'GENESIS_GRANT', $2, $3, $3, $4)`,
         [
-          `WEBHOOK_${order_id}`,
+          `WEBHOOK_${orderId}`,
           order.god_id,
           dpToCredit,
           `Purchased ${dpToCredit} DP for ₱${order.php_amount} PHP via ${order.payment_provider}`

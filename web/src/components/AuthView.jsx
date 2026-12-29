@@ -176,7 +176,7 @@ export default function AuthView({ onAuthSuccess, onOpenDemoSandbox, notify }) {
             <div style={{ display: "grid", gap: "0.55rem", marginTop: "0.9rem", fontSize: "0.78rem" }}>
               <label style={{ display: "flex", gap: "0.5rem", alignItems: "flex-start" }}>
                 <input type="checkbox" checked={ageConfirmed} onChange={(e) => setAgeConfirmed(e.target.checked)} required />
-                <span>I confirm that I am 18 or older, or I have verifiable parental/guardian consent.</span>
+                <span>I confirm that I am 18 or older. GOD'S TALES currently does not accept users under 18.</span>
               </label>
               <label style={{ display: "flex", gap: "0.5rem", alignItems: "flex-start" }}>
                 <input type="checkbox" checked={privacyConsent} onChange={(e) => setPrivacyConsent(e.target.checked)} required />

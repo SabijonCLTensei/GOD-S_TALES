@@ -47,7 +47,7 @@ export default function DivinePowerView({ activeGod, onRefreshDashboard, notify 
     if (!recipientId || spendNum <= 0) return;
     setSending(true);
     try {
-      const idempotency_key = `gift-${activeGod.god_id}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const idempotency_key = `gift-${activeGod.god_id}-${crypto.randomUUID()}`;
       const res = await api.sendGift10x({
         recipient_god_id: recipientId,
         spend_amount: spendNum,

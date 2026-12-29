@@ -46,6 +46,11 @@ export default function AdminView({ notify, onRefreshDashboard }) {
   const [gameDrafts, setGameDrafts] = useState({});
   const [previewGameId, setPreviewGameId] = useState(null);
   const [jsonDrafts, setJsonDrafts] = useState({});
+  const [adminStorage, setAdminStorage] = useState(null);
+  const [backupPathDraft, setBackupPathDraft] = useState("");
+  const [storageError, setStorageError] = useState("");
+  const [storageBusy, setStorageBusy] = useState("");
+  const [backupVerification, setBackupVerification] = useState(null);
 
   const loadAdmin = async () => {
     try {
@@ -69,6 +74,14 @@ export default function AdminView({ notify, onRefreshDashboard }) {
         };
       }
       setGameDrafts(nextDrafts);
+      try {
+        const storageRes = await api.getAdminStorage();
+        setAdminStorage(storageRes.storage);
+        setBackupPathDraft(storageRes.storage.backup_relative_path || "");
+        setStorageError("");
+      } catch (storageErr) {
+        setStorageError(storageErr.message || "Could not load admin storage settings.");
+      }
     } catch (err) {
       notify(err.message);
     }
@@ -110,6 +123,53 @@ export default function AdminView({ notify, onRefreshDashboard }) {
       await Promise.all([loadAdmin(), onRefreshDashboard ? onRefreshDashboard() : Promise.resolve()]);
     } catch (err) {
       notify(err.message);
+    }
+  };
+
+  const saveBackupPath = async () => {
+    setStorageBusy("save");
+    try {
+      const res = await api.updateAdminStorage(backupPathDraft);
+      setAdminStorage(res.storage);
+      setStorageError("");
+      notify(res.message);
+    } catch (err) {
+      setStorageError(err.message || "Could not save backup destination.");
+    } finally {
+      setStorageBusy("");
+    }
+  };
+
+  const createMediaBackup = async () => {
+    setStorageBusy("backup");
+    setBackupVerification(null);
+    try {
+      const res = await api.createAdminMediaBackup();
+      setAdminStorage(res.storage);
+      setBackupPathDraft(res.storage.backup_relative_path || "");
+      setBackupVerification(res.verification);
+      setStorageError("");
+      notify(res.message);
+    } catch (err) {
+      setStorageError(err.message || "Could not create and verify backup.");
+    } finally {
+      setStorageBusy("");
+    }
+  };
+
+  const promoteMediaBackup = async () => {
+    const backup = adminStorage?.last_backup_relative_path;
+    if (!backup || !window.confirm(`Use the verified backup "${backup}" as the active upload storage? The current folder will not be deleted.`)) return;
+    setStorageBusy("promote");
+    try {
+      const res = await api.promoteAdminMediaBackup(backup);
+      setAdminStorage(res.storage);
+      setStorageError("");
+      notify(res.message);
+    } catch (err) {
+      setStorageError(err.message || "Could not promote the verified backup.");
+    } finally {
+      setStorageBusy("");
     }
   };
 
@@ -448,7 +508,58 @@ export default function AdminView({ notify, onRefreshDashboard }) {
 
       {/* 11. MEDIA & STORAGE */}
       {activeCategory === "11. Media & Storage" && (
-        renderPolicyEditor("OD-10_MEDIA_LIMITS", "Media Upload Limits & Formats", "Configure maximum upload sizes and allowed media categories.")
+        <div className="grid-2">
+          {renderPolicyEditor("OD-10_MEDIA_LIMITS", "Media Upload Limits & Formats", "Configure maximum upload sizes and allowed media categories.")}
+          <div className="card">
+            <h3 style={{ marginTop: 0 }}>Upload Backup & Active Storage</h3>
+            <p style={{ fontSize: "0.82rem", color: "var(--text-muted)" }}>
+              Choose a server-side folder relative to MEDIA_STORAGE_ROOT. Set MEDIA_STORAGE_ROOT once in the backend environment; the browser cannot browse the server's drives.
+            </p>
+            {storageError && <p role="alert" style={{ color: "var(--rose)", fontSize: "0.84rem" }}>{storageError}</p>}
+            {adminStorage && (
+              <div style={{ fontSize: "0.82rem", marginBottom: "0.75rem" }}>
+                <div><strong>Active upload folder:</strong> <code>{adminStorage.active_relative_path || "(storage root)"}</code></div>
+                <div><strong>Backup destination:</strong> <code>{adminStorage.backup_relative_path || "Not set"}</code></div>
+                <div><strong>Latest backup:</strong> <code>{adminStorage.last_backup_relative_path || "None"}</code></div>
+                {adminStorage.last_backup_at && <div><strong>Created:</strong> {new Date(adminStorage.last_backup_at).toLocaleString()}</div>}
+              </div>
+            )}
+            <label className="label" htmlFor="media-backup-destination">Backup folder under MEDIA_STORAGE_ROOT</label>
+            <input
+              id="media-backup-destination"
+              className="input"
+              value={backupPathDraft}
+              onChange={(e) => setBackupPathDraft(e.target.value)}
+              placeholder="backups/external-drive"
+              disabled={Boolean(storageBusy)}
+            />
+            <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginTop: "0.65rem" }}>
+              <button className="btn" type="button" onClick={saveBackupPath} disabled={Boolean(storageBusy) || !backupPathDraft.trim()}>
+                {storageBusy === "save" ? "Saving…" : "Save Destination"}
+              </button>
+              <button className="btn btn-primary" type="button" onClick={createMediaBackup} disabled={Boolean(storageBusy) || !adminStorage?.backup_relative_path}>
+                {storageBusy === "backup" ? "Copying & Verifying…" : "Create Verified Backup"}
+              </button>
+              <button
+                className="btn"
+                type="button"
+                onClick={promoteMediaBackup}
+                disabled={Boolean(storageBusy) || !adminStorage?.last_backup_relative_path}
+              >
+                {storageBusy === "promote" ? "Promoting…" : "Use Latest Backup as Storage"}
+              </button>
+            </div>
+            {backupVerification && (
+              <p role="status" style={{ fontSize: "0.82rem", color: "var(--emerald)" }}>
+                Verified {backupVerification.file_count} files ({(backupVerification.total_bytes / (1024 * 1024)).toFixed(1)} MB).
+                {backupVerification.skipped_symlinks > 0 && ` Skipped ${backupVerification.skipped_symlinks} symbolic links.`}
+              </p>
+            )}
+            <p style={{ fontSize: "0.76rem", color: "var(--text-muted)", marginBottom: 0 }}>
+              Backups are copied and SHA-256 verified; the app never deletes the previous active folder. Keep the drive connected and retain a separate backup before promoting.
+            </p>
+          </div>
+        </div>
       )}
 
       {/* 12. SECURITY & PRIVACY */}

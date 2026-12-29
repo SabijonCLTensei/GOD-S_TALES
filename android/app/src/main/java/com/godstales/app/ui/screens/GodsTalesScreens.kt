@@ -184,7 +184,7 @@ fun LoginOrRegisterScreen(repo: UniverseRepository) {
                         OutlinedTextField(value = selectedConcept, onValueChange = { selectedConcept = it }, label = { Text("Primary Concept (Time, Fire, Water...)") }, colors = tuxTextFieldColors(), modifier = Modifier.fillMaxWidth(), singleLine = true)
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(checked = ageConfirmed, onCheckedChange = { ageConfirmed = it })
-                            Text("I am 18+ or have parent/guardian consent.", color = TuxColors.TextSecondary, fontSize = 12.sp)
+                            Text("I confirm that I am 18 or older. Users under 18 are not accepted.", color = TuxColors.TextSecondary, fontSize = 12.sp)
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(checked = privacyConsent, onCheckedChange = { privacyConsent = it })
@@ -1767,6 +1767,7 @@ fun AdvancedSettingsTab(
     val scope = rememberCoroutineScope()
     var showUpdateDialog by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
+    var deleteConfirmationText by remember { mutableStateOf("") }
     var latestVersionTag by remember { mutableStateOf("v2.1.0") }
 
     val fontScale = repo.fontScale.value
@@ -1818,7 +1819,10 @@ fun AdvancedSettingsTab(
                 }
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(
-                    onClick = { showDeleteDialog = true },
+                    onClick = {
+                        deleteConfirmationText = ""
+                        showDeleteDialog = true
+                    },
                     shape = RoundedCornerShape(TuxRadius.pill),
                     border = BorderStroke(1.dp, TuxColors.WarningCoral),
                     modifier = Modifier.fillMaxWidth()
@@ -1948,23 +1952,46 @@ fun AdvancedSettingsTab(
 
     if (showDeleteDialog) {
         AlertDialog(
-            onDismissRequest = { showDeleteDialog = false },
+            onDismissRequest = {
+                showDeleteDialog = false
+                deleteConfirmationText = ""
+            },
             containerColor = TuxColors.ElevatedCard,
             title = { Text("Delete account?", color = TuxColors.WarningCoral) },
-            text = { Text("This permanently deletes your account, posts, whispers, DP history, stories, and sessions. This cannot be undone.") },
+            text = {
+                Column {
+                    Text("This permanently deletes your account and account-linked database records, including posts, Whispers, DP records, stories, and sessions. Unshared files in active storage are removed when possible; copies in manual backups or previous storage folders may remain. This cannot be undone.")
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = deleteConfirmationText,
+                        onValueChange = { deleteConfirmationText = it },
+                        label = { Text("Type DELETE MY ACCOUNT") },
+                        colors = tuxTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                }
+            },
             confirmButton = {
                 Button(
                     onClick = {
                         showDeleteDialog = false
                         scope.launch {
-                            onNotify(repo.deleteAccount())
+                            onNotify(repo.deleteAccount(deleteConfirmationText))
+                            deleteConfirmationText = ""
                         }
                     },
+                    enabled = deleteConfirmationText == "DELETE MY ACCOUNT",
                     colors = ButtonDefaults.buttonColors(containerColor = TuxColors.WarningCoral, contentColor = Color.White),
                     shape = RoundedCornerShape(TuxRadius.pill)
                 ) { Text("Delete Permanently") }
             },
-            dismissButton = { TextButton(onClick = { showDeleteDialog = false }) { Text("Cancel") } }
+            dismissButton = {
+                TextButton(onClick = {
+                    showDeleteDialog = false
+                    deleteConfirmationText = ""
+                }) { Text("Cancel") }
+            }
         )
     }
 

@@ -66,6 +66,14 @@ services:
       HLS_BASE_URL: http://${STREAMING_HOST:-localhost}:8888
       WHIP_BASE_URL: http://${STREAMING_HOST:-localhost}:8889
       WHEP_BASE_URL: http://${STREAMING_HOST:-localhost}:8889
+      MEDIA_STORAGE_ROOT: /media
+      UPLOAD_DIR: /media/${UPLOAD_RELATIVE_PATH:-uploads}
+    volumes:
+      - type: bind
+        source: ${UPLOAD_HOST_PATH:-./backend}
+        target: /media
+        bind:
+          create_host_path: false
     ports:
       - "4000:4000"
     depends_on:

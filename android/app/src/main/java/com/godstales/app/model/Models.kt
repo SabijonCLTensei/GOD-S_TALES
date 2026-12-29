@@ -436,6 +436,27 @@ data class AdminOverviewResponse(
     val metrics: AdminMetrics = AdminMetrics()
 )
 
+data class AdminStorageResponse(
+    val storage: AdminStorageInfo = AdminStorageInfo(),
+    val verification: AdminBackupVerification? = null,
+    val message: String = ""
+)
+
+data class AdminStorageInfo(
+    @SerializedName("active_relative_path") val activeRelativePath: String = "",
+    @SerializedName("backup_relative_path") val backupRelativePath: String = "",
+    @SerializedName("last_backup_relative_path") val lastBackupRelativePath: String = "",
+    @SerializedName("last_backup_at") val lastBackupAt: String? = null,
+    @SerializedName("root_ready") val rootReady: Boolean = false
+)
+
+data class AdminBackupVerification(
+    @SerializedName("file_count") val fileCount: Int = 0,
+    @SerializedName("total_bytes") val totalBytes: Long = 0L,
+    @SerializedName("skipped_symlinks") val skippedSymlinks: Int = 0,
+    @SerializedName("created_at") val createdAt: String? = null
+)
+
 data class AuthResponse(
     val message: String? = null,
     val token: String = "",

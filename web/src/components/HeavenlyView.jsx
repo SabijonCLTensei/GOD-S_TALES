@@ -30,6 +30,8 @@ export default function HeavenlyView({
     following_feed: [],
     trending_tags: []
   });
+  const [feedLoading, setFeedLoading] = useState(true);
+  const [feedError, setFeedError] = useState("");
   const [leaderboard, setLeaderboard] = useState([]);
   const [sortBy, setSortBy] = useState("angels");
   const [messages, setMessages] = useState([]);
@@ -57,11 +59,13 @@ export default function HeavenlyView({
   }, [subMode]);
 
   const loadAll = async (sort = sortBy) => {
+    setFeedLoading(true);
+    setFeedError("");
     try {
       const [feedRes, discoverRes, fypRes, lbRes, msgRes] = await Promise.all([
         api.getFeed().catch(() => ({ feed: [] })),
         api.getDiscover().catch(() => ({ recommended_gods: [], recommended_worlds: [] })),
-        api.getFyp().catch(() => ({})),
+        api.getFyp(),
         api.getLeaderboard(sort).catch(() => ({ leaderboard: [] })),
         api.getMessages().catch(() => ({ messages: [] }))
       ]);
@@ -86,7 +90,10 @@ export default function HeavenlyView({
         }
       }
     } catch (err) {
+      setFeedError(err.message || "The feed could not be loaded.");
       notify(err.message);
+    } finally {
+      setFeedLoading(false);
     }
   };
 
@@ -364,6 +371,8 @@ export default function HeavenlyView({
           activeGod={activeGod}
           dashboard={dashboard}
           fyp={fyp}
+          isFeedLoading={feedLoading}
+          feedError={feedError}
           savedBookmarkKeys={savedBookmarkKeys}
           onOpenGod={onOpenGod}
           onOpenWorld={onOpenWorld}

@@ -13,6 +13,7 @@ node_modules/
 web/dist/
 web/.vite/
 backend/.env
+.env
 
 # User Uploads & Archives
 backend/uploads/*

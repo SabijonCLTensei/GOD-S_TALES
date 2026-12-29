@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Help and Privacy FAQ - GOD'S TALES</title>
+  <style>
+    body { max-width: 800px; margin: 3rem auto; padding: 1rem; font-family: system-ui, sans-serif; line-height: 1.65; }
+    input, button { font: inherit; padding: .6rem .8rem; }
+    input { width: 100%; margin: .75rem 0 1rem; }
+    details { border: 1px solid #bbb; border-radius: 8px; padding: .75rem; margin: .6rem 0; }
+    summary { cursor: pointer; font-weight: 700; }
+    .modal-backdrop { position: fixed; inset: 0; display: grid; place-items: center; padding: 1rem; background: #000a; }
+    .modal { max-width: 560px; width: 100%; padding: 1.25rem; background: white; color: #111; border-radius: 12px; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <nav><a href="/">GOD'S TALES</a> · <a href="/legal/privacy.html">Privacy Policy</a> · <a href="/legal/data-deletion.html">Delete data</a></nav>
+    <h1>Help and Privacy FAQ</h1>
+    <label for="faq-search">Search help topics</label>
+    <input id="faq-search" type="search" placeholder="Search account, privacy, DP, AI…">
+    <button id="privacy-open" type="button">Quick privacy summary</button>
+
+    <section id="faq-list" aria-label="Frequently asked questions">
+      <details>
+        <summary>Who can create an account?</summary>
+        <p>Users must be 18 or older. GOD'S TALES currently does not accept users under 18.</p>
+      </details>
+      <details>
+        <summary>How do I delete my account?</summary>
+        <p>Open Settings, expand Danger Zone, and type DELETE MY ACCOUNT. Account-linked database records are removed. Uploaded media in manual backups may remain until those backups are separately removed. <a href="/legal/data-deletion.html">Read deletion instructions.</a></p>
+      </details>
+      <details>
+        <summary>Are Whispers end-to-end encrypted?</summary>
+        <p>No. Whispers are private app messages for their participants, but do not treat them as end-to-end encrypted or use them for highly sensitive information.</p>
+      </details>
+      <details>
+        <summary>Are the stories real history or religious advice?</summary>
+        <p>No. GOD'S TALES contains fictional, AI-generated or AI-assisted storytelling. It is not verified history or professional advice. Bible-inspired works are original and do not reproduce NIV or ESV text.</p>
+      </details>
+      <details>
+        <summary>Can I cash out Divine Points?</summary>
+        <p>No. DP is an in-app virtual balance with no cash-out. See the <a href="/legal/refund.html">DP Purchase and Refund Policy</a> for failed or duplicate charges.</p>
+      </details>
+      <details>
+        <summary>Where are uploaded files stored?</summary>
+        <p>The operator's personal server and configured external drive are used for app storage. A server administrator may create separate backups. Keep your own copy of important work.</p>
+      </details>
+    </section>
+
+    <div id="privacy-modal" class="modal-backdrop" hidden>
+      <section class="modal" role="dialog" aria-modal="true" aria-labelledby="privacy-title">
+        <h2 id="privacy-title">Privacy in brief</h2>
+        <p>The service processes account details, published content, messages, DP/order records, and technical session information to operate GOD'S TALES. Cloudflare routes and protects network traffic; payment providers handle their checkout. The operator hosts the app on personal hardware in Dinagat Islands, Philippines.</p>
+        <p>Ask to access, correct, or delete your data using the contact in the <a href="/legal/privacy.html">full Privacy Policy</a>. Manual media backup copies may persist until the operator removes them.</p>
+        <button id="privacy-close" type="button">Close</button>
+      </section>
+    </div>
+  </main>
+  <script>
+    const search = document.getElementById("faq-search");
+    const items = Array.from(document.querySelectorAll("#faq-list details"));
+    search.addEventListener("input", () => {
+      const query = search.value.trim().toLowerCase();
+      items.forEach((item) => { item.hidden = !item.textContent.toLowerCase().includes(query); });
+    });
+    const modal = document.getElementById("privacy-modal");
+    const openButton = document.getElementById("privacy-open");
+    const closeButton = document.getElementById("privacy-close");
+    openButton.addEventListener("click", () => { modal.hidden = false; closeButton.focus(); });
+    closeButton.addEventListener("click", () => { modal.hidden = true; openButton.focus(); });
+    modal.addEventListener("click", (event) => {
+      if (event.target === modal) { modal.hidden = true; openButton.focus(); }
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && !modal.hidden) { modal.hidden = true; openButton.focus(); }
+    });
+  </script>
+</body>
+</html>

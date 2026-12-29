@@ -23,7 +23,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -188,6 +192,8 @@ fun ExoVideoPlayer(
     muted: Boolean = false,
     useController: Boolean = true,
     preserveAspectRatio: Boolean = false,
+    showMuteButton: Boolean = true,
+    showPlaybackButton: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -221,6 +227,8 @@ fun ExoVideoPlayer(
 
     var videoAspect by remember(resolved) { mutableStateOf<Float?>(null) }
     var isBuffering by remember(resolved) { mutableStateOf(true) }
+    var isPlayerPlaying by remember(resolved) { mutableStateOf(false) }
+    var playerMuted by remember(resolved) { mutableStateOf(muted) }
     var playbackError by remember(resolved) { mutableStateOf<String?>(null) }
 
     val player = remember(resolved) {
@@ -247,6 +255,10 @@ fun ExoVideoPlayer(
                 }
             }
 
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                isPlayerPlaying = isPlaying
+            }
+
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 isBuffering = false
                 playbackError = "Unable to play this video. It may be unavailable, deleted, or unsupported."
@@ -264,7 +276,11 @@ fun ExoVideoPlayer(
     }
 
     LaunchedEffect(muted) {
-        player.volume = if (muted) 0f else 1f
+        playerMuted = muted
+    }
+
+    LaunchedEffect(playerMuted) {
+        player.volume = if (playerMuted) 0f else 1f
     }
 
     DisposableEffect(lifecycleOwner, player, autoPlay) {
@@ -316,6 +332,40 @@ fun ExoVideoPlayer(
             },
             modifier = Modifier.fillMaxSize()
         )
+        if (showPlaybackButton) {
+            IconButton(
+                onClick = {
+                    if (player.isPlaying) player.pause() else player.play()
+                },
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 14.dp)
+                    .size(44.dp)
+                    .background(Color.Black.copy(alpha = 0.62f), CircleShape)
+            ) {
+                Icon(
+                    imageVector = if (isPlayerPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                    contentDescription = if (isPlayerPlaying) "Pause video" else "Play video",
+                    tint = Color.White
+                )
+            }
+        }
+        if (showMuteButton) {
+            IconButton(
+                onClick = { playerMuted = !playerMuted },
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(10.dp)
+                    .size(40.dp)
+                    .background(Color.Black.copy(alpha = 0.62f), CircleShape)
+            ) {
+                Icon(
+                    imageVector = if (playerMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
+                    contentDescription = if (playerMuted) "Unmute video" else "Mute video",
+                    tint = Color.White
+                )
+            }
+        }
         if (isBuffering && playbackError == null) {
             CircularProgressIndicator(
                 color = TuxColors.AccentGold,

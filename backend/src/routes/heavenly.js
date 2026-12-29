@@ -1054,6 +1054,9 @@ router.post("/posts", requireAuth, async (req, res) => {
       ? carousel_urls.map((u) => String(u || "").trim()).filter(Boolean).slice(0, 10)
       : [];
     const primaryMediaUrl = String(media_url || cleanCarousel[0] || "").trim();
+    if (type !== "TEXT" && !primaryMediaUrl) {
+      return res.status(400).json({ error: "Upload or provide a media file before publishing this post." });
+    }
     const echoType = echo_target_type ? String(echo_target_type).toUpperCase() : null;
     if (echoType && !["HEAVENLY_POST", "TALE", "MEDIA"].includes(echoType)) {
       return res.status(400).json({ error: "Invalid echo_target_type." });

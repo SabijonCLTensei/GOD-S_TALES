@@ -783,7 +783,6 @@ h1, h2, h3 {
   position: absolute;
   inset: 0;
   z-index: 0;
-  cursor: pointer;
   background: var(--bg-void);
 }
 
@@ -807,6 +806,23 @@ h1, h2, h3 {
   align-items: center;
   justify-content: center;
   pointer-events: none;
+}
+
+.short-play-toggle {
+  position: absolute;
+  left: 14px;
+  bottom: 22%;
+  z-index: 6;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-pill);
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
 }
 
 .mute-pill {
@@ -1131,6 +1147,42 @@ h1, h2, h3 {
 }
 
 /* Pantheon 2-Column Layout */
+.feed-skeleton {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.feed-skeleton-card {
+  padding: 1rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-card);
+}
+
+.feed-skeleton-line,
+.feed-skeleton-media {
+  border-radius: 8px;
+  background: linear-gradient(90deg, #252733 20%, #343746 45%, #252733 70%);
+  background-size: 220% 100%;
+  animation: feedSkeletonShimmer 1.4s ease-in-out infinite;
+}
+
+.feed-skeleton-line {
+  width: 100%;
+  height: 12px;
+  margin: 0.8rem 0;
+}
+
+.feed-skeleton-line.short { width: 32%; }
+.feed-skeleton-line.medium { width: 68%; }
+.feed-skeleton-media { width: 100%; height: 180px; margin-top: 1rem; }
+
+@keyframes feedSkeletonShimmer {
+  to { background-position: -220% 0; }
+}
+
 .pantheon-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.75fr) 300px;
@@ -1442,8 +1494,7 @@ h1, h2, h3 {
 .immersive-feed-backdrop.has-media {
   position: relative;
   width: 100%;
-  aspect-ratio: 16 / 9;
-  max-height: 65vh;
+  aspect-ratio: auto;
   margin-bottom: 0.55rem;
   overflow: hidden;
   border-radius: 12px;
@@ -1451,20 +1502,29 @@ h1, h2, h3 {
 }
 
 .immersive-feed-media-slot {
-  position: absolute;
-  inset: 0;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  max-height: 75vh;
 }
 
-.immersive-feed-media-slot > *,
-.immersive-feed-media-slot iframe {
+.immersive-feed-media-slot > * {
   width: 100% !important;
-  height: 100% !important;
+  height: auto !important;
+}
+
+.immersive-feed-media-slot iframe {
+  height: auto !important;
+  aspect-ratio: 16 / 9;
 }
 
 .immersive-feed-media-image {
   display: block;
   width: 100%;
-  height: 100%;
+  height: auto;
+  max-height: 65vh;
   object-fit: contain;
   background: #000;
 }

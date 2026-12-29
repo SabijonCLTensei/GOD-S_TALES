@@ -1,10 +1,15 @@
 process.env.USE_EMBEDDED_DB = "true";
 
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 const { describe, it, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const request = require("supertest");
+
+const testMediaRoot = fs.mkdtempSync(path.join(os.tmpdir(), "gods-tales-v3-media-"));
+process.env.MEDIA_STORAGE_ROOT = testMediaRoot;
+process.env.UPLOAD_DIR = path.join(testMediaRoot, "uploads");
 
 const { resetEmbeddedDb, pool } = require("../src/config/db");
 const { createApp } = require("../src/server");
@@ -31,6 +36,7 @@ describe("GOD'S TALES V3 Features — Video Upload, Direct Heavenly Posts, PaaS 
       } catch (_) {}
     }
     await pool.end();
+    fs.rmSync(testMediaRoot, { recursive: true, force: true });
   });
 
   it("1. Uploads local video bytes and streams with HTTP 206 Range + cross-origin header", async () => {
@@ -47,7 +53,7 @@ describe("GOD'S TALES V3 Features — Video Upload, Direct Heavenly Posts, PaaS 
     assert.equal(up.status, 201);
     assert.equal(up.body.media_type, "VIDEO");
     assert.ok(up.body.file_url.startsWith("/api/uploads/"));
-    uploadedFilesToClean.push(path.resolve(__dirname, "../uploads", up.body.filename));
+    uploadedFilesToClean.push(path.join(process.env.UPLOAD_DIR, up.body.filename));
 
     const rangeRes = await request(app)
       .get(up.body.file_url)
@@ -57,6 +63,26 @@ describe("GOD'S TALES V3 Features — Video Upload, Direct Heavenly Posts, PaaS 
     assert.equal(rangeRes.headers["accept-ranges"], "bytes");
     assert.equal(rangeRes.headers["content-range"], `bytes 0-9/${sampleBytes.length}`);
     assert.equal(Buffer.from(rangeRes.body).toString(), sampleBytes.subarray(0, 10).toString());
+
+    const missingMediaPost = await request(app)
+      .post("/api/heavenly/posts")
+      .set("Authorization", `Bearer ${chronos.token}`)
+      .send({ title: "Missing image test", post_type: "IMAGE" });
+    assert.equal(missingMediaPost.status, 400);
+
+    const publishedPost = await request(app)
+      .post("/api/heavenly/posts")
+      .set("Authorization", `Bearer ${chronos.token}`)
+      .send({ title: "Uploaded media visibility test", post_type: "VIDEO", media_url: up.body.file_url });
+    assert.equal(publishedPost.status, 201);
+
+    const fyp = await request(app)
+      .get("/api/heavenly/fyp")
+      .set("Authorization", `Bearer ${chronos.token}`);
+    assert.equal(fyp.status, 200);
+    assert.ok(fyp.body.heavenly_posts.some(
+      (post) => post.post_id === publishedPost.body.post.post_id && post.media_url === up.body.file_url
+    ));
   });
 
   it("2. Any God can post directly to Heavenly Realm without a World, react, and comment", async () => {

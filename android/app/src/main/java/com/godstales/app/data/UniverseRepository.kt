@@ -917,10 +917,10 @@ class UniverseRepository {
         }
     }
 
-    suspend fun deleteAccount(): String {
+    suspend fun deleteAccount(confirmation: String): String {
         val godId = currentGod.value?.id
         return try {
-            val res = ApiClient.service.deleteAccount(mapOf("confirmation" to "DELETE MY ACCOUNT"))
+            val res = ApiClient.service.deleteAccount(mapOf("confirmation" to confirmation))
             if (!godId.isNullOrBlank()) SecureAuthStore.removeAccount(godId)
             ApiClient.saveAuthToken(null)
             currentGod.value = null

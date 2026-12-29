@@ -32,6 +32,10 @@ const notificationsRoutes = require("./routes/notifications");
 function createApp() {
   const app = express();
 
+  if (process.env.TRUST_PROXY) {
+    app.set("trust proxy", process.env.TRUST_PROXY);
+  }
+
   app.use(helmet({
     crossOriginResourcePolicy: { policy: "cross-origin" },
     contentSecurityPolicy: false
@@ -55,13 +59,6 @@ function createApp() {
       if (!origin) return callback(null, true);
       if (process.env.CORS_ORIGIN === "*" && process.env.NODE_ENV !== "production") return callback(null, true);
       if (defaultAllowedOrigins.has(origin)) return callback(null, true);
-      if (/^http:\/\/(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+)(:\d+)?$/i.test(origin)) {
-        return callback(null, true);
-      }
-      if (/^https:\/\/([a-z0-9-]+\.)?godstales\.dpdns\.org$/i.test(origin)) {
-        return callback(null, true);
-      }
-      if (!envOrigins.length) return callback(null, true);
       return callback(null, false);
     },
     methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
@@ -70,7 +67,14 @@ function createApp() {
   };
   app.use(cors(corsOptions));
   app.options("*", cors(corsOptions));
-  app.use(express.json({ limit: "10mb" }));
+  app.use(express.json({
+    limit: "10mb",
+    verify: (req, _res, buffer) => {
+      if (req.originalUrl.split("?")[0] === "/api/dp/purchase/webhook") {
+        req.rawBody = Buffer.from(buffer);
+      }
+    }
+  }));
   app.use((req, res, next) => {
     const scan = (value) => {
       if (!value || typeof value !== "object") return false;

@@ -63,6 +63,7 @@ fun WorldsEnhancedScreen(repo: UniverseRepository, onNotify: (String) -> Unit) {
     var mediaTitle by remember { mutableStateOf("") }
     var mediaType by remember { mutableStateOf("VIDEO") }
     var mediaUrl by remember { mutableStateOf("") }
+    var mediaPreviewError by remember(mediaUrl) { mutableStateOf(false) }
     var mediaDesc by remember { mutableStateOf("") }
 
     var convoMsg by remember { mutableStateOf("") }
@@ -609,6 +610,46 @@ fun WorldsEnhancedScreen(repo: UniverseRepository, onNotify: (String) -> Unit) {
                     },
                     onError = onNotify
                 )
+                if (mediaUrl.isNotBlank()) {
+                    Text(
+                        "Upload complete. Preview below; tap Share Media to Media Library to publish it.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TuxColors.TextSecondary
+                    )
+                    when (mediaType) {
+                        "VIDEO" -> ExoVideoPlayer(
+                            url = mediaUrl,
+                            title = mediaTitle.ifBlank { "Uploaded video" },
+                            preserveAspectRatio = true,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 320.dp)
+                        )
+                        "IMAGE" -> {
+                            AsyncImage(
+                                model = ApiClient.resolveMediaUrl(mediaUrl),
+                                contentDescription = mediaTitle.ifBlank { "Uploaded image preview" },
+                                contentScale = ContentScale.Fit,
+                                onError = { mediaPreviewError = true },
+                                onSuccess = { mediaPreviewError = false },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 160.dp, max = 320.dp)
+                                    .clip(RoundedCornerShape(TuxRadius.sm))
+                            )
+                            if (mediaPreviewError) {
+                                Text(
+                                    "Upload succeeded, but the image preview could not load from the API.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TuxColors.WarningCoral
+                                )
+                            }
+                        }
+                        else -> Text(
+                            "Document uploaded. Tap Share Media to Media Library to publish it.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TuxColors.TextSecondary
+                        )
+                    }
+                }
                 OutlinedTextField(value = mediaUrl, onValueChange = { mediaUrl = it }, label = { Text("Or paste Media URL") }, colors = tuxTextFieldColors(), modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = mediaDesc, onValueChange = { mediaDesc = it }, label = { Text("Description") }, colors = tuxTextFieldColors(), modifier = Modifier.fillMaxWidth())
                 Button(

@@ -3,10 +3,10 @@ const fs = require("fs");
 const path = require("path");
 const { v4: uuidv4 } = require("uuid");
 const { getPolicy } = require("../config/policy");
+const { assertNoSymlinkPath, getActiveUploadDir } = require("../config/mediaStorage");
 const { requireAuth } = require("../middleware/auth");
 
 const router = express.Router();
-const UPLOAD_DIR = path.resolve(__dirname, "../../uploads");
 
 const MIME_MAP = {
   ".mp4": "video/mp4",
@@ -54,8 +54,6 @@ const MIME_MAP = {
 const BLOCKED_EXECUTABLES = new Set([
   ".exe", ".bat", ".cmd", ".sh", ".ps1", ".vbs", ".msi", ".dll", ".apk", ".ipa", ".jar", ".scr", ".com"
 ]);
-
-const WHISPER_DIR = path.resolve(__dirname, "../../uploads/whispers");
 
 const EXT_FROM_MIME = {
   "video/mp4": ".mp4",
@@ -154,9 +152,11 @@ router.post(
         return res.status(400).json({ error: `Media type ${mediaType} is disabled by policy.` });
       }
 
-      fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+      const uploadDir = await getActiveUploadDir();
+      fs.mkdirSync(uploadDir, { recursive: true });
       const storedName = `${uuidv4()}${ext}`;
-      const targetPath = path.join(UPLOAD_DIR, storedName);
+      const targetPath = path.join(uploadDir, storedName);
+      assertNoSymlinkPath(targetPath);
       fs.writeFileSync(targetPath, req.body);
 
       return res.status(201).json({
@@ -168,16 +168,19 @@ router.post(
         file_size_bytes: req.body.length
       });
     } catch (err) {
+      console.error("[POST /api/media/upload] Failed to store uploaded file:", err);
       return res.status(500).json({ error: "Failed to store uploaded file." });
     }
   }
 );
 
 // GET /api/uploads/:filename — Stream uploaded videos/media with HTTP 206 Range support
-router.get("/uploads/:filename", (req, res) => {
+router.get("/uploads/:filename", async (req, res) => {
   try {
     const safeName = path.basename(req.params.filename);
-    const filePath = path.join(UPLOAD_DIR, safeName);
+    const uploadDir = await getActiveUploadDir();
+    const filePath = path.join(uploadDir, safeName);
+    assertNoSymlinkPath(filePath);
     if (!fs.existsSync(filePath)) {
       return res.status(404).json({ error: "Uploaded file not found." });
     }
@@ -264,9 +267,12 @@ router.post(
         return res.status(400).json({ error: "Attachment content does not match its declared file type." });
       }
 
-      fs.mkdirSync(WHISPER_DIR, { recursive: true });
+      const whisperDir = path.join(await getActiveUploadDir(), "whispers");
+      fs.mkdirSync(whisperDir, { recursive: true });
       const storedName = `${uuidv4()}${ext}`;
-      fs.writeFileSync(path.join(WHISPER_DIR, storedName), req.body);
+      const targetPath = path.join(whisperDir, storedName);
+      assertNoSymlinkPath(targetPath);
+      fs.writeFileSync(targetPath, req.body);
 
       return res.status(201).json({
         attachment_url: `/api/whispers/attachments/${storedName}`,
@@ -276,6 +282,7 @@ router.post(
         attachment_size_bytes: req.body.length
       });
     } catch (err) {
+      console.error("[POST /api/whispers/attachments] Failed to store attachment:", err);
       return res.status(500).json({ error: "Failed to store Whisper attachment." });
     }
   }
@@ -285,7 +292,9 @@ router.post(
 router.get("/whispers/attachments/:filename", requireAuth, async (req, res) => {
   try {
     const safeName = path.basename(req.params.filename);
-    const filePath = path.join(WHISPER_DIR, safeName);
+    const whisperDir = path.join(await getActiveUploadDir(), "whispers");
+    const filePath = path.join(whisperDir, safeName);
+    assertNoSymlinkPath(filePath);
     if (!fs.existsSync(filePath)) {
       return res.status(404).json({ error: "Attachment not found." });
     }

@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
-  Crown, Globe, Sparkles, Users, Coins, Compass, Shield, LogOut, Gamepad2, History
+  Crown, Globe, Sparkles, Users, Coins, Compass, Shield, LogOut, Gamepad2, History, Settings
 } from "lucide-react";
-import { api, getToken, setToken, resolveMediaUrl } from "./api";
+import { api, setToken, resolveMediaUrl } from "./api";
 import AuthView from "./components/AuthView";
+import CookieNotice from "./components/CookieNotice";
 import TopUtilityBar from "./components/TopUtilityBar";
 import GodProfileModal from "./components/GodProfileModal";
 import DomainView from "./components/DomainView";
@@ -64,15 +65,26 @@ export default function App() {
   const [deepLinkData, setDeepLinkData] = useState({ loading: false, error: null, post: null, comments: [] });
 
   const [dashboard, setDashboard] = useState(null);
+  const [serviceUnavailable, setServiceUnavailable] = useState(false);
   const [notifications, setNotifications] = useState([]);
   const [bookmarks, setBookmarks] = useState([]);
-  const [booting, setBooting] = useState(Boolean(getToken()));
+  const [booting, setBooting] = useState(true);
   const [toast, setToast] = useState(null);
   const [liveSession, setLiveSession] = useState(null); // { streamId, mode: 'HOST'|'VIEWER', title, hostGod }
   const [callSession, setCallSession] = useState(null); // { call, direction: 'OUTGOING'|'INCOMING' }
   const [liveGodMap, setLiveGodMap] = useState({}); // { [godId]: streamId }
   const [showAccountSwitcher, setShowAccountSwitcher] = useState(false);
-  const [cookieConsent, setCookieConsent] = useState(() => localStorage.getItem("gods_tales_cookie_consent") === "accepted");
+  const [showAccountSettings, setShowAccountSettings] = useState(false);
+  const [showDeletionOptions, setShowDeletionOptions] = useState(false);
+  const [deletionConfirmation, setDeletionConfirmation] = useState("");
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [cookieConsent, setCookieConsent] = useState(() => {
+    try {
+      return localStorage.getItem("gods_tales_cookie_consent") !== null;
+    } catch (_) {
+      return false;
+    }
+  });
   const [appMode, setAppMode] = useState(() => {
     const saved = localStorage.getItem("gods_tales_app_mode");
     if (saved && ["CLASSIC", "GRAM", "PANTHEON"].includes(saved)) return saved;
@@ -206,20 +218,35 @@ export default function App() {
       api.getBookmarks().catch(() => ({ bookmarks: [] }))
     ]);
     setDashboard(dash);
+    setServiceUnavailable(false);
     if (dash?.god) rememberAccount(dash.god);
     setNotifications(notifs.notifications || []);
     setBookmarks(bms.bookmarks || []);
   };
 
-  // Boot from either HttpOnly cookie session or legacy token
+  // Restore the web session from its HttpOnly cookie.
   useEffect(() => {
     refreshAll()
-      .catch(() => {
+      .catch((err) => {
         setToken(null);
         setDashboard(null);
+        setServiceUnavailable(err.status !== 401);
       })
       .finally(() => setBooting(false));
   }, []);
+
+  const retryServerConnection = async () => {
+    setBooting(true);
+    try {
+      await refreshAll();
+    } catch (err) {
+      setToken(null);
+      setDashboard(null);
+      setServiceUnavailable(err.status !== 401);
+    } finally {
+      setBooting(false);
+    }
+  };
 
   // Connect authenticated /ws/calls signaling socket for global incoming calls, presence & OS notifications
   useEffect(() => {
@@ -358,8 +385,7 @@ export default function App() {
   }, [bookmarks]);
 
   const handleAuthSuccess = async (token, godObj = null) => {
-    // Store non-secret account profile only; active Web session is backed by HttpOnly cookie.
-    // Keep Bearer token only in memory/api if needed for cross-origin dev.
+    // Keep the short-lived bearer token in memory only; the browser session cookie is HttpOnly.
     setToken(token);
     if (godObj) rememberAccount(godObj);
     setBooting(true);
@@ -383,20 +409,33 @@ export default function App() {
     setActiveTab("HEAVENLY");
   };
 
-  const handleDeleteAccount = async () => {
-    if (!window.confirm("This permanently deletes your account, posts, whispers, DP, stories, and sessions. Continue?")) return;
-    if (!window.confirm("Final confirmation: permanently delete all GOD'S TALES account data?")) return;
+  const acknowledgeCookieNotice = () => {
     try {
-      await api.deleteAccount();
+      localStorage.setItem("gods_tales_cookie_consent", "acknowledged");
+    } catch (err) {
+      console.error("Could not save cookie notice preference:", err);
+    }
+    setCookieConsent(true);
+  };
+
+  const handleDeleteAccount = async () => {
+    if (deletionConfirmation !== "DELETE MY ACCOUNT" || deletingAccount) return;
+    setDeletingAccount(true);
+    try {
+      const result = await api.deleteAccount(deletionConfirmation);
       removeSavedAccount(activeGod.god_id);
       callClient.disconnect();
       setToken(null);
       setDashboard(null);
       setNotifications([]);
       setBookmarks([]);
-      notify("Your account and associated personal data were deleted.");
+      setShowAccountSettings(false);
+      setDeletionConfirmation("");
+      notify(result.message || "Your account deletion request was completed.");
     } catch (err) {
       notify(err.message || "Account deletion failed.");
+    } finally {
+      setDeletingAccount(false);
     }
   };
 
@@ -422,11 +461,20 @@ export default function App() {
   if (!dashboard?.god) {
     return (
       <>
-        <AuthView
-          onAuthSuccess={handleAuthSuccess}
-          onOpenDemoSandbox={() => setSandboxMode(true)}
-          notify={notify}
-        />
+        {serviceUnavailable ? (
+          <div className="card" role="alert" style={{ maxWidth: 560, margin: "5rem auto", padding: "1.5rem" }}>
+            <h1 style={{ marginTop: 0 }}>GOD'S TALES is temporarily unavailable</h1>
+            <p>The app server may be offline or your connection may have dropped. Your account data has not been changed by this screen. Try again when the server is reachable.</p>
+            <button className="btn btn-primary" type="button" onClick={retryServerConnection}>Try Again</button>
+          </div>
+        ) : (
+          <AuthView
+            onAuthSuccess={handleAuthSuccess}
+            onOpenDemoSandbox={() => setSandboxMode(true)}
+            notify={notify}
+          />
+        )}
+        {!cookieConsent && <CookieNotice onContinue={acknowledgeCookieNotice} />}
         {toast && <div className="toast">{toast}</div>}
       </>
     );
@@ -506,8 +554,8 @@ export default function App() {
         </div>
 
         <div style={{ marginTop: "auto" }}>
-          <button className="nav-btn" onClick={handleDeleteAccount} style={{ color: "#ff6b6b" }}>
-            <Shield size={18} /> Delete My Account
+          <button className="nav-btn" onClick={() => setShowAccountSettings(true)}>
+            <Settings size={18} /> Settings
           </button>
           <button className="nav-btn" onClick={handleLogout}>
             <LogOut size={18} /> Leave Domain
@@ -522,7 +570,12 @@ export default function App() {
             <strong style={{ fontSize: "0.95rem", color: "var(--gold)", letterSpacing: "0.04em" }}>
               {appMode === "GRAM" ? "GOD'S TALES • GRAM" : "GOD'S TALES • PANTHEON"}
             </strong>
-            <ModeSwitcher appMode={appMode} onChangeMode={changeAppMode} compact />
+            <div style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
+              <button className="btn btn-ghost" onClick={() => setShowAccountSettings(true)} aria-label="Open account settings">
+                <Settings size={16} /> Settings
+              </button>
+              <ModeSwitcher appMode={appMode} onChangeMode={changeAppMode} compact />
+            </div>
           </div>
         ) : (
           topBarVariant === "CLASSIC_FEED" ? null : topUtilityBar
@@ -823,19 +876,70 @@ export default function App() {
           notify={notify}
         />
       )}
-      {toast && <div className="toast">{toast}</div>}
-      {!cookieConsent && (
-        <div role="dialog" aria-label="Cookie and storage consent" style={{ position: "fixed", left: "1rem", right: "1rem", bottom: "5.5rem", zIndex: 3600, margin: "0 auto", maxWidth: 620, background: "#111827", border: "1px solid rgba(250,206,21,0.45)", borderRadius: 14, padding: "0.75rem", boxShadow: "0 12px 32px rgba(0,0,0,0.55)" }}>
-          <div style={{ fontSize: "0.82rem", marginBottom: "0.6rem" }}>
-            We use essential session/storage cookies for login and security. Optional analytics or advertising is not enabled.
-            <a href="/legal/cookies.html" target="_blank" rel="noopener noreferrer" style={{ color: "var(--cyan)", marginLeft: 6 }}>Read Cookie Policy</a>
-          </div>
-          <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.5rem" }}>
-            <button className="btn btn-ghost" type="button" onClick={() => { localStorage.setItem("gods_tales_cookie_consent", "declined"); setCookieConsent(true); }}>Essential Only</button>
-            <button className="btn btn-primary" type="button" onClick={() => { localStorage.setItem("gods_tales_cookie_consent", "accepted"); setCookieConsent(true); }}>Accept Essential Storage</button>
+      {showAccountSettings && (
+        <div className="modal-backdrop" onClick={() => {
+          if (deletingAccount) return;
+          setShowAccountSettings(false);
+          setShowDeletionOptions(false);
+          setDeletionConfirmation("");
+        }}>
+          <div className="card modal-card" role="dialog" aria-modal="true" aria-labelledby="account-settings-title" onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.75rem" }}>
+              <h3 id="account-settings-title" style={{ margin: 0 }}>Account Settings</h3>
+              <button className="btn" type="button" onClick={() => {
+                if (deletingAccount) return;
+                setShowAccountSettings(false);
+                setShowDeletionOptions(false);
+                setDeletionConfirmation("");
+              }}>Close</button>
+            </div>
+            <p style={{ color: "var(--text-secondary)" }}>Signed in as <strong>{activeGod.godname}</strong>.</p>
+            <p style={{ fontSize: "0.84rem", color: "var(--text-muted)" }}>
+              Review the <a href="/legal/privacy.html" target="_blank" rel="noopener noreferrer">Privacy Policy</a> and
+              <a href="/legal/data-deletion.html" target="_blank" rel="noopener noreferrer" style={{ marginLeft: 4 }}>data deletion instructions</a>.
+              <a href="/legal/faq.html" target="_blank" rel="noopener noreferrer" style={{ marginLeft: 4 }}>Help FAQ</a>.
+            </p>
+            <div style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: "0.9rem", marginTop: "1rem" }}>
+              <h4 style={{ color: "#ff6b6b", margin: "0 0 0.5rem" }}>Danger Zone</h4>
+              {!showDeletionOptions ? (
+                <button className="btn" type="button" onClick={() => setShowDeletionOptions(true)}>Show account deletion options</button>
+              ) : (
+                <div>
+                  <p style={{ fontSize: "0.84rem", lineHeight: 1.5 }}>
+                    This permanently removes your account and account-linked database records, including stories, posts, messages, DP records, and sessions. Unshared uploaded files in active storage are also removed when possible. It cannot be undone. Copies in manual backups or previous storage folders may remain until those folders are separately removed.
+                  </p>
+                  <label className="label" htmlFor="delete-account-confirmation">Type DELETE MY ACCOUNT to continue</label>
+                  <input
+                    id="delete-account-confirmation"
+                    className="input"
+                    autoComplete="off"
+                    value={deletionConfirmation}
+                    onChange={(e) => setDeletionConfirmation(e.target.value)}
+                    disabled={deletingAccount}
+                  />
+                  <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.5rem", marginTop: "0.8rem" }}>
+                    <button className="btn" type="button" disabled={deletingAccount} onClick={() => {
+                      setShowDeletionOptions(false);
+                      setDeletionConfirmation("");
+                    }}>Cancel</button>
+                    <button
+                      className="btn"
+                      type="button"
+                      disabled={deletingAccount || deletionConfirmation !== "DELETE MY ACCOUNT"}
+                      onClick={handleDeleteAccount}
+                      style={{ color: "#ff6b6b", borderColor: "#ff6b6b" }}
+                    >
+                      {deletingAccount ? "Deleting…" : "Permanently Delete Account"}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
+      {toast && <div className="toast">{toast}</div>}
+      {!cookieConsent && <CookieNotice onContinue={acknowledgeCookieNotice} />}
     </div>
     </LiveStatusContext.Provider>
   );

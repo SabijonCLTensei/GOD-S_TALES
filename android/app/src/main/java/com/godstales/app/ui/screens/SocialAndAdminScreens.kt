@@ -413,6 +413,9 @@ fun AdminGovernanceScreen(repo: UniverseRepository, onNotify: (String) -> Unit) 
             contentPadding = PaddingValues(TuxSpacing.lg),
             verticalArrangement = Arrangement.spacedBy(TuxSpacing.md)
         ) {
+            if (selectedCat == 10) {
+                item { AdminMediaStorageSection(onNotify) }
+            } else {
             when (tabIndex) {
                 0 -> {
                     item {
@@ -465,8 +468,8 @@ fun AdminGovernanceScreen(repo: UniverseRepository, onNotify: (String) -> Unit) 
                                 }
                             }
                         }
+                        }
                     }
-                }
 
                 1 -> items(ov.games) { gm ->
                     var rewardText by remember(gm.gameId) { mutableStateOf(gm.dpRewardPerWin.toInt().toString()) }
@@ -517,9 +520,11 @@ fun AdminGovernanceScreen(repo: UniverseRepository, onNotify: (String) -> Unit) 
                                     ) { Text("Reject", color = TuxColors.WarningCoral) }
                                 }
                             }
+
                             if (isPreview) {
                                 SandboxedGameWebView(game = gm, onWinScore = { onNotify("Admin preview score: $it") }, modifier = Modifier.fillMaxWidth().height(230.dp))
                             }
+                        }
                         }
                     }
                 }

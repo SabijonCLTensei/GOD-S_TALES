@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Heart, MessageCircle, Globe, Sparkles, BookOpen, Image, Film,
   FileText, Send, PlusCircle, Gift, Bookmark, Repeat2, Pencil,
@@ -47,6 +47,8 @@ export default function PantheonFeedView({
   activeGod,
   dashboard,
   fyp,
+  isFeedLoading = false,
+  feedError = "",
   savedBookmarkKeys = new Set(),
   onOpenGod,
   onOpenWorld,
@@ -58,7 +60,7 @@ export default function PantheonFeedView({
   const [feedScope, setFeedScope] = useState("FOR_YOU");
   const [activeTag, setActiveTag] = useState("");
   const [showAllTrending, setShowAllTrending] = useState(false);
-  const [feedMuted, setFeedMuted] = useState(true);
+  const [feedMuted, setFeedMuted] = useState(false);
   const [immersiveFeed, setImmersiveFeed] = useState(false);
   const [expandedComments, setExpandedComments] = useState({});
   const [commentInputs, setCommentInputs] = useState({});
@@ -73,6 +75,57 @@ export default function PantheonFeedView({
   const [composerUrl, setComposerUrl] = useState("");
   const [composerMediaType, setComposerMediaType] = useState("VIDEO");
   const [composerFileSize, setComposerFileSize] = useState(0);
+  const draftStorageKey = `gods_tales_post_draft_${activeGod?.god_id || "guest"}`;
+  const draftRef = useRef(null);
+  const clearSavedDraft = () => {
+    try {
+      localStorage.removeItem(draftStorageKey);
+    } catch (err) {
+      console.error("Could not clear saved post draft:", err);
+    }
+  };
+  draftRef.current = {
+    composerTitle,
+    composerBody,
+    composerVisibility,
+    composerUrl,
+    composerMode,
+    composerMediaType,
+    composerFileSize,
+    targetDestination
+  };
+
+  useEffect(() => {
+    let draft = null;
+    try {
+      draft = JSON.parse(localStorage.getItem(draftStorageKey) || "null");
+    } catch (err) {
+      console.error("Could not read saved post draft:", err);
+    }
+    setComposerTitle(String(draft?.composerTitle || ""));
+    setComposerBody(String(draft?.composerBody || ""));
+    setComposerVisibility(draft?.composerVisibility === "NEIGHBORS" ? "NEIGHBORS" : "PUBLIC");
+    setComposerUrl(String(draft?.composerUrl || ""));
+    setComposerMode(["TEXT", "VIDEO", "IMAGE"].includes(draft?.composerMode) ? draft.composerMode : "TEXT");
+    setComposerMediaType(["VIDEO", "IMAGE"].includes(draft?.composerMediaType) ? draft.composerMediaType : "VIDEO");
+    setComposerFileSize(Number(draft?.composerFileSize || 0));
+    setTargetDestination(String(draft?.targetDestination || "HEAVENLY"));
+
+    const intervalId = setInterval(() => {
+      const current = draftRef.current;
+      if (!current) return;
+      try {
+        if (!current.composerTitle && !current.composerBody && !current.composerUrl) {
+          localStorage.removeItem(draftStorageKey);
+          return;
+        }
+        localStorage.setItem(draftStorageKey, JSON.stringify(current));
+      } catch (err) {
+        console.error("Could not save post draft:", err);
+      }
+    }, 10000);
+    return () => clearInterval(intervalId);
+  }, [draftStorageKey]);
 
   useEffect(() => {
     const mediaQuery = window.matchMedia("(max-width: 900px)");
@@ -122,6 +175,29 @@ export default function PantheonFeedView({
 
   const applyMention = (godname) => {
     setComposerBody((prev) => prev.replace(/@([A-Za-z0-9_ ]{0,24})$/, `@${godname} `));
+  };
+
+  const resetComposer = () => {
+    setComposerTitle("");
+    setComposerBody("");
+    setComposerUrl("");
+    setComposerFileSize(0);
+    setComposerMode("TEXT");
+    setComposerMediaType("VIDEO");
+    setComposerVisibility("PUBLIC");
+    setTargetDestination("HEAVENLY");
+  };
+
+  const closeComposer = () => {
+    setShowComposer(false);
+  };
+
+  const openComposer = (mode = "TEXT") => {
+    if (mode !== "TEXT") {
+      setComposerMode(mode);
+      setComposerMediaType(mode === "IMAGE" ? "IMAGE" : "VIDEO");
+    }
+    setShowComposer(true);
   };
 
   const allFeedItems = useMemo(() => {
@@ -185,6 +261,10 @@ export default function PantheonFeedView({
 
   const handleQuickPublish = async (e) => {
     e.preventDefault();
+    if (composerMode !== "TEXT" && !composerUrl.trim()) {
+      notify("Upload or select an image/video before publishing.");
+      return;
+    }
     try {
       if (targetDestination === "HEAVENLY") {
         const postType = composerMode === "TEXT" ? "TEXT" : composerMediaType || composerMode;
@@ -223,10 +303,8 @@ export default function PantheonFeedView({
         notify(res.message || "Media shared to World!");
       }
 
-      setComposerTitle("");
-      setComposerBody("");
-      setComposerUrl("");
-      setComposerFileSize(0);
+      clearSavedDraft();
+      resetComposer();
       setShowComposer(false);
       await Promise.all([onRefreshFeed(), onRefreshDashboard()]);
     } catch (err) {
@@ -395,11 +473,32 @@ export default function PantheonFeedView({
 
   return (
     <div>
+      {feedError && (
+        <p role="alert" className="card" style={{ color: "var(--rose)", marginBottom: "0.75rem" }}>
+          Feed could not be refreshed: {feedError}
+        </p>
+      )}
+      {isFeedLoading && (
+        <div className="feed-skeleton" aria-label="Loading feed" aria-busy="true">
+          <div className="feed-skeleton-card">
+            <div className="feed-skeleton-line short" />
+            <div className="feed-skeleton-line" />
+            <div className="feed-skeleton-line medium" />
+            <div className="feed-skeleton-media" />
+          </div>
+          <div className="feed-skeleton-card">
+            <div className="feed-skeleton-line short" />
+            <div className="feed-skeleton-line" />
+            <div className="feed-skeleton-line medium" />
+            <div className="feed-skeleton-media" />
+          </div>
+        </div>
+      )}
       {/* Facebook-style Story Rings Strip */}
       <div className="card" style={{ padding: "0.9rem 1rem" }}>
         <div
           className="tux-composer-trigger"
-          onClick={() => setShowComposer(true)}
+          onClick={() => openComposer()}
           style={{ padding: "0 0 0.75rem", marginBottom: "0.75rem", borderBottom: "1px solid var(--border-subtle)" }}
         >
           <div className="avatar-orb" style={{ width: 36, height: 36, background: getConceptGradient("Time").background }}>
@@ -412,7 +511,7 @@ export default function PantheonFeedView({
             type="button"
             className="tux-icon-btn"
             title="Post Video"
-            onClick={(e) => { e.stopPropagation(); setComposerMode("VIDEO"); setComposerMediaType("VIDEO"); setShowComposer(true); }}
+            onClick={(e) => { e.stopPropagation(); openComposer("VIDEO"); }}
           >
             <Film size={18} color="#fe2c55" />
           </button>
@@ -420,7 +519,7 @@ export default function PantheonFeedView({
             type="button"
             className="tux-icon-btn"
             title="Post Photo"
-            onClick={(e) => { e.stopPropagation(); setComposerMode("IMAGE"); setComposerMediaType("IMAGE"); setShowComposer(true); }}
+            onClick={(e) => { e.stopPropagation(); openComposer("IMAGE"); }}
           >
             <Image size={18} color="#20d5ec" />
           </button>
@@ -451,11 +550,11 @@ export default function PantheonFeedView({
       </div>
 
       {/* 2-Column Facebook/X Desktop Feed Layout */}
-      <div className="pantheon-grid">
+      <div className="pantheon-grid" style={{ display: isFeedLoading ? "none" : undefined }}>
         <div>
           {/* Composer Sheet Modal */}
           {showComposer && (
-            <div className="modal-backdrop" onClick={() => setShowComposer(false)}>
+            <div className="modal-backdrop" onClick={closeComposer}>
               <form
                 onSubmit={handleQuickPublish}
                 className="modal-card card"
@@ -464,7 +563,7 @@ export default function PantheonFeedView({
               >
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.85rem", paddingBottom: "0.65rem", borderBottom: "1px solid var(--border-subtle)" }}>
                   <strong style={{ fontSize: "1rem" }}>Create Dispatch</strong>
-                  <button type="button" className="tux-icon-btn" onClick={() => setShowComposer(false)} aria-label="Close">
+                  <button type="button" className="tux-icon-btn" onClick={closeComposer} aria-label="Close">
                     <X size={18} />
                   </button>
                 </div>
@@ -681,7 +780,7 @@ export default function PantheonFeedView({
                             conceptName={item.primary_concept_name}
                             variant={immersiveFeed ? "short" : "feed"}
                             muted={feedMuted}
-                            onToggleMute={immersiveFeed ? () => setFeedMuted((muted) => !muted) : undefined}
+                            onToggleMute={() => setFeedMuted((muted) => !muted)}
                           />
                         </div>
                       )}
@@ -700,6 +799,11 @@ export default function PantheonFeedView({
                       <div style={{ fontSize: "0.75rem", color: "var(--emerald)", marginBottom: "0.45rem" }}>
                         <Sparkles size={11} /> {item.recommendation_reason}
                       </div>
+                    )}
+                    {(isImage || isVideo) && !mediaSrc && (
+                      <p style={{ color: "var(--rose)", margin: "0.3rem 0", fontSize: "0.82rem" }}>
+                        No image or video file was attached to this post. Re-upload it in a new post to display it.
+                      </p>
                     )}
 
                     {item.feed_type === "TALE" ? (

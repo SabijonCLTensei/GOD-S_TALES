@@ -287,6 +287,18 @@ interface GodsTalesApi {
     @GET("admin/overview")
     suspend fun getAdminOverview(): AdminOverviewResponse
 
+    @GET("admin/storage")
+    suspend fun getAdminStorage(): AdminStorageResponse
+
+    @PATCH("admin/storage")
+    suspend fun updateAdminStorage(@Body body: Map<String, String>): AdminStorageResponse
+
+    @POST("admin/storage/backup")
+    suspend fun createAdminMediaBackup(@Body body: Map<String, String>): AdminStorageResponse
+
+    @POST("admin/storage/promote-backup")
+    suspend fun promoteAdminMediaBackup(@Body body: Map<String, String>): AdminStorageResponse
+
     // Live Streaming (Web <-> Android <-> Web + MediaMTX config)
     @GET("live/health")
     suspend fun getLiveHealth(): Map<String, @JvmSuppressWildcards Any>
