@@ -2,6 +2,41 @@ const express = require("express");
 const fs = require("fs");
 const path = require("path");
 const { v4: uuidv4 } = require("uuid");
+let sharp = null;
+try {
+  sharp = require("sharp");
+} catch (_) {
+  sharp = null;
+}
+
+const MAX_IMAGE_WIDTH = 800;
+const MAX_IMAGE_BYTES = 200 * 1024;
+const COMPRESSIBLE_IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".webp"]);
+
+async function compressImageToWebp(inputBuffer, ext) {
+  if (!sharp || !COMPRESSIBLE_IMAGE_EXTS.has(ext)) {
+    return { buffer: inputBuffer, ext, compressed: false };
+  }
+  try {
+    let best = null;
+    for (const quality of [76, 66, 56, 46]) {
+      const out = await sharp(inputBuffer)
+        .rotate()
+        .resize({ width: MAX_IMAGE_WIDTH, withoutEnlargement: true })
+        .webp({ quality })
+        .toBuffer();
+      best = out;
+      if (out.length <= MAX_IMAGE_BYTES) break;
+    }
+    if (best && best.length < inputBuffer.length) {
+      return { buffer: best, ext: ".webp", compressed: true };
+    }
+    return { buffer: inputBuffer, ext, compressed: false };
+  } catch (_) {
+    // Graceful fallback (e.g. tiny synthetic test buffers or malformed metadata)
+    return { buffer: inputBuffer, ext, compressed: false };
+  }
+}
 const { getPolicy } = require("../config/policy");
 const { assertNoSymlinkPath, getActiveUploadDir } = require("../config/mediaStorage");
 const { requireAuth } = require("../middleware/auth");
@@ -154,18 +189,25 @@ router.post(
 
       const uploadDir = await getActiveUploadDir();
       fs.mkdirSync(uploadDir, { recursive: true });
-      const storedName = `${uuidv4()}${ext}`;
+      const optimized = mediaType === "IMAGE"
+        ? await compressImageToWebp(req.body, ext)
+        : { buffer: req.body, ext, compressed: false };
+      const finalExt = optimized.ext;
+      const finalBuf = optimized.buffer;
+      const storedName = `${uuidv4()}${finalExt}`;
       const targetPath = path.join(uploadDir, storedName);
       assertNoSymlinkPath(targetPath);
-      fs.writeFileSync(targetPath, req.body);
+      fs.writeFileSync(targetPath, finalBuf);
 
       return res.status(201).json({
         file_url: `/api/uploads/${storedName}`,
         filename: storedName,
         original_name: origName,
         media_type: mediaType,
-        mime_type: MIME_MAP[ext],
-        file_size_bytes: req.body.length
+        mime_type: MIME_MAP[finalExt],
+        file_size_bytes: finalBuf.length,
+        compressed: optimized.compressed,
+        original_size_bytes: req.body.length
       });
     } catch (err) {
       console.error("[POST /api/media/upload] Failed to store uploaded file:", err);
@@ -192,7 +234,7 @@ router.get("/uploads/:filename", async (req, res) => {
 
     res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
     res.setHeader("Accept-Ranges", "bytes");
-    res.setHeader("Cache-Control", "public, max-age=3600");
+    res.setHeader("Cache-Control", "public, max-age=86400, immutable");
     res.setHeader("Content-Type", contentType);
     if ([".wasm", ".data", ".pck", ".unityweb"].includes(ext)) {
       res.setHeader("Cross-Origin-Opener-Policy", "same-origin");

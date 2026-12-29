@@ -376,7 +376,15 @@ router.get("/fyp", optionalAuth, async (req, res) => {
 router.get("/feed", optionalAuth, async (req, res) => {
   try {
     const viewerGodId = req.god?.god_id || null;
+    const viewerIsPrivileged = Boolean(req.god?.is_admin || String(req.god?.role || "").toUpperCase() === "MODERATOR");
     const filter = String(req.query.filter || "ALL").toUpperCase(); // ALL | FOLLOWS | NEIGHBORS | WORLDS
+    const hasPageParam = req.query.page !== undefined || req.query.limit !== undefined;
+    const page = Math.max(1, parseInt(String(req.query.page || "1"), 10) || 1);
+    const limit = hasPageParam
+      ? Math.min(30, Math.max(1, parseInt(String(req.query.limit || "10"), 10) || 10))
+      : 60;
+    const offset = (page - 1) * limit;
+    const fetchCount = limit + 1;
 
     const [followedRes, postsRes, talesRes, mediaRes] = await Promise.all([
       viewerGodId
@@ -389,7 +397,11 @@ router.get("/feed", optionalAuth, async (req, res) => {
           )
         : Promise.resolve({ rows: [] }),
       pool.query(
-        `SELECT hp.*, g.godname AS author_godname, g.domain_name, gp.avatar_url AS author_avatar_url,
+        `SELECT hp.post_id, hp.author_god_id, hp.title, hp.body, hp.post_type, hp.media_url,
+                hp.carousel_urls, hp.visibility, hp.concept_id, hp.likes_count,
+                hp.echo_target_type, hp.echo_target_id, hp.is_pinned, hp.is_hidden, hp.hidden_reason,
+                hp.created_at, hp.updated_at,
+                g.godname AS author_godname, g.domain_name, gp.avatar_url AS author_avatar_url,
                 c.name AS primary_concept_name,
                 (SELECT COUNT(*)::int FROM heavenly_post_comment hpc WHERE hpc.post_id = hp.post_id) AS comments_count,
                 (SELECT reaction_type FROM heavenly_post_reaction hpr WHERE hpr.post_id = hp.post_id AND hpr.god_id = $1 LIMIT 1) AS my_reaction
@@ -409,9 +421,9 @@ router.get("/feed", optionalAuth, async (req, res) => {
              )
              OR hp.visibility = 'PUBLIC'
            )
-         ORDER BY hp.created_at DESC
-         LIMIT 60`,
-        [viewerGodId]
+         ORDER BY hp.is_pinned DESC, hp.created_at DESC
+         LIMIT $2 OFFSET $3`,
+        [viewerGodId, fetchCount, offset]
       ),
       pool.query(
         `SELECT t.tale_id, t.world_id, t.title, t.summary, t.canon_status, t.likes_count, t.created_at,
@@ -473,31 +485,49 @@ router.get("/feed", optionalAuth, async (req, res) => {
       resolveEchoPreviews(postsRes.rows)
     ]);
 
-    const posts = postsRes.rows.map((p) => ({
-      feed_type: "HEAVENLY_POST",
-      ...p,
-      reaction_counts: reactionCountsMap.get(p.post_id) || { LIKE: 0, FIRE: 0, COSMIC: 0, CROWN: 0 },
-      echo_preview: p.echo_target_type && p.echo_target_id
-        ? echoPreviewMap.get(`${p.echo_target_type}:${p.echo_target_id}`) || null
-        : null,
-      recommendation_reason: connectedGodIds.has(p.author_god_id) ? "From your followed connection" : "Dispatch from Celestial Realm"
-    }));
+    const rawPosts = postsRes.rows;
+    const hasMorePosts = rawPosts.length > limit;
+    const pagePosts = hasMorePosts ? rawPosts.slice(0, limit) : rawPosts;
 
-    const tales = talesRes.rows.map((t) => ({
+    const posts = pagePosts.map((p) => {
+      const hidden = Boolean(p.is_hidden) && !viewerIsPrivileged;
+      return {
+        feed_type: "HEAVENLY_POST",
+        ...p,
+        title: hidden ? "Removed by GOD" : p.title,
+        body: hidden ? (p.hidden_reason ? `Removed by GOD: ${p.hidden_reason}` : "This dispatch was removed by GOD.") : p.body,
+        media_url: hidden ? "" : p.media_url,
+        carousel_urls: hidden ? [] : p.carousel_urls,
+        reaction_counts: reactionCountsMap.get(p.post_id) || { LIKE: 0, FIRE: 0, COSMIC: 0, CROWN: 0 },
+        echo_preview: !hidden && p.echo_target_type && p.echo_target_id
+          ? echoPreviewMap.get(`${p.echo_target_type}:${p.echo_target_id}`) || null
+          : null,
+        recommendation_reason: p.is_pinned
+          ? "Featured GOD'S TALE"
+          : (connectedGodIds.has(p.author_god_id) ? "From your followed connection" : "Dispatch from Celestial Realm")
+      };
+    });
+
+    const tales = hasPageParam && page > 1 ? [] : talesRes.rows.slice(0, hasPageParam ? limit : 40).map((t) => ({
       feed_type: "TALE",
       ...t,
       recommendation_reason: `World Chronicle from ${t.world_name}`
     }));
 
-    const media = mediaRes.rows.map((m) => ({
+    const media = hasPageParam && page > 1 ? [] : mediaRes.rows.slice(0, hasPageParam ? limit : 40).map((m) => ({
       feed_type: "MEDIA",
       ...m,
       recommendation_reason: `Visual Lore in ${m.world_name}`
     }));
 
-    // Deduplicated timeline
-    const combined = [...posts, ...tales, ...media].sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
-    return res.json({ feed: combined });
+    // Deduplicated timeline (pinned posts always surface first)
+    const combined = [...posts, ...tales, ...media].sort((a, b) => {
+      const pinDiff = Number(Boolean(b.is_pinned)) - Number(Boolean(a.is_pinned));
+      if (pinDiff !== 0) return pinDiff;
+      return new Date(b.created_at) - new Date(a.created_at);
+    });
+    const hasMore = hasMorePosts || (hasPageParam && page === 1 && (talesRes.rows.length > limit || mediaRes.rows.length > limit));
+    return res.json({ feed: combined, page, limit, hasMore });
   } catch (err) {
     console.error("[GET /api/heavenly/feed]", err);
     return res.status(500).json({ error: "Failed to load personalized timeline feed." });

@@ -1,7 +1,13 @@
 package com.godstales.app.ui.screens
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -49,8 +55,10 @@ import com.godstales.app.ui.theme.TuxColors
 import com.godstales.app.ui.theme.TuxMotion
 import com.godstales.app.ui.theme.TuxRadius
 import com.godstales.app.ui.theme.TuxSpacing
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -63,12 +71,16 @@ import com.godstales.app.data.SecureAuthStore
 @Composable
 fun LoginOrRegisterScreen(repo: UniverseRepository) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     var isRegister by remember { mutableStateOf(false) }
     var email by remember { mutableStateOf("") }
     var godname by remember { mutableStateOf("") }
     var weakness by remember { mutableStateOf("") }
     var domainName by remember { mutableStateOf("") }
     var selectedConcept by remember { mutableStateOf("Time") }
+    var selectedConceptId by remember { mutableStateOf("") }
+    var baseConcepts by remember { mutableStateOf<List<com.godstales.app.model.ConceptItem>>(emptyList()) }
+    var showConceptMenu by remember { mutableStateOf(false) }
     var ageConfirmed by remember { mutableStateOf(false) }
     var privacyConsent by remember { mutableStateOf(false) }
     var termsConsent by remember { mutableStateOf(false) }
@@ -76,6 +88,21 @@ fun LoginOrRegisterScreen(repo: UniverseRepository) {
     var serverNotice by remember { mutableStateOf<String?>(null) }
     var savedAccounts by remember { mutableStateOf(SecureAuthStore.getSavedAccounts()) }
     val activeOrigin = ApiClient.apiOriginState.value
+
+    LaunchedEffect(isRegister, activeOrigin) {
+        if (isRegister && baseConcepts.isEmpty()) {
+            val loaded = runCatching {
+                ApiClient.service.getConcepts().concepts.filter { !it.isAdminOnly && it.conceptType.equals("BASE", ignoreCase = true) }
+            }.getOrDefault(emptyList())
+            if (loaded.isNotEmpty()) {
+                baseConcepts = loaded
+                if (selectedConceptId.isBlank()) {
+                    selectedConceptId = loaded.first().id
+                    selectedConcept = loaded.first().name
+                }
+            }
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -168,7 +195,14 @@ fun LoginOrRegisterScreen(repo: UniverseRepository) {
                         OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") }, colors = tuxTextFieldColors(), modifier = Modifier.fillMaxWidth(), singleLine = true)
                     }
 
-                    OutlinedTextField(value = godname, onValueChange = { godname = it }, label = { Text("Godname") }, colors = tuxTextFieldColors(), modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    OutlinedTextField(
+                        value = godname,
+                        onValueChange = { godname = it },
+                        label = { Text(if (isRegister) "Godname" else "Godname or Email") },
+                        colors = tuxTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
                     OutlinedTextField(
                         value = weakness,
                         onValueChange = { weakness = it },
@@ -181,18 +215,66 @@ fun LoginOrRegisterScreen(repo: UniverseRepository) {
 
                     if (isRegister) {
                         OutlinedTextField(value = domainName, onValueChange = { domainName = it }, label = { Text("Domain Name") }, colors = tuxTextFieldColors(), modifier = Modifier.fillMaxWidth(), singleLine = true)
-                        OutlinedTextField(value = selectedConcept, onValueChange = { selectedConcept = it }, label = { Text("Primary Concept (Time, Fire, Water...)") }, colors = tuxTextFieldColors(), modifier = Modifier.fillMaxWidth(), singleLine = true)
+                        if (baseConcepts.isNotEmpty()) {
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton(
+                                    onClick = { showConceptMenu = true },
+                                    shape = RoundedCornerShape(TuxRadius.sm),
+                                    border = BorderStroke(1.dp, TuxColors.BorderControl),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Primary Concept: $selectedConcept", color = TuxColors.TextPrimary, modifier = Modifier.weight(1f))
+                                    Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = TuxColors.TextSecondary)
+                                }
+                                DropdownMenu(
+                                    expanded = showConceptMenu,
+                                    onDismissRequest = { showConceptMenu = false },
+                                    containerColor = TuxColors.SurfaceVariant
+                                ) {
+                                    baseConcepts.forEach { c ->
+                                        DropdownMenuItem(
+                                            text = { Text(c.name) },
+                                            onClick = {
+                                                selectedConceptId = c.id
+                                                selectedConcept = c.name
+                                                showConceptMenu = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            OutlinedTextField(value = selectedConcept, onValueChange = { selectedConcept = it; selectedConceptId = "" }, label = { Text("Primary Concept (Time, Fire, Water...)") }, colors = tuxTextFieldColors(), modifier = Modifier.fillMaxWidth(), singleLine = true)
+                        }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(checked = ageConfirmed, onCheckedChange = { ageConfirmed = it })
                             Text("I confirm that I am 18 or older. Users under 18 are not accepted.", color = TuxColors.TextSecondary, fontSize = 12.sp)
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(checked = privacyConsent, onCheckedChange = { privacyConsent = it })
-                            Text("I agree to the Privacy Policy.", color = TuxColors.TextSecondary, fontSize = 12.sp)
+                            Text(
+                                "I agree to the Privacy Policy.",
+                                color = TuxColors.AccentCyan,
+                                fontSize = 12.sp,
+                                modifier = Modifier.clickable {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("${ApiClient.PROD_WEB_ORIGIN}/legal/privacy.html")))
+                                    }
+                                }
+                            )
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(checked = termsConsent, onCheckedChange = { termsConsent = it })
-                            Text("I agree to the Terms of Service.", color = TuxColors.TextSecondary, fontSize = 12.sp)
+                            Text(
+                                "I agree to the Terms of Service.",
+                                color = TuxColors.AccentCyan,
+                                fontSize = 12.sp,
+                                modifier = Modifier.clickable {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("${ApiClient.PROD_WEB_ORIGIN}/legal/terms.html")))
+                                    }
+                                }
+                            )
                         }
                     }
 
@@ -203,9 +285,36 @@ fun LoginOrRegisterScreen(repo: UniverseRepository) {
                     Spacer(Modifier.height(4.dp))
                     Button(
                         onClick = {
+                            if (isRegister) {
+                                val emailClean = email.trim()
+                                when {
+                                    emailClean.isBlank() || !Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$").matches(emailClean) -> {
+                                        repo.errorMessage.value = "Please enter a valid email address."
+                                        return@Button
+                                    }
+                                    godname.trim().length < 3 -> {
+                                        repo.errorMessage.value = "Godname must be at least 3 characters."
+                                        return@Button
+                                    }
+                                    weakness.length < 6 -> {
+                                        repo.errorMessage.value = "Weakness must be at least 6 characters."
+                                        return@Button
+                                    }
+                                    !ageConfirmed || !privacyConsent || !termsConsent -> {
+                                        repo.errorMessage.value = "Please accept the 18+, Privacy Policy, and Terms checkboxes."
+                                        return@Button
+                                    }
+                                }
+                            } else if (godname.isBlank() || weakness.isBlank()) {
+                                repo.errorMessage.value = "Please enter your Godname/Email and Weakness."
+                                return@Button
+                            }
                             scope.launch {
-                                if (isRegister) repo.registerLive(email, godname, weakness, domainName, selectedConcept, ageConfirmed, privacyConsent, termsConsent)
-                                else repo.loginLive(godname, weakness)
+                                if (isRegister) {
+                                    repo.registerLive(email, godname, weakness, domainName, selectedConcept, ageConfirmed, privacyConsent, termsConsent, selectedConceptId)
+                                } else {
+                                    repo.loginLive(godname, weakness)
+                                }
                             }
                         },
                         enabled = !repo.isLoading.value,
@@ -351,10 +460,21 @@ fun UniverseHomeScaffold(
     if (activeLiveSession != null) {
         val sess = activeLiveSession!!
         val sId = sess["stream_id"]?.toString() ?: sess["streamId"]?.toString() ?: sess["id"]?.toString() ?: ""
+        val liveMode = sess["mode"]?.toString() ?: "VIEWER"
+        BackHandler {
+            if (liveMode == "HOST" && sId.isNotBlank()) {
+                scope.launch {
+                    runCatching { repo.endLiveStream(sId) }
+                    activeLiveSession = null
+                }
+            } else {
+                activeLiveSession = null
+            }
+        }
         LiveStreamScreen(
             repo = repo,
             streamId = sId,
-            mode = sess["mode"]?.toString() ?: "VIEWER",
+            mode = liveMode,
             hostGodId = sess["host_god_id"]?.toString() ?: sess["hostGodId"]?.toString(),
             hostGodName = sess["host_godname"]?.toString() ?: sess["hostGodName"]?.toString() ?: "Host",
             onClose = { activeLiveSession = null },
@@ -364,12 +484,61 @@ fun UniverseHomeScaffold(
     }
 
     val me = repo.currentGod.value ?: return
+    val scaffoldContext = LocalContext.current
     val unreadNotifs = repo.notifications.count { !it.isRead }
     val checkin = repo.checkinStatus.value
+    val liveStatusTick = com.godstales.app.webrtc.WhisperCallManager.onLiveStatusEvent.value
+
+    val goLivePermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val audioOk = grants[Manifest.permission.RECORD_AUDIO] == true
+        if (!audioOk) {
+            statusMessage = "Microphone permission is required to start a live broadcast."
+        } else {
+            scope.launch {
+                runCatching {
+                    val res = ApiClient.service.startLiveStream(mapOf("title" to "${me.godname}'s Live Broadcast"))
+                    val s = res["stream"] as? Map<*, *>
+                    val sid = s?.get("stream_id")?.toString() ?: ""
+                    if (sid.isNotBlank()) {
+                        activeLiveSession = mapOf("stream_id" to sid, "mode" to "HOST", "title" to "${me.godname}'s Live Broadcast")
+                    }
+                }.onFailure { statusMessage = it.message ?: "Failed to start live" }
+            }
+        }
+    }
+
+    val startLiveWithPermCheck: () -> Unit = {
+        val camOk = ContextCompat.checkSelfPermission(scaffoldContext, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        val micOk = ContextCompat.checkSelfPermission(scaffoldContext, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (camOk && micOk) {
+            scope.launch {
+                runCatching {
+                    val res = ApiClient.service.startLiveStream(mapOf("title" to "${me.godname}'s Live Broadcast"))
+                    val s = res["stream"] as? Map<*, *>
+                    val sid = s?.get("stream_id")?.toString() ?: ""
+                    if (sid.isNotBlank()) {
+                        activeLiveSession = mapOf("stream_id" to sid, "mode" to "HOST", "title" to "${me.godname}'s Live Broadcast")
+                    }
+                }.onFailure { statusMessage = it.message ?: "Failed to start live" }
+            }
+        } else {
+            goLivePermLauncher.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO))
+        }
+    }
+
+    LaunchedEffect(liveStatusTick) {
+        if (liveStatusTick > 0L && repo.isLiveMode.value) {
+            runCatching { repo.refreshFypLive() }
+        }
+    }
 
     LaunchedEffect(Unit) {
-        scope.launch {
-            runCatching { repo.refreshAllLive() }
+        if (repo.isLiveMode.value) {
+            scope.launch {
+                runCatching { repo.refreshAllLive() }
+            }
         }
     }
 
@@ -383,6 +552,87 @@ fun UniverseHomeScaffold(
 
     var showSavedAccountsDialog by remember { mutableStateOf(false) }
     var savedAccounts by remember { mutableStateOf(SecureAuthStore.getSavedAccounts()) }
+
+    BackHandler(enabled = tabIndex != 0 || heavenlySubMode != "FEED" || repo.appMode.value != "CLASSIC") {
+        when {
+            tabIndex != 0 -> tabIndex = 0
+            heavenlySubMode != "FEED" -> heavenlySubMode = "FEED"
+            repo.appMode.value != "CLASSIC" -> {
+                repo.appMode.value = "CLASSIC"
+                repo.instagramMode.value = false
+            }
+        }
+    }
+
+    val overflowMenuButton: @Composable () -> Unit = {
+        Box {
+            IconButton(onClick = { showOverflow = true }) {
+                Icon(Icons.Default.MoreVert, contentDescription = "More", tint = TuxColors.TextPrimary)
+            }
+            DropdownMenu(
+                expanded = showOverflow,
+                onDismissRequest = { showOverflow = false },
+                containerColor = TuxColors.SurfaceVariant
+            ) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            if (checkin.claimedToday) "Streak: ${checkin.streakCount}d (Claimed)" else "Daily Check-In (+5 DP)",
+                            color = TuxColors.AccentGold
+                        )
+                    },
+                    leadingIcon = { Icon(Icons.Default.LocalFireDepartment, null, tint = TuxColors.WarningCoral) },
+                    onClick = {
+                        showOverflow = false
+                        scope.launch { statusMessage = repo.claimDailyCheckin() }
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("Divine Power Ledger") },
+                    leadingIcon = { Icon(Icons.Default.AutoAwesome, null, tint = TuxColors.AccentGold) },
+                    onClick = { showOverflow = false; tabIndex = 5 }
+                )
+                if (me.isAdmin) {
+                    DropdownMenuItem(
+                        text = { Text("GOD Admin Console") },
+                        leadingIcon = { Icon(Icons.Default.Shield, null, tint = TuxColors.AccentCyan) },
+                        onClick = { showOverflow = false; tabIndex = 6 }
+                    )
+                }
+                DropdownMenuItem(
+                    text = { Text("Activity History & Analytics") },
+                    leadingIcon = { Icon(Icons.Default.History, null, tint = TuxColors.AccentCyan) },
+                    onClick = { showOverflow = false; tabIndex = 8 }
+                )
+                DropdownMenuItem(
+                    text = { Text("Mode: Classic / Gram / Pantheon (${repo.appMode.value})") },
+                    leadingIcon = { Icon(Icons.Default.AutoAwesome, null, tint = TuxColors.AccentGold) },
+                    onClick = {
+                        showOverflow = false
+                        val next = when (repo.appMode.value) {
+                            "CLASSIC" -> "GRAM"
+                            "GRAM" -> "PANTHEON"
+                            else -> "CLASSIC"
+                        }
+                        repo.setAppMode(next)
+                        tabIndex = 0
+                        statusMessage = "Switched to $next Mode"
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("Appearance Settings") },
+                    leadingIcon = { Icon(Icons.Default.Settings, null) },
+                    onClick = { showOverflow = false; tabIndex = 7 }
+                )
+                HorizontalDivider(color = TuxColors.FillSubtle)
+                DropdownMenuItem(
+                    text = { Text("Leave Domain", color = TuxColors.WarningCoral) },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.ExitToApp, null, tint = TuxColors.WarningCoral) },
+                    onClick = { showOverflow = false; repo.logout() }
+                )
+            }
+        }
+    }
 
     Scaffold(
         containerColor = TuxColors.BaseSurface,
@@ -409,7 +659,7 @@ fun UniverseHomeScaffold(
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                val subModes = listOf("FEED" to "Feed", "SHORTS" to "Short", "CONCEPTS" to "Discover", "WHISPERS" to "Whisper")
+                                val subModes = listOf("FEED" to "Feed", "SHORTS" to "Short", "DISCOVER" to "Discover", "WHISPERS" to "Whisper")
                                 subModes.forEach { (modeKey, label) ->
                                     val isSelected = heavenlySubMode == modeKey
                                     Text(
@@ -423,8 +673,11 @@ fun UniverseHomeScaffold(
                                     )
                                 }
                             }
-                            IconButton(onClick = { showSearch = true }, modifier = Modifier.size(48.dp)) {
-                                Icon(Icons.Default.Search, contentDescription = "Search", tint = TuxColors.TextPrimary)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(onClick = { showSearch = true }, modifier = Modifier.size(44.dp)) {
+                                    Icon(Icons.Default.Search, contentDescription = "Search", tint = TuxColors.TextPrimary)
+                                }
+                                overflowMenuButton()
                             }
                         }
                     } else if (tabIndex == 4) {
@@ -443,7 +696,8 @@ fun UniverseHomeScaffold(
                                 color = TuxColors.AccentGold,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 IconButton(onClick = { showSavedAccountsDialog = true }) {
@@ -452,6 +706,7 @@ fun UniverseHomeScaffold(
                                 IconButton(onClick = { showSearch = true }) {
                                     Icon(Icons.Default.Search, contentDescription = "Search", tint = TuxColors.TextPrimary)
                                 }
+                                overflowMenuButton()
                             }
                         }
                     } else {
@@ -496,7 +751,7 @@ fun UniverseHomeScaffold(
                                         badge = {
                                             if (unreadNotifs > 0) {
                                                 Badge(containerColor = TuxColors.AccentCrimson, contentColor = Color.White) {
-                                                    Text("$unreadNotifs", fontSize = 10.sp)
+                                                    Text(if (unreadNotifs > 99) "99+" else "$unreadNotifs", fontSize = 10.sp)
                                                 }
                                             }
                                         }
@@ -504,74 +759,7 @@ fun UniverseHomeScaffold(
                                         Icon(Icons.Default.Notifications, contentDescription = "Alerts", tint = TuxColors.TextPrimary)
                                     }
                                 }
-                                Box {
-                                    IconButton(onClick = { showOverflow = true }) {
-                                        Icon(Icons.Default.MoreVert, contentDescription = "More", tint = TuxColors.TextPrimary)
-                                    }
-                                    DropdownMenu(
-                                        expanded = showOverflow,
-                                        onDismissRequest = { showOverflow = false },
-                                        containerColor = TuxColors.SurfaceVariant
-                                    ) {
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text(
-                                                    if (checkin.claimedToday) "Streak: ${checkin.streakCount}d (Claimed)" else "Daily Check-In (+5 DP)",
-                                                    color = TuxColors.AccentGold
-                                                )
-                                            },
-                                            leadingIcon = { Icon(Icons.Default.LocalFireDepartment, null, tint = TuxColors.WarningCoral) },
-                                            onClick = {
-                                                showOverflow = false
-                                                scope.launch { statusMessage = repo.claimDailyCheckin() }
-                                            }
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text("Divine Power Ledger") },
-                                            leadingIcon = { Icon(Icons.Default.AutoAwesome, null, tint = TuxColors.AccentGold) },
-                                            onClick = { showOverflow = false; tabIndex = 5 }
-                                        )
-                                        if (me.isAdmin) {
-                                            DropdownMenuItem(
-                                                text = { Text("GOD Admin Console") },
-                                                leadingIcon = { Icon(Icons.Default.Shield, null, tint = TuxColors.AccentCyan) },
-                                                onClick = { showOverflow = false; tabIndex = 6 }
-                                            )
-                                        }
-                                        DropdownMenuItem(
-                                            text = { Text("Activity History & Analytics") },
-                                            leadingIcon = { Icon(Icons.Default.History, null, tint = TuxColors.AccentCyan) },
-                                            onClick = { showOverflow = false; tabIndex = 8 }
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text("Mode: Classic / Gram / Pantheon (${repo.appMode.value})") },
-                                            leadingIcon = { Icon(Icons.Default.AutoAwesome, null, tint = TuxColors.AccentGold) },
-                                            onClick = {
-                                                showOverflow = false
-                                                val next = when (repo.appMode.value) {
-                                                    "CLASSIC" -> "GRAM"
-                                                    "GRAM" -> "PANTHEON"
-                                                    else -> "CLASSIC"
-                                                }
-                                                repo.appMode.value = next
-                                                repo.instagramMode.value = (next == "GRAM")
-                                                tabIndex = 0
-                                                statusMessage = "Switched to $next Mode"
-                                            }
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text("Appearance Settings") },
-                                            leadingIcon = { Icon(Icons.Default.Settings, null) },
-                                            onClick = { showOverflow = false; tabIndex = 7 }
-                                        )
-                                        HorizontalDivider(color = TuxColors.FillSubtle)
-                                        DropdownMenuItem(
-                                            text = { Text("Leave Domain", color = TuxColors.WarningCoral) },
-                                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.ExitToApp, null, tint = TuxColors.WarningCoral) },
-                                            onClick = { showOverflow = false; repo.logout() }
-                                        )
-                                    }
-                                }
+                                overflowMenuButton()
                             }
                         }
                     }
@@ -668,18 +856,7 @@ fun UniverseHomeScaffold(
                             scope.launch { repo.loadWorldLive(wId) }
                             tabIndex = 1
                         },
-                        onGoLive = {
-                            scope.launch {
-                                runCatching {
-                                    val res = ApiClient.service.startLiveStream(mapOf("title" to "${me.godname}'s Live Broadcast"))
-                                    val s = res["stream"] as? Map<*, *>
-                                    val sid = s?.get("stream_id")?.toString() ?: ""
-                                    if (sid.isNotBlank()) {
-                                        activeLiveSession = mapOf("stream_id" to sid, "mode" to "HOST", "title" to "${me.godname}'s Live Broadcast")
-                                    }
-                                }.onFailure { statusMessage = it.message ?: "Failed to start live" }
-                            }
-                        },
+                        onGoLive = startLiveWithPermCheck,
                         onWatchLive = { ls -> activeLiveSession = ls },
                         onOpenReels = { repo.appMode.value = "CLASSIC"; heavenlySubMode = "SHORTS" },
                         onExitGramMode = { repo.appMode.value = "CLASSIC"; repo.instagramMode.value = false },
@@ -694,18 +871,7 @@ fun UniverseHomeScaffold(
                         },
                         onOpenWhispers = { repo.appMode.value = "CLASSIC"; heavenlySubMode = "WHISPERS" },
                         onOpenSettings = { tabIndex = 7 },
-                        onGoLive = {
-                            scope.launch {
-                                runCatching {
-                                    val res = ApiClient.service.startLiveStream(mapOf("title" to "${me.godname}'s Live Broadcast"))
-                                    val s = res["stream"] as? Map<*, *>
-                                    val sid = s?.get("stream_id")?.toString() ?: ""
-                                    if (sid.isNotBlank()) {
-                                        activeLiveSession = mapOf("stream_id" to sid, "mode" to "HOST", "title" to "${me.godname}'s Live Broadcast")
-                                    }
-                                }.onFailure { statusMessage = it.message ?: "Failed to start live" }
-                            }
-                        },
+                        onGoLive = startLiveWithPermCheck,
                         onNotify = { statusMessage = it }
                     )
                     else -> HeavenlySocialScreen(
@@ -797,7 +963,7 @@ fun UniverseHomeScaffold(
         NotificationsDialog(
             repo = repo,
             onDismiss = { showNotifications = false },
-            onNavigate = { targetTab ->
+            onNavigate = { targetTab, targetId ->
                 showNotifications = false
                 when (targetTab) {
                     "WHISPERS" -> { heavenlySubMode = "WHISPERS"; tabIndex = 0 }
@@ -805,7 +971,12 @@ fun UniverseHomeScaffold(
                     "SOCIAL" -> tabIndex = 3
                     "DP" -> tabIndex = 5
                     "ADMIN" -> if (me.isAdmin) tabIndex = 6 else tabIndex = 0
-                    "WORLDS" -> tabIndex = 1
+                    "WORLDS" -> {
+                        if (!targetId.isNullOrBlank()) {
+                            scope.launch { repo.loadWorldLive(targetId) }
+                        }
+                        tabIndex = 1
+                    }
                     else -> { heavenlySubMode = "FEED"; tabIndex = 0 }
                 }
             }
@@ -1453,7 +1624,7 @@ fun UniversalSearchDialog(
 fun NotificationsDialog(
     repo: UniverseRepository,
     onDismiss: () -> Unit,
-    onNavigate: (String) -> Unit
+    onNavigate: (String, String?) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     AlertDialog(
@@ -1471,14 +1642,14 @@ fun NotificationsDialog(
                                 scope.launch { repo.markNotificationRead(notificationId = n.id) }
                                 val cat = n.category.uppercase()
                                 val target = when {
-                                    cat == "PRIVATE_MESSAGE" -> "WHISPERS"
+                                    cat == "PRIVATE_MESSAGE" || cat == "MISSED_CALL" || cat == "INCOMING_CALL" -> "WHISPERS"
                                     cat == "PAAS_GAME" -> if (n.title.contains("Pending")) "ADMIN" else "GAMES"
                                     cat == "DIVINE_POWER" -> "DP"
                                     cat.contains("NEIGHBOR") || cat.contains("ANGEL") -> "SOCIAL"
                                     n.targetTab.isNotBlank() -> n.targetTab
                                     else -> "FEED"
                                 }
-                                onNavigate(target)
+                                onNavigate(target, n.targetId)
                             }
                         ) {
                             Text(
@@ -1720,11 +1891,24 @@ fun GodProfileDialog(
                                     ) { Text("+ Neighbor") }
                                 }
                                 Button(
-                                    onClick = { scope.launch { onNotify(repo.followAsAngel(data.god)) } },
+                                    onClick = {
+                                        scope.launch {
+                                            val msg = if (data.relationship.isFollowing) {
+                                                repo.unfollowAsAngel(data.god.id)
+                                            } else {
+                                                repo.followAsAngel(data.god)
+                                            }
+                                            onNotify(msg)
+                                            profile = runCatching { ApiClient.service.getGodProfile(godId) }.getOrNull()
+                                        }
+                                    },
                                     shape = RoundedCornerShape(TuxRadius.pill),
-                                    colors = ButtonDefaults.buttonColors(containerColor = TuxColors.AccentCrimson, contentColor = Color.White)
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (data.relationship.isFollowing) TuxColors.SurfaceInput else TuxColors.AccentCrimson,
+                                        contentColor = Color.White
+                                    )
                                 ) {
-                                    Text(if (data.relationship.isFollowing) "Following" else "Follow Angel")
+                                    Text(if (data.relationship.isFollowing) "Unfollow Angel" else "Follow as Angel")
                                 }
                             }
                             Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1765,10 +1949,14 @@ fun AdvancedSettingsTab(
     onNotify: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     var showUpdateDialog by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var deleteConfirmationText by remember { mutableStateOf("") }
-    var latestVersionTag by remember { mutableStateOf("v2.1.0") }
+    var isDeletingAccount by remember { mutableStateOf(false) }
+    var latestVersionTag by remember { mutableStateOf("") }
+    var latestReleaseUrl by remember { mutableStateOf("https://github.com/SabijonCLTensei/GOD-S_TALES/releases/latest") }
+    var checkingUpdates by remember { mutableStateOf(false) }
 
     val fontScale = repo.fontScale.value
     val uiDensity = repo.uiDensity.value
@@ -1852,21 +2040,34 @@ fun AdvancedSettingsTab(
                 Text("Current: v3.0.0 • SabijonCLTensei/GOD-S_TALES", style = MaterialTheme.typography.bodySmall, color = TuxColors.TextTertiary)
                 Spacer(Modifier.height(10.dp))
                 Button(
+                    enabled = !checkingUpdates,
                     onClick = {
+                        checkingUpdates = true
                         scope.launch {
-                            runCatching {
-                                val client = okhttp3.OkHttpClient()
-                                val request = okhttp3.Request.Builder()
-                                    .url("https://api.github.com/repos/SabijonCLTensei/GOD-S_TALES/releases/latest")
-                                    .build()
-                                val response = client.newCall(request).execute()
-                                val body = response.body?.string() ?: ""
-                                if (body.contains("\"tag_name\"")) {
-                                    val match = "\"tag_name\"\\s*:\\s*\"([^\"]+)\"".toRegex().find(body)
-                                    if (match != null) latestVersionTag = match.groupValues[1]
+                            val result = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    val client = okhttp3.OkHttpClient()
+                                    val request = okhttp3.Request.Builder()
+                                        .url("https://api.github.com/repos/SabijonCLTensei/GOD-S_TALES/releases/latest")
+                                        .build()
+                                    client.newCall(request).execute().use { response ->
+                                        if (!response.isSuccessful) error("HTTP ${response.code}")
+                                        val body = response.body?.string() ?: ""
+                                        val tag = "\"tag_name\"\\s*:\\s*\"([^\"]+)\"".toRegex().find(body)?.groupValues?.get(1).orEmpty()
+                                        val url = "\"html_url\"\\s*:\\s*\"([^\"]+)\"".toRegex().find(body)?.groupValues?.get(1)
+                                            ?: "https://github.com/SabijonCLTensei/GOD-S_TALES/releases/latest"
+                                        tag to url
+                                    }
                                 }
                             }
-                            showUpdateDialog = true
+                            checkingUpdates = false
+                            result.onSuccess { (tag, url) ->
+                                latestVersionTag = tag.ifBlank { "Unavailable" }
+                                latestReleaseUrl = url
+                                showUpdateDialog = true
+                            }.onFailure {
+                                onNotify("Unable to check updates: ${it.message ?: "Network error"}")
+                            }
                         }
                     },
                     shape = RoundedCornerShape(TuxRadius.pill),
@@ -1874,7 +2075,7 @@ fun AdvancedSettingsTab(
                 ) {
                     Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Check for GitHub Updates")
+                    Text(if (checkingUpdates) "Checking…" else "Check for GitHub Updates")
                 }
             }
         }
@@ -1894,7 +2095,7 @@ fun AdvancedSettingsTab(
         item {
             TuxCard(modifier = Modifier.fillMaxWidth()) {
                 Text("Typography Scaling (${String.format("%.2f", fontScale)}x)", style = MaterialTheme.typography.titleSmall, color = TuxColors.TextPrimary)
-                Slider(value = fontScale, onValueChange = { repo.fontScale.value = it }, valueRange = 0.8f..1.5f, steps = 14)
+                Slider(value = fontScale, onValueChange = { repo.setFontScale(it) }, valueRange = 0.8f..1.5f, steps = 14)
                 Spacer(Modifier.height(6.dp))
                 Text("UI Density (${String.format("%.2f", uiDensity)}x)", style = MaterialTheme.typography.titleSmall, color = TuxColors.TextPrimary)
                 Slider(value = uiDensity, onValueChange = { repo.uiDensity.value = it }, valueRange = 0.6f..1.5f, steps = 18)
@@ -1923,10 +2124,10 @@ fun AdvancedSettingsTab(
                 Text("Accessibility & Diagnostics", style = MaterialTheme.typography.titleSmall, color = TuxColors.TextPrimary)
                 Spacer(Modifier.height(4.dp))
                 SettingsToggleRow("Instagram-Style Mode (Gram View)", instagramMode) {
-                    repo.instagramMode.value = it
+                    repo.setAppMode(if (it) "GRAM" else "CLASSIC")
                     onNotify(if (it) "Instagram-style Gram Mode ON!" else "Switched back to Classic layout.")
                 }
-                SettingsToggleRow("High Contrast Text Mode", highContrast) { repo.highContrastMode.value = it }
+                SettingsToggleRow("High Contrast Text Mode", highContrast) { repo.setHighContrast(it) }
                 SettingsToggleRow("Immersive Fullscreen Mode", immersive) { repo.immersiveMode.value = it }
                 SettingsToggleRow("Developer Diagnostics Overlay", diagnostics) { repo.developerDiagnostics.value = it }
                 Spacer(Modifier.height(10.dp))
@@ -1975,16 +2176,20 @@ fun AdvancedSettingsTab(
             confirmButton = {
                 Button(
                     onClick = {
-                        showDeleteDialog = false
+                        if (isDeletingAccount) return@Button
+                        isDeletingAccount = true
                         scope.launch {
-                            onNotify(repo.deleteAccount(deleteConfirmationText))
+                            val msg = repo.deleteAccount(deleteConfirmationText)
+                            isDeletingAccount = false
+                            showDeleteDialog = false
                             deleteConfirmationText = ""
+                            onNotify(msg)
                         }
                     },
-                    enabled = deleteConfirmationText == "DELETE MY ACCOUNT",
+                    enabled = !isDeletingAccount && deleteConfirmationText == "DELETE MY ACCOUNT",
                     colors = ButtonDefaults.buttonColors(containerColor = TuxColors.WarningCoral, contentColor = Color.White),
                     shape = RoundedCornerShape(TuxRadius.pill)
-                ) { Text("Delete Permanently") }
+                ) { Text(if (isDeletingAccount) "Deleting…" else "Delete Permanently") }
             },
             dismissButton = {
                 TextButton(onClick = {
@@ -2004,8 +2209,15 @@ fun AdvancedSettingsTab(
             confirmButton = {
                 Button(onClick = {
                     showUpdateDialog = false
-                    onNotify("Redirecting to GitHub Releases...")
-                }, shape = RoundedCornerShape(TuxRadius.pill)) { Text("Install / Update") }
+                    runCatching {
+                        context.startActivity(
+                            Intent(Intent.ACTION_VIEW, Uri.parse(latestReleaseUrl))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }.onFailure {
+                        onNotify("Could not open browser for GitHub Releases.")
+                    }
+                }, shape = RoundedCornerShape(TuxRadius.pill)) { Text("Open Release Page") }
             },
             dismissButton = { TextButton(onClick = { showUpdateDialog = false }) { Text("Later") } }
         )
@@ -2054,7 +2266,7 @@ fun DeveloperServerCard(
             value = draftUrl,
             onValueChange = { draftUrl = it },
             label = { Text("API / Tunnel URL") },
-            placeholder = { Text("https://your-tunnel.trycloudflare.com") },
+            placeholder = { Text(ApiClient.PROD_API_ORIGIN) },
             singleLine = true,
             colors = tuxTextFieldColors(),
             modifier = Modifier.fillMaxWidth()
@@ -2062,8 +2274,12 @@ fun DeveloperServerCard(
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
             AssistChip(
+                onClick = { draftUrl = ApiClient.PROD_API_ORIGIN; statusText = null },
+                label = { Text("Production", fontSize = 11.sp) }
+            )
+            AssistChip(
                 onClick = { draftUrl = ApiClient.LAN_API_ORIGIN; statusText = null },
-                label = { Text("LAN Default", fontSize = 11.sp) }
+                label = { Text("LAN", fontSize = 11.sp) }
             )
             AssistChip(
                 onClick = { draftUrl = ApiClient.EMULATOR_API_ORIGIN; statusText = null },

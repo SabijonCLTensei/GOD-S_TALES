@@ -35,14 +35,17 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.godstales.app.data.UniverseRepository
 import com.godstales.app.model.GodAccount
+import com.godstales.app.model.PostCommentItem
 import com.godstales.app.network.ApiClient
 import com.godstales.app.ui.components.TuxHeartBurstOverlay
+import com.godstales.app.ui.components.TuxSegmentedPillRow
 import com.godstales.app.ui.components.tuxTextFieldColors
 import com.godstales.app.ui.theme.TuxColors
 import com.godstales.app.ui.theme.TuxRadius
 import com.godstales.app.ui.theme.TuxSpacing
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InstagramModeScreen(
     repo: UniverseRepository,
@@ -52,17 +55,25 @@ fun InstagramModeScreen(
     onWatchLive: (Map<String, Any>) -> Unit,
     onOpenReels: () -> Unit,
     onExitGramMode: () -> Unit,
-    onNotify: (String) -> Unit
+    onNotify: (String) -> Unit,
+    onOpenWhispers: () -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
     val me = repo.currentGod.value
     var tab by remember { mutableStateOf("HOME") } // HOME | EXPLORE | CREATE | PROFILE
     var burstMap by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
     var activeStoryTray by remember { mutableStateOf<Map<String, Any>?>(null) }
+    var storyIndex by remember { mutableIntStateOf(0) }
     var storyCaption by remember { mutableStateOf("") }
     var postCaption by remember { mutableStateOf("") }
     var postTitle by remember { mutableStateOf("") }
     var createMode by remember { mutableStateOf("POST") } // POST | STORY
+    var exploreQuery by remember { mutableStateOf("") }
+    var profileSubTab by remember { mutableStateOf("POSTS") } // POSTS | SAVED
+    var activeCommentPostId by remember { mutableStateOf<String?>(null) }
+    var activeComments by remember { mutableStateOf<List<PostCommentItem>>(emptyList()) }
+    var commentDraft by remember { mutableStateOf("") }
+    var commentsLoading by remember { mutableStateOf(false) }
 
     val posts = repo.heavenlyPosts
 
@@ -80,7 +91,10 @@ fun InstagramModeScreen(
                     fontWeight = FontWeight.Bold,
                     fontSize = 20.sp
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onOpenWhispers, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Default.ChatBubbleOutline, contentDescription = "Whispers", tint = TuxColors.AccentCyan, modifier = Modifier.size(20.dp))
+                    }
                     Button(
                         onClick = onGoLive,
                         colors = ButtonDefaults.buttonColors(containerColor = TuxColors.AccentCrimson),
@@ -141,7 +155,10 @@ fun InstagramModeScreen(
                                     val unseen = tray["has_unseen"] == true
                                     Column(
                                         horizontalAlignment = Alignment.CenterHorizontally,
-                                        modifier = Modifier.width(66.dp).clickable { activeStoryTray = tray }
+                                        modifier = Modifier.width(66.dp).clickable {
+                                            storyIndex = 0
+                                            activeStoryTray = tray
+                                        }
                                     ) {
                                         Box(
                                             modifier = Modifier.size(58.dp).clip(CircleShape)
@@ -243,6 +260,19 @@ fun InstagramModeScreen(
                                             Icon(Icons.Default.Favorite, contentDescription = "Like", tint = if (p.myReaction == "LIKE") TuxColors.AccentCrimson else Color.White)
                                         }
                                         IconButton(onClick = {
+                                            activeCommentPostId = p.postId
+                                            commentsLoading = true
+                                            activeComments = emptyList()
+                                            scope.launch {
+                                                activeComments = runCatching {
+                                                    ApiClient.service.getHeavenlyPostComments(p.postId).comments
+                                                }.getOrDefault(emptyList())
+                                                commentsLoading = false
+                                            }
+                                        }, modifier = Modifier.size(32.dp)) {
+                                            Icon(Icons.Default.ChatBubbleOutline, contentDescription = "Comments", tint = TuxColors.AccentCyan)
+                                        }
+                                        IconButton(onClick = {
                                             if (me != null && p.authorGodId != me.id) {
                                                 scope.launch { onNotify(repo.sendGift10x(GodAccount(id = p.authorGodId, godname = p.authorGodname), 10.0)) }
                                             } else onNotify("Cannot gift your own post.")
@@ -266,26 +296,42 @@ fun InstagramModeScreen(
                 }
 
                 "EXPLORE" -> {
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(3),
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        items(posts, key = { it.postId }) { p ->
-                            Box(
-                                modifier = Modifier.aspectRatio(1f).background(TuxColors.ElevatedCard).clickable { onOpenGod(p.authorGodId) },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (p.mediaUrl.isNotBlank()) {
-                                    AsyncImage(
-                                        model = ApiClient.resolveMediaUrl(p.mediaUrl),
-                                        contentDescription = p.title,
-                                        contentScale = ContentScale.Fit,
-                                        modifier = Modifier.fillMaxSize().background(Color.Black)
-                                    )
-                                } else {
-                                    Text(p.title.ifBlank { p.body }.take(40), color = Color.White, fontSize = 11.sp, modifier = Modifier.padding(6.dp))
+                    val q = exploreQuery.trim()
+                    val filteredExplore = if (q.isBlank()) posts else posts.filter { p ->
+                        p.title.contains(q, true) || p.body.contains(q, true) ||
+                            p.authorGodname.contains(q, true) || (p.primaryConceptName ?: "").contains(q, true)
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        OutlinedTextField(
+                            value = exploreQuery,
+                            onValueChange = { exploreQuery = it },
+                            placeholder = { Text("Search posts, gods, concepts…") },
+                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = TuxColors.TextTertiary) },
+                            colors = tuxTextFieldColors(),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(3),
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            items(filteredExplore, key = { it.postId }) { p ->
+                                Box(
+                                    modifier = Modifier.aspectRatio(1f).background(TuxColors.ElevatedCard).clickable { onOpenGod(p.authorGodId) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (p.mediaUrl.isNotBlank()) {
+                                        AsyncImage(
+                                            model = ApiClient.resolveMediaUrl(p.mediaUrl),
+                                            contentDescription = p.title,
+                                            contentScale = ContentScale.Fit,
+                                            modifier = Modifier.fillMaxSize().background(Color.Black)
+                                        )
+                                    } else {
+                                        Text(p.title.ifBlank { p.body }.take(40), color = Color.White, fontSize = 11.sp, modifier = Modifier.padding(6.dp))
+                                    }
                                 }
                             }
                         }
@@ -343,13 +389,26 @@ fun InstagramModeScreen(
 
                 "PROFILE" -> {
                     val myPosts = posts.filter { it.authorGodId == me?.id }
+                    val savedIds = repo.bookmarks.map { it.targetId }.toSet()
+                    val savedPosts = posts.filter { savedIds.contains(it.postId) }
+                    val gridPosts = if (profileSubTab == "SAVED") savedPosts else myPosts
                     Column(modifier = Modifier.weight(1f)) {
                         Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                             CosmicAvatar(name = me?.godname ?: "God", avatarUrl = me?.avatarUrl, size = 64.dp)
                             Column {
                                 Text(me?.godname ?: "", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                                if (!me?.domainName.isNullOrBlank()) {
+                                    Text(me!!.domainName, color = TuxColors.AccentGold, fontSize = 12.sp)
+                                }
                                 Text("${myPosts.size} posts  •  ${me?.angelCount ?: 0} angels  •  ${me?.dpBalance?.toInt() ?: 0} DP", color = TuxColors.TextSecondary, fontSize = 12.sp)
                             }
+                        }
+                        Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                            TuxSegmentedPillRow(
+                                options = listOf("POSTS" to "Posts (${myPosts.size})", "SAVED" to "Saved (${savedPosts.size})"),
+                                selectedKey = profileSubTab,
+                                onSelect = { profileSubTab = it }
+                            )
                         }
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(3),
@@ -357,7 +416,7 @@ fun InstagramModeScreen(
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            items(myPosts, key = { it.postId }) { p ->
+                            items(gridPosts, key = { it.postId }) { p ->
                                 Box(modifier = Modifier.aspectRatio(1f).background(TuxColors.ElevatedCard), contentAlignment = Alignment.Center) {
                                     if (p.mediaUrl.isNotBlank()) AsyncImage(model = ApiClient.resolveMediaUrl(p.mediaUrl), contentDescription = p.title, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().background(Color.Black))
                                     else Text(p.title.ifBlank { p.body }.take(36), color = Color.White, fontSize = 11.sp, modifier = Modifier.padding(6.dp))
@@ -387,23 +446,142 @@ fun InstagramModeScreen(
             IconButton(onClick = { tab = "PROFILE" }) { Icon(Icons.Default.Person, contentDescription = "Profile", tint = if (tab == "PROFILE") TuxColors.AccentGold else Color.White) }
         }
 
-        // Fullscreen Story Viewer
+        // Fullscreen Story Viewer with multi-story stepping & viewStory tracking
         activeStoryTray?.let { tray ->
             @Suppress("UNCHECKED_CAST")
             val stories = tray["stories"] as? List<Map<String, Any>> ?: emptyList()
-            val first = stories.firstOrNull()
+            val safeIdx = storyIndex.coerceIn(0, (stories.size - 1).coerceAtLeast(0))
+            val currentStory = stories.getOrNull(safeIdx)
+            val storyId = currentStory?.get("story_id")?.toString().orEmpty()
+            LaunchedEffect(storyId) {
+                if (storyId.isNotBlank()) {
+                    runCatching { ApiClient.service.viewStory(storyId) }
+                }
+            }
             Box(
-                modifier = Modifier.fillMaxSize().background(Color.Black).clickable { activeStoryTray = null }.padding(20.dp),
-                contentAlignment = Alignment.Center
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .padding(horizontal = 16.dp, vertical = 24.dp)
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("@${tray["godname"] ?: "God"}'s Story", color = TuxColors.AccentGold, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                    val mUrl = first?.get("media_url")?.toString().orEmpty()
-                    if (mUrl.isNotBlank()) {
-                        AsyncImage(model = ApiClient.resolveMediaUrl(mUrl), contentDescription = "Story", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().height(360.dp))
+                Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (stories.isNotEmpty()) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                stories.indices.forEach { i ->
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(3.dp)
+                                            .background(if (i <= safeIdx) TuxColors.AccentGold else Color.White.copy(alpha = 0.28f), RoundedCornerShape(99.dp))
+                                    )
+                                }
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("@${tray["godname"] ?: "God"}'s Story (${safeIdx + 1}/${stories.size.coerceAtLeast(1)})", color = TuxColors.AccentGold, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            IconButton(onClick = { activeStoryTray = null }) {
+                                Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+                            }
+                        }
                     }
-                    Text(first?.get("caption")?.toString().orEmpty(), color = Color.White, fontSize = 16.sp)
-                    Text("Tap anywhere to close", color = TuxColors.TextTertiary, fontSize = 12.sp)
+
+                    Column(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        val mUrl = currentStory?.get("media_url")?.toString().orEmpty()
+                        val mType = currentStory?.get("media_type")?.toString().orEmpty().uppercase()
+                        if (mUrl.isNotBlank() && mType == "VIDEO") {
+                            ExoVideoPlayer(
+                                url = mUrl,
+                                title = "Story",
+                                autoPlay = true,
+                                muted = false,
+                                modifier = Modifier.fillMaxWidth().height(380.dp)
+                            )
+                        } else if (mUrl.isNotBlank()) {
+                            AsyncImage(model = ApiClient.resolveMediaUrl(mUrl), contentDescription = "Story", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().height(380.dp))
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Text(currentStory?.get("caption")?.toString().orEmpty(), color = Color.White, fontSize = 16.sp)
+                    }
+
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        OutlinedButton(
+                            enabled = safeIdx > 0,
+                            onClick = { storyIndex = safeIdx - 1 },
+                            shape = RoundedCornerShape(TuxRadius.pill)
+                        ) { Text("Prev", color = Color.White) }
+                        Button(
+                            onClick = {
+                                if (safeIdx + 1 < stories.size) storyIndex = safeIdx + 1
+                                else activeStoryTray = null
+                            },
+                            shape = RoundedCornerShape(TuxRadius.pill),
+                            colors = ButtonDefaults.buttonColors(containerColor = TuxColors.AccentGold, contentColor = Color.Black)
+                        ) { Text(if (safeIdx + 1 < stories.size) "Next" else "Done", fontWeight = FontWeight.Bold) }
+                    }
+                }
+            }
+        }
+
+        activeCommentPostId?.let { postId ->
+            ModalBottomSheet(
+                onDismissRequest = { activeCommentPostId = null },
+                containerColor = TuxColors.ElevatedCard,
+                scrimColor = TuxColors.SheetBackdrop,
+                shape = RoundedCornerShape(topStart = TuxRadius.lg, topEnd = TuxRadius.lg)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = TuxSpacing.lg, vertical = TuxSpacing.sm),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("Comments", style = MaterialTheme.typography.titleMedium, color = TuxColors.AccentGold, fontWeight = FontWeight.Bold)
+                    if (commentsLoading) {
+                        Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = TuxColors.AccentGold, modifier = Modifier.size(24.dp))
+                        }
+                    } else if (activeComments.isEmpty()) {
+                        Text("No comments yet.", style = MaterialTheme.typography.bodySmall, color = TuxColors.TextTertiary)
+                    } else {
+                        LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(activeComments, key = { it.commentId }) { c ->
+                                Column(Modifier.fillMaxWidth().background(TuxColors.SurfaceInput, RoundedCornerShape(TuxRadius.sm)).padding(10.dp)) {
+                                    Text(c.authorLabel, color = TuxColors.AccentCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Text(c.body, color = TuxColors.TextPrimary, fontSize = 13.sp)
+                                }
+                            }
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = commentDraft,
+                            onValueChange = { commentDraft = it },
+                            placeholder = { Text("Add a comment…") },
+                            colors = tuxTextFieldColors(),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            enabled = commentDraft.isNotBlank(),
+                            onClick = {
+                                val text = commentDraft.trim()
+                                scope.launch {
+                                    runCatching {
+                                        ApiClient.service.addHeavenlyPostComment(postId, mapOf("body" to text))
+                                        commentDraft = ""
+                                        activeComments = ApiClient.service.getHeavenlyPostComments(postId).comments
+                                        repo.refreshFypLive()
+                                    }.onFailure { onNotify(it.message ?: "Comment failed") }
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = TuxColors.AccentGold, contentColor = Color.Black),
+                            shape = RoundedCornerShape(TuxRadius.pill)
+                        ) { Text("Send", fontWeight = FontWeight.Bold) }
+                    }
+                    Spacer(Modifier.height(TuxSpacing.sm))
                 }
             }
         }

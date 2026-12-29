@@ -73,6 +73,7 @@ object WhisperCallManager {
     val onWhisperEvent = mutableStateOf<Long>(0L)
     val onCallHistoryEvent = mutableStateOf<Long>(0L)
     val onNotificationEvent = mutableStateOf<Long>(0L)
+    val onLiveStatusEvent = mutableStateOf<Long>(0L)
     @Volatile var isAppInForeground: Boolean = true
 
     // Native WebRTC handles
@@ -272,6 +273,9 @@ object WhisperCallManager {
                 "CALL_HISTORY_UPDATED" -> {
                     onCallHistoryEvent.value = System.currentTimeMillis()
                 }
+                "LIVE_STATUS_CHANGE" -> {
+                    onLiveStatusEvent.value = System.currentTimeMillis()
+                }
                 "NOTIFICATION_CREATED" -> {
                     onNotificationEvent.value = System.currentTimeMillis()
                     if (!isAppInForeground) {
@@ -325,6 +329,7 @@ object WhisperCallManager {
                     camOn.value = sess.isVideo
                     peerCamOn.value = sess.isVideo
                     micOn.value = true
+                    speakerOn.value = sess.isVideo
                     callUiState.value = "INCOMING"
                     statusNote.value = "Incoming ${if (sess.isVideo) "Video" else "Voice"} Call"
                     activeCall.value = sess
@@ -361,8 +366,11 @@ object WhisperCallManager {
                     if (json.optString("callId") != sess.callId) return@post
                     val sdpObj = json.optJSONObject("sdp") ?: return@post
                     val desc = SessionDescription(SessionDescription.Type.ANSWER, sdpObj.optString("sdp"))
-                    peerConnection?.setRemoteDescription(NoopSdpObserver(), desc)
-                    flushIce()
+                    peerConnection?.setRemoteDescription(object : NoopSdpObserver() {
+                        override fun onSetSuccess() {
+                            flushIce()
+                        }
+                    }, desc)
                 }
                 "CALL_ICE" -> {
                     val sess = activeCall.value ?: return@post
@@ -554,6 +562,16 @@ object WhisperCallManager {
                         setEnabled(camOn.value)
                         localSink?.let { addSink(it) }
                     }
+                } else {
+                    mainHandler.post {
+                        camOn.value = false
+                        statusNote.value = "Camera unavailable — continuing with audio only."
+                    }
+                }
+            } else {
+                mainHandler.post {
+                    camOn.value = false
+                    statusNote.value = "Camera unavailable — continuing with audio only."
                 }
             }
         }
@@ -596,6 +614,7 @@ object WhisperCallManager {
                             callUiState.value = "RECONNECTING"
                             statusNote.value = "Reconnecting…"
                             qualityLabel.value = "POOR"
+                            runCatching { peerConnection?.restartIce() }
                         }
                         PeerConnection.IceConnectionState.FAILED -> {
                             endCurrentCall("FAILED")

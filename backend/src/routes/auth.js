@@ -1,5 +1,6 @@
 const express = require("express");
 const bcrypt = require("bcryptjs");
+const speakeasy = require("speakeasy");
 const { rateLimit } = require("express-rate-limit");
 const { pool, withTransaction } = require("../config/db");
 const { getAccountMediaUrls, removeAccountMediaFiles } = require("../utils/deleteAccountMedia");
@@ -99,9 +100,9 @@ router.post("/register", registrationLimiter, async (req, res) => {
       }
 
       const godRes = await client.query(
-        `INSERT INTO god (email, godname, weakness_hash, domain_name)
-         VALUES ($1, $2, $3, $4)
-         RETURNING god_id, email, godname, domain_name, domain_rename_count, is_admin, admin_aspect, created_at`,
+        `INSERT INTO god (email, godname, weakness_hash, domain_name, role, is_admin)
+         VALUES ($1, $2, $3, $4, 'USER', FALSE)
+         RETURNING god_id, email, godname, domain_name, domain_rename_count, role, is_admin, admin_aspect, created_at`,
         [cleanEmail, cleanGodname, weaknessHash, finalDomainName]
       );
       const newGod = godRes.rows[0];
@@ -159,10 +160,11 @@ router.post("/register", registrationLimiter, async (req, res) => {
 // POST /api/auth/login — "Enter Domain"
 router.post("/login", loginLimiter, async (req, res) => {
   try {
-    const { godname, weakness, platform, device_label } = req.body;
+    const { godname, weakness, platform, device_label, totp_code } = req.body;
     if (!godname || !weakness) {
       return res.status(400).json({ error: "Godname (or Email) and Weakness are required." });
     }
+    const clientIp = String(req.headers["cf-connecting-ip"] || req.ip || "").split(",")[0].trim().slice(0, 64);
     const identityKey = normalizeName(godname).toLowerCase();
     const now = Date.now();
     const entry = loginAttempts.get(identityKey) || { count: 0, lockedUntil: 0 };
@@ -174,6 +176,13 @@ router.post("/login", loginLimiter, async (req, res) => {
       entry.count = 0;
       entry.lockedUntil = 0;
     }
+
+    const logFailure = (reason) => {
+      pool.query(
+        `INSERT INTO failed_login_log (identifier, ip_address, reason) VALUES ($1, $2, $3)`,
+        [identityKey.slice(0, 255), clientIp, String(reason).slice(0, 120)]
+      ).catch(() => {});
+    };
 
     const resGod = await pool.query(
       `SELECT g.*, p.bio, p.avatar_url, p.cover_url, p.aura_theme, dp.balance AS dp_balance
@@ -187,10 +196,20 @@ router.post("/login", loginLimiter, async (req, res) => {
       entry.count += 1;
       if (entry.count >= 5) entry.lockedUntil = now + 15 * 60 * 1000;
       loginAttempts.set(identityKey, entry);
+      logFailure("UNKNOWN_ACCOUNT");
       return res.status(401).json({ error: "Unknown Godname or invalid Weakness." });
     }
 
     const god = resGod.rows[0];
+    if (god.locked_until && new Date(god.locked_until).getTime() > now) {
+      const waitMins = Math.ceil((new Date(god.locked_until).getTime() - now) / 60000);
+      return res.status(429).json({ error: `Account temporarily locked. Try again in ${waitMins} minute(s).` });
+    }
+    if (god.banned_until && new Date(god.banned_until).getTime() > now) {
+      return res.status(403).json({
+        error: `Account banned until ${new Date(god.banned_until).toISOString()}${god.ban_reason ? `: ${god.ban_reason}` : "."}`
+      });
+    }
     if (god.status !== "ACTIVE") {
       return res.status(403).json({ error: `Account status is ${god.status}.` });
     }
@@ -200,13 +219,44 @@ router.post("/login", loginLimiter, async (req, res) => {
       entry.count += 1;
       if (entry.count >= 5) entry.lockedUntil = now + 15 * 60 * 1000;
       loginAttempts.set(identityKey, entry);
+      const nextCount = Number(god.failed_login_count || 0) + 1;
+      const shouldLock = nextCount >= 5;
+      pool.query(
+        `UPDATE god SET failed_login_count = $1, locked_until = $2 WHERE god_id = $3`,
+        [shouldLock ? 0 : nextCount, shouldLock ? new Date(now + 15 * 60 * 1000).toISOString() : null, god.god_id]
+      ).catch(() => {});
+      logFailure(shouldLock ? "LOCKED_AFTER_5_ATTEMPTS" : "INVALID_PASSWORD");
       return res.status(401).json({ error: "Unknown Godname or invalid Weakness." });
     }
+
+    // Opt-in GOD-only TOTP 2FA verification
+    const isGodRole = Boolean(god.is_admin || String(god.role || "").toUpperCase() === "GOD");
+    if (isGodRole && god.totp_enabled && god.totp_secret) {
+      if (!totp_code) {
+        return res.status(401).json({ error: "6-digit 2FA code required.", requires_2fa: true });
+      }
+      const totpOk = speakeasy.totp.verify({
+        secret: god.totp_secret,
+        encoding: "base32",
+        token: String(totp_code).trim(),
+        window: 1
+      });
+      if (!totpOk) {
+        logFailure("INVALID_2FA_CODE");
+        return res.status(401).json({ error: "Invalid 2FA code.", requires_2fa: true });
+      }
+    }
+
     loginAttempts.delete(identityKey);
+    pool.query(
+      `UPDATE god SET failed_login_count = 0, locked_until = NULL, last_login_at = NOW(), last_login_ip = $1 WHERE god_id = $2`,
+      [clientIp, god.god_id]
+    ).catch(() => {});
 
     const { token, sessionId } = await createGodSession(god, req, platform || "WEB", device_label || "");
     setSessionCookie(req, res, token);
     delete god.weakness_hash;
+    delete god.totp_secret;
     return res.json({
       message: "Welcome back to your Domain.",
       token,

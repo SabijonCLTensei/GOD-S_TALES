@@ -317,22 +317,22 @@ export default function App() {
       if (event.data?.type === "GT_NOTIFICATION_CLICK") {
         const { targetTab, targetId } = event.data.payload || {};
         if (targetTab === "WHISPERS") {
-          setHeavenlySubMode("WHISPERS");
-          setActiveTab("HEAVENLY");
+          navigateTo("HEAVENLY", { heavenlySubMode: "WHISPERS" });
+        } else if (targetTab === "WORLDS" && targetId) {
+          navigateTo("WORLDS", { worldId: targetId });
         } else if (targetTab && VALID_TABS.has(targetTab)) {
-          setActiveTab(targetTab);
-        } else if (targetId && targetTab === "WORLDS") {
-          handleOpenWorld(targetId);
+          navigateTo(targetTab);
         }
       }
     };
     const onLocalNotifClick = (e) => {
-      const { targetTab } = e.detail || {};
+      const { targetTab, targetId } = e.detail || {};
       if (targetTab === "WHISPERS") {
-        setHeavenlySubMode("WHISPERS");
-        setActiveTab("HEAVENLY");
+        navigateTo("HEAVENLY", { heavenlySubMode: "WHISPERS" });
+      } else if (targetTab === "WORLDS" && targetId) {
+        navigateTo("WORLDS", { worldId: targetId });
       } else if (targetTab && VALID_TABS.has(targetTab)) {
-        setActiveTab(targetTab);
+        navigateTo(targetTab);
       }
     };
     navigator.serviceWorker?.addEventListener?.("message", onSwMessage);

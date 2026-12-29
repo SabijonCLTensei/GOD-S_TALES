@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Bell, Search, CheckCheck, Coins, Flame, Settings, LogOut } from "lucide-react";
 import { api, resolveMediaUrl } from "../api";
 import { formatRelativeTime, getConceptGradient, getInitials } from "../utils/cosmicArt";
+import { fetchDinagatWeather } from "../utils/weather";
 import NotificationSettingsModal from "./NotificationSettingsModal";
 
 export default function TopUtilityBar({
@@ -24,11 +25,22 @@ export default function TopUtilityBar({
   const [showNotifs, setShowNotifs] = useState(false);
   const [showNotifSettings, setShowNotifSettings] = useState(false);
   const [checkin, setCheckin] = useState({ streak_count: 0, claimed_today: false });
+  const [weatherLabel, setWeatherLabel] = useState("");
   const containerRef = useRef(null);
 
   useEffect(() => {
     api.getCheckinStatus().then(setCheckin).catch(() => { });
   }, [god?.god_id]);
+
+  useEffect(() => {
+    let active = true;
+    fetchDinagatWeather().then((res) => {
+      if (active && res?.label) setWeatherLabel(res.label);
+    }).catch(() => {
+      if (active) setWeatherLabel("Weather unavailable");
+    });
+    return () => { active = false; };
+  }, []);
 
   // Debounced live search-as-you-type
   useEffect(() => {
@@ -230,6 +242,12 @@ export default function TopUtilityBar({
             <span className="badge badge-gold" style={{ height: 32, padding: "0 0.65rem", flexShrink: 0 }}>
               <Coins size={13} /> {Number(god?.dp_balance || 0).toFixed(0)} DP
             </span>
+
+            {weatherLabel && (
+              <span className="badge badge-cyan" title="Dinagat Islands live weather (cached 30 min)" style={{ height: 32, padding: "0 0.65rem", flexShrink: 0 }}>
+                {weatherLabel}
+              </span>
+            )}
 
             <button
               type="button"

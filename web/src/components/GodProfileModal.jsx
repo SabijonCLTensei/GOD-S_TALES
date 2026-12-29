@@ -354,7 +354,14 @@ export default function GodProfileModal({ godId, onClose, onOpenWorld, onWatchLi
               <>
                 <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginTop: "0.85rem" }}>
                   {!data.relationship.is_neighbor && (
-                    <button className="btn" onClick={handleNeighbor}><Users size={14} /> Add Neighbor</button>
+                    <button
+                      className="btn"
+                      onClick={handleNeighbor}
+                      disabled={data.relationship.neighbor_status === "PENDING_SENT"}
+                    >
+                      <Users size={14} />{" "}
+                      {data.relationship.neighbor_status === "PENDING_SENT" ? "Pending" : "Add Neighbor"}
+                    </button>
                   )}
                   <button className="btn btn-primary" onClick={handleToggleFollow}>
                     <Heart size={14} /> {data.relationship.is_following ? "Unfollow Angel" : "Follow as Angel"}

@@ -1,6 +1,13 @@
 package com.godstales.app.ui.screens
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.text.AnnotatedString
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -140,26 +147,55 @@ fun HeavenlySocialScreen(
     }
 
     val scopeOuter = rememberCoroutineScope()
+    val contextOuter = LocalContext.current
+    val outerGoLivePermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val audioOk = grants[Manifest.permission.RECORD_AUDIO] == true
+        if (!audioOk) {
+            onNotify("Microphone permission is required to go live.")
+        } else {
+            scopeOuter.launch {
+                val created = repo.startLiveStream("${repo.currentGod.value?.godname ?: "God"}'s Live")
+                if (created != null) {
+                    onOpenLive(
+                        created + mapOf(
+                            "mode" to "HOST",
+                            "host_god_id" to (repo.currentGod.value?.id ?: ""),
+                            "host_godname" to (repo.currentGod.value?.godname ?: "Host")
+                        )
+                    )
+                } else onNotify("Could not start live stream. Sign in live first.")
+            }
+        }
+    }
+    val startOuterLiveChecked: () -> Unit = {
+        val camOk = ContextCompat.checkSelfPermission(contextOuter, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        val micOk = ContextCompat.checkSelfPermission(contextOuter, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (camOk && micOk) {
+            scopeOuter.launch {
+                val created = repo.startLiveStream("${repo.currentGod.value?.godname ?: "God"}'s Live")
+                if (created != null) {
+                    onOpenLive(
+                        created + mapOf(
+                            "mode" to "HOST",
+                            "host_god_id" to (repo.currentGod.value?.id ?: ""),
+                            "host_godname" to (repo.currentGod.value?.godname ?: "Host")
+                        )
+                    )
+                } else onNotify("Could not start live stream. Sign in live first.")
+            }
+        } else {
+            outerGoLivePermLauncher.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO))
+        }
+    }
 
     if (repo.instagramMode.value) {
         InstagramModeScreen(
             repo = repo,
             onOpenGod = onOpenGod,
             onOpenWorld = onOpenWorld,
-            onGoLive = {
-                scopeOuter.launch {
-                    val created = repo.startLiveStream("${repo.currentGod.value?.godname ?: "God"}'s Live")
-                    if (created != null) {
-                        onOpenLive(
-                            created + mapOf(
-                                "mode" to "HOST",
-                                "host_god_id" to (repo.currentGod.value?.id ?: ""),
-                                "host_godname" to (repo.currentGod.value?.godname ?: "Host")
-                            )
-                        )
-                    } else onNotify("Could not start live stream. Sign in live first.")
-                }
-            },
+            onGoLive = startOuterLiveChecked,
             onWatchLive = { ls -> onOpenLive(ls + mapOf("mode" to "VIEWER")) },
             onOpenReels = {
                 repo.instagramMode.value = false
@@ -208,6 +244,48 @@ private fun PantheonFeedTab(
 ) {
     val scope = rememberCoroutineScope()
     val me = repo.currentGod.value ?: return
+    val feedContext = LocalContext.current
+    val feedGoLivePermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val audioOk = grants[Manifest.permission.RECORD_AUDIO] == true
+        if (!audioOk) {
+            onNotify("Microphone permission is required to go live.")
+        } else {
+            scope.launch {
+                val created = repo.startLiveStream("${me.godname}'s Live Broadcast")
+                if (created != null) {
+                    onOpenLive(
+                        created + mapOf(
+                            "mode" to "HOST",
+                            "host_god_id" to me.id,
+                            "host_godname" to me.godname
+                        )
+                    )
+                } else onNotify("Could not start live stream. Sign in live first.")
+            }
+        }
+    }
+    val startFeedLiveChecked: () -> Unit = {
+        val camOk = ContextCompat.checkSelfPermission(feedContext, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        val micOk = ContextCompat.checkSelfPermission(feedContext, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (camOk && micOk) {
+            scope.launch {
+                val created = repo.startLiveStream("${me.godname}'s Live Broadcast")
+                if (created != null) {
+                    onOpenLive(
+                        created + mapOf(
+                            "mode" to "HOST",
+                            "host_god_id" to me.id,
+                            "host_godname" to me.godname
+                        )
+                    )
+                } else onNotify("Could not start live stream. Sign in live first.")
+            }
+        } else {
+            feedGoLivePermLauncher.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO))
+        }
+    }
     val savedKeys = remember(repo.bookmarks.toList()) {
         repo.bookmarks.map { "${it.targetType}:${it.targetId}" }.toSet()
     }
@@ -336,20 +414,7 @@ private fun PantheonFeedTab(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
                                 .width(72.dp)
-                                .clickable {
-                                    scope.launch {
-                                        val created = repo.startLiveStream("${me.godname}'s Live Broadcast")
-                                        if (created != null) {
-                                            onOpenLive(
-                                                created + mapOf(
-                                                    "mode" to "HOST",
-                                                    "host_god_id" to me.id,
-                                                    "host_godname" to me.godname
-                                                )
-                                            )
-                                        } else onNotify("Could not start live stream. Sign in live first.")
-                                    }
-                                }
+                                .clickable { startFeedLiveChecked() }
                         ) {
                             Box(
                                 modifier = Modifier
@@ -504,8 +569,25 @@ private fun PantheonFeedTab(
                         }
                     }
                 }
-                if (repo.trendingTags.isNotEmpty()) {
+                if (repo.trendingTags.isNotEmpty() || activeTag.isNotBlank()) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (activeTag.isNotBlank()) {
+                            item {
+                                Surface(
+                                    shape = RoundedCornerShape(TuxRadius.pill),
+                                    color = TuxColors.AccentCrimsonDim,
+                                    border = BorderStroke(1.dp, TuxColors.AccentCrimson),
+                                    modifier = Modifier.clickable { activeTag = "" }
+                                ) {
+                                    Text(
+                                        text = "$activeTag ×",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TuxColors.AccentCrimson,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
                         items(repo.trendingTags) { t ->
                             val selected = activeTag.equals(t.tag, ignoreCase = true)
                             Surface(
@@ -521,6 +603,36 @@ private fun PantheonFeedTab(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                 )
                             }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Empty State
+        if (displayedItems.isEmpty()) {
+            item {
+                TuxCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            "No posts match this filter yet.",
+                            color = TuxColors.TextSecondary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            "Post above or clear your active filter.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TuxColors.TextTertiary
+                        )
+                        if (activeTag.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = { activeTag = "" },
+                                shape = RoundedCornerShape(TuxRadius.pill)
+                            ) { Text("Clear Filter") }
                         }
                     }
                 }
@@ -1075,11 +1187,15 @@ private fun PantheonFeedTab(
             confirmButton = {
                 Button(
                     onClick = {
-                        val amt = giftAmountText.toDoubleOrNull() ?: 10.0
+                        val amt = giftAmountText.trim().toDoubleOrNull()
+                        if (amt == null || amt <= 0.0) {
+                            onNotify("Enter a valid positive DP amount.")
+                            return@Button
+                        }
                         scope.launch {
                             runCatching {
                                 ApiClient.service.sendGift10x(
-                                    mapOf("recipient_god_id" to target.revealedGodId!!, "spend_amount" to amt, "idempotency_key" to "android-gift-${System.currentTimeMillis()}")
+                                    mapOf("recipient_god_id" to target.revealedGodId!!, "spend_amount" to amt, "idempotency_key" to "android-gift-${java.util.UUID.randomUUID()}")
                                 )
                             }.onSuccess {
                                 repo.refreshAllLive()
@@ -1181,9 +1297,15 @@ private fun ShortsVerticalPagerTab(
                                 burstMap = burstMap + (item.key to System.currentTimeMillis())
                                 scope.launch {
                                     when (item.feedType) {
-                                        "HEAVENLY_POST" -> repo.reactHeavenlyPost(item.targetId, "LIKE")
-                                        "TALE" -> repo.likeTale(item.worldId!!, item.targetId)
-                                        else -> repo.likeMedia(item.worldId!!, item.targetId)
+                                        "HEAVENLY_POST" -> if (item.myReaction != "LIKE") {
+                                            repo.reactHeavenlyPost(item.targetId, "LIKE")
+                                        }
+                                        "TALE" -> if (item.myReaction != "LIKE") {
+                                            repo.likeTale(item.worldId!!, item.targetId)
+                                        }
+                                        else -> if (item.myReaction != "LIKE") {
+                                            repo.likeMedia(item.worldId!!, item.targetId)
+                                        }
                                     }
                                 }
                             }
@@ -1619,7 +1741,7 @@ private fun DiscoverAndRanksTab(
             Text("Pantheon Leaderboard", style = MaterialTheme.typography.titleMedium, color = TuxColors.AccentGold)
             Spacer(Modifier.height(6.dp))
             TuxSegmentedPillRow(
-                options = listOf("angels" to "Angels", "earned_dp" to "DP", "worlds" to "Worlds"),
+                options = listOf("angels" to "Angels", "earned_dp" to "DP", "neighbors" to "Neighbors", "worlds" to "Worlds"),
                 selectedKey = sortBy,
                 onSelect = {
                     sortBy = it
@@ -1627,18 +1749,35 @@ private fun DiscoverAndRanksTab(
                 }
             )
         }
-        items(repo.leaderboard) { row ->
+        items(repo.leaderboard.size) { idx ->
+            val row = repo.leaderboard[idx]
+            val rankColor = when (idx) {
+                0 -> TuxColors.AccentGold
+                1 -> TuxColors.TextHigh
+                2 -> TuxColors.WarningOrange
+                else -> TuxColors.TextTertiary
+            }
             TuxCard(
                 modifier = Modifier.fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = TuxSpacing.md, vertical = 10.dp),
                 onClick = { onOpenGod(row.godId) }
             ) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("${row.godname} (${row.primaryConcept ?: "—"})", fontWeight = FontWeight.SemiBold, color = TuxColors.TextPrimary)
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Text("#${idx + 1}", fontWeight = FontWeight.Bold, color = rankColor, modifier = Modifier.width(30.dp))
+                        Text("${row.godname} (${row.primaryConcept ?: "—"})", fontWeight = FontWeight.SemiBold, color = TuxColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                     Text("${row.angelCount} Angels • ${row.earnedDp.toInt()} DP", color = TuxColors.AccentGold, style = MaterialTheme.typography.labelSmall)
                 }
             }
         }
+    }
+}
+
+private fun parseIsoEpochMs(iso: String?): Long {
+    if (iso.isNullOrBlank() || iso == "null") return 0L
+    return runCatching { java.time.Instant.parse(iso).toEpochMilli() }.getOrElse {
+        runCatching { java.time.OffsetDateTime.parse(iso).toInstant().toEpochMilli() }.getOrDefault(0L)
     }
 }
 
@@ -1649,15 +1788,111 @@ private fun WhispersMessengerTab(
     onNotify: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val me = repo.currentGod.value ?: return
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     var peerFilter by remember { mutableStateOf("") }
-    var activePeerId by remember { mutableStateOf(repo.fypGods.firstOrNull { it.id != me.id }?.id ?: "") }
+    var messageSearch by remember { mutableStateOf("") }
+    var activePeerId by remember { mutableStateOf("") }
     var pmBody by remember { mutableStateOf("") }
+    var replyToPm by remember { mutableStateOf<com.godstales.app.model.PrivateMessageItem?>(null) }
+    var editingPm by remember { mutableStateOf<com.godstales.app.model.PrivateMessageItem?>(null) }
+    var deleteDialogPm by remember { mutableStateOf<com.godstales.app.model.PrivateMessageItem?>(null) }
+    var pendingAttachment by remember { mutableStateOf<Map<String, Any>?>(null) }
+    var uploadingAttachment by remember { mutableStateOf(false) }
+    var showConversationsList by remember { mutableStateOf(false) }
     val onlineIds = com.godstales.app.webrtc.WhisperCallManager.onlineGodIds.value
     val whisperEventTick = com.godstales.app.webrtc.WhisperCallManager.onWhisperEvent.value
     val callHistoryEventTick = com.godstales.app.webrtc.WhisperCallManager.onCallHistoryEvent.value
     var callHistory by remember(activePeerId) { mutableStateOf<List<org.json.JSONObject>>(emptyList()) }
+
+    val attachmentPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        uploadingAttachment = true
+        scope.launch {
+            runCatching {
+                val cr = context.contentResolver
+                val mime = cr.getType(uri) ?: "application/octet-stream"
+                var filename = "attachment"
+                cr.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        c.getString(0)?.takeIf { it.isNotBlank() }?.let { filename = it }
+                    }
+                }
+                val bytes = cr.openInputStream(uri)?.use { it.readBytes() }
+                    ?: error("Could not read file")
+                val res = ApiClient.uploadWhisperAttachment(bytes, filename, mime).getOrThrow()
+                pendingAttachment = res
+                onNotify("Attachment ready: ${res["attachment_name"]}")
+            }.onFailure { onNotify(it.message ?: "Attachment upload failed") }
+            uploadingAttachment = false
+        }
+    }
+
+    // Search messages server-side when user enters a query
+    LaunchedEffect(messageSearch) {
+        delay(250)
+        runCatching { repo.refreshWhispers(messageSearch.trim()) }
+    }
+
+    // Sort peers by most recent message timestamp (epoch ms)
+    val peers = remember(repo.fypGods.toList(), repo.messages.toList(), peerFilter) {
+        data class PeerInfo(val id: String, val name: String, val avatar: String, val lastTs: Long, val lastPreview: String, val unreadCount: Int)
+        val map = linkedMapOf<String, PeerInfo>()
+        repo.fypGods.filter { it.id != me.id }.forEach {
+            map[it.id] = PeerInfo(it.id, it.godname, it.avatarUrl, 0L, "", 0)
+        }
+        repo.messages.forEach { pm ->
+            val pId = if (pm.senderGodId == me.id) pm.recipientGodId else pm.senderGodId
+            val pName = if (pm.senderGodId == me.id) pm.recipientGodname else pm.senderGodname
+            val pAvatar = if (pm.senderGodId == me.id) pm.recipientAvatarUrl else pm.senderAvatarUrl
+            val ts = parseIsoEpochMs(pm.createdAt)
+            val prev = map[pId]
+            val unreadAdd = if (pm.recipientGodId == me.id && !pm.isRead && !pm.isDeleted) 1 else 0
+            val previewText = when {
+                pm.isDeleted -> "[Message removed]"
+                pm.body.isNotBlank() -> pm.body
+                pm.attachmentName.isNotBlank() -> "📎 ${pm.attachmentName}"
+                else -> ""
+            }
+            if (prev == null) {
+                map[pId] = PeerInfo(pId, pName, pAvatar, ts, previewText, unreadAdd)
+            } else {
+                val newer = ts >= prev.lastTs
+                map[pId] = prev.copy(
+                    avatar = prev.avatar.ifBlank { pAvatar },
+                    lastTs = maxOf(prev.lastTs, ts),
+                    lastPreview = if (newer && previewText.isNotBlank()) previewText else prev.lastPreview,
+                    unreadCount = prev.unreadCount + unreadAdd
+                )
+            }
+        }
+        map.values
+            .filter { peerFilter.isBlank() || it.name.contains(peerFilter, ignoreCase = true) }
+            .sortedWith(compareByDescending<PeerInfo> { it.lastTs }.thenBy { it.name.lowercase() })
+    }
+
+    LaunchedEffect(peers) {
+        if (activePeerId.isBlank() && peers.isNotEmpty()) {
+            activePeerId = peers.first().id
+        }
+    }
+
+    val thread = remember(repo.messages.toList(), activePeerId) {
+        repo.messages
+            .filter { (it.senderGodId == me.id && it.recipientGodId == activePeerId) || (it.recipientGodId == me.id && it.senderGodId == activePeerId) }
+            .sortedBy { parseIsoEpochMs(it.createdAt) }
+    }
+
+    // Mark incoming messages read when viewing this peer's thread
+    LaunchedEffect(activePeerId, thread.size) {
+        if (activePeerId.isNotBlank() && thread.any { it.senderGodId == activePeerId && !it.isRead }) {
+            runCatching { ApiClient.service.markMessagesRead(mapOf("partner_god_id" to activePeerId)) }
+        }
+    }
 
     // Instant refresh on real-time WS Whisper pushes + call history updates + light fallback poll
     LaunchedEffect(activePeerId, callHistoryEventTick) {
@@ -1669,35 +1904,16 @@ private fun WhispersMessengerTab(
     }
     LaunchedEffect(whisperEventTick) {
         if (whisperEventTick > 0L) {
-            runCatching { repo.refreshFypLive() }
+            runCatching { repo.refreshWhispers(messageSearch.trim()) }
             if (activePeerId.isNotBlank()) callHistory = ApiClient.getCallHistory(activePeerId)
         }
     }
     LaunchedEffect(Unit) {
         while (true) {
             delay(15000)
-            runCatching { repo.refreshFypLive() }
+            runCatching { repo.refreshWhispers(messageSearch.trim()) }
             if (activePeerId.isNotBlank()) callHistory = ApiClient.getCallHistory(activePeerId)
         }
-    }
-
-    val peers = remember(repo.fypGods.toList(), repo.messages.toList(), peerFilter) {
-        val map = linkedMapOf<String, Pair<String, String>>()
-        repo.fypGods.filter { it.id != me.id }.forEach { map[it.id] = it.godname to it.avatarUrl }
-        repo.messages.forEach { pm ->
-            val pId = if (pm.senderGodId == me.id) pm.recipientGodId else pm.senderGodId
-            val pName = if (pm.senderGodId == me.id) pm.recipientGodname else pm.senderGodname
-            if (!map.containsKey(pId)) map[pId] = pName to ""
-        }
-        map.entries
-            .filter { peerFilter.isBlank() || it.value.first.contains(peerFilter, ignoreCase = true) }
-            .map { Triple(it.key, it.value.first, it.value.second) }
-    }
-
-    val thread = remember(repo.messages.toList(), activePeerId) {
-        repo.messages
-            .filter { (it.senderGodId == me.id && it.recipientGodId == activePeerId) || (it.recipientGodId == me.id && it.senderGodId == activePeerId) }
-            .sortedBy { it.createdAt }
     }
 
     // Smart auto-scroll: only scroll to newest message when user is already near the bottom!
@@ -1712,6 +1928,10 @@ private fun WhispersMessengerTab(
         }
     }
 
+    val lastReadOutgoingPmId = remember(thread, me.id) {
+        thread.lastOrNull { it.senderGodId == me.id && it.isRead && !it.isDeleted }?.pmId
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1719,61 +1939,145 @@ private fun WhispersMessengerTab(
             .padding(horizontal = TuxSpacing.lg, vertical = TuxSpacing.sm),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        OutlinedTextField(
-            value = peerFilter,
-            onValueChange = { peerFilter = it },
-            placeholder = { Text("Search Gods…") },
-            leadingIcon = { Icon(Icons.Default.Search, null, tint = TuxColors.TextTertiary) },
-            shape = RoundedCornerShape(TuxRadius.pill),
-            colors = tuxTextFieldColors(),
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = peerFilter,
+                onValueChange = { peerFilter = it },
+                placeholder = { Text("Filter Gods…") },
+                leadingIcon = { Icon(Icons.Default.Search, null, tint = TuxColors.TextTertiary) },
+                shape = RoundedCornerShape(TuxRadius.pill),
+                colors = tuxTextFieldColors(),
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+            FilterChip(
+                selected = showConversationsList,
+                onClick = { showConversationsList = !showConversationsList },
+                label = { Text("Chats", fontSize = 11.sp) }
+            )
+        }
 
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(peers) { (id, name, avatar) ->
-                val selected = activePeerId == id
-                val isOnline = onlineIds.contains(id)
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.width(64.dp).clickable { activePeerId = id }
-                ) {
-                    Box {
-                        CosmicAvatar(
-                            name = name,
-                            avatarUrl = avatar,
-                            size = 46.dp,
-                            showStoryRing = selected
-                        )
-                        if (isOnline) {
-                            Box(
-                                modifier = Modifier
-                                    .size(12.dp)
-                                    .align(Alignment.BottomEnd)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF22C55E))
-                            )
+        if (messageSearch.isNotBlank() || showConversationsList) {
+            OutlinedTextField(
+                value = messageSearch,
+                onValueChange = { messageSearch = it },
+                placeholder = { Text("Search message text…") },
+                leadingIcon = { Icon(Icons.Default.FindInPage, null, tint = TuxColors.TextTertiary) },
+                trailingIcon = {
+                    if (messageSearch.isNotBlank()) {
+                        IconButton(onClick = { messageSearch = "" }) {
+                            Icon(Icons.Default.Close, "Clear search", tint = TuxColors.TextTertiary)
                         }
                     }
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        name,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (selected) TuxColors.AccentGold else TuxColors.TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                },
+                shape = RoundedCornerShape(TuxRadius.pill),
+                colors = tuxTextFieldColors(),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        if (showConversationsList) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                peers.take(8).forEach { p ->
+                    val isSelected = p.id == activePeerId
+                    val isLive = repo.liveGodMap.containsKey(p.id)
+                    Surface(
+                        color = if (isSelected) TuxColors.SurfaceInput else TuxColors.ElevatedCard,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, if (isLive) TuxColors.AccentCrimson else if (isSelected) TuxColors.AccentGold else TuxColors.BorderSubtle),
+                        modifier = Modifier.fillMaxWidth().clickable {
+                            activePeerId = p.id
+                            showConversationsList = false
+                        }
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CosmicAvatar(name = p.name, avatarUrl = p.avatar, size = 38.dp, showStoryRing = isLive)
+                            Column(Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(p.name, fontWeight = FontWeight.SemiBold, color = TuxColors.TextPrimary, fontSize = 13.sp)
+                                    if (isLive) {
+                                        TuxBadge("LIVE", textColor = Color.White, containerColor = TuxColors.AccentCrimson)
+                                    }
+                                    if (onlineIds.contains(p.id)) {
+                                        Box(Modifier.size(8.dp).clip(CircleShape).background(Color(0xFF22C55E)))
+                                    }
+                                }
+                                if (p.lastPreview.isNotBlank()) {
+                                    Text(p.lastPreview, color = TuxColors.TextTertiary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            if (p.unreadCount > 0) {
+                                TuxBadge("${p.unreadCount}", textColor = Color.Black, containerColor = TuxColors.AccentGold)
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(peers) { p ->
+                    val selected = activePeerId == p.id
+                    val isOnline = onlineIds.contains(p.id)
+                    val isLive = repo.liveGodMap.containsKey(p.id)
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.width(64.dp).clickable { activePeerId = p.id }
+                    ) {
+                        Box {
+                            CosmicAvatar(
+                                name = p.name,
+                                avatarUrl = p.avatar,
+                                size = 46.dp,
+                                showStoryRing = selected || isLive
+                            )
+                            if (isLive) {
+                                Surface(
+                                    color = TuxColors.AccentCrimson,
+                                    shape = RoundedCornerShape(4.dp),
+                                    modifier = Modifier.align(Alignment.BottomCenter)
+                                ) {
+                                    Text("LIVE", color = Color.White, fontSize = 8.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp))
+                                }
+                            } else if (isOnline) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(12.dp)
+                                        .align(Alignment.BottomEnd)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF22C55E))
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            p.name,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (selected) TuxColors.AccentGold else TuxColors.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
 
-        val activePeerTuple = peers.firstOrNull { it.first == activePeerId }
+        val activePeerTuple = peers.firstOrNull { it.id == activePeerId }
         if (activePeerTuple != null) {
-            val isPeerOnline = onlineIds.contains(activePeerTuple.first)
+            val isPeerOnline = onlineIds.contains(activePeerTuple.id)
             HorizontalDivider(color = TuxColors.FillSubtle)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column {
-                    Text(activePeerTuple.second, style = MaterialTheme.typography.titleSmall, color = TuxColors.TextPrimary)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(activePeerTuple.name, style = MaterialTheme.typography.titleSmall, color = TuxColors.TextPrimary)
+                        if (repo.liveGodMap.containsKey(activePeerTuple.id)) {
+                            TuxBadge("LIVE", textColor = Color.White, containerColor = TuxColors.AccentCrimson)
+                        }
+                    }
                     Text(
                         if (isPeerOnline) "Online now" else "Offline",
                         style = MaterialTheme.typography.labelSmall,
@@ -1783,9 +2087,13 @@ private fun WhispersMessengerTab(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     IconButton(
                         onClick = {
+                            if (com.godstales.app.webrtc.WhisperCallManager.activeCall.value != null) {
+                                onNotify("A call is already active.")
+                                return@IconButton
+                            }
                             scope.launch {
                                 runCatching {
-                                    val res = ApiClient.createCall(activePeerTuple.first, "AUDIO")
+                                    val res = ApiClient.createCall(activePeerTuple.id, "AUDIO")
                                     val c = res.getJSONObject("call")
                                     com.godstales.app.webrtc.WhisperCallManager.startOutgoingCall(
                                         com.godstales.app.webrtc.ActiveCallSession(
@@ -1793,9 +2101,9 @@ private fun WhispersMessengerTab(
                                             callerGodId = me.id,
                                             callerGodname = me.godname,
                                             callerAvatarUrl = me.avatarUrl,
-                                            recipientGodId = activePeerTuple.first,
-                                            recipientGodname = activePeerTuple.second,
-                                            recipientAvatarUrl = activePeerTuple.third,
+                                            recipientGodId = activePeerTuple.id,
+                                            recipientGodname = activePeerTuple.name,
+                                            recipientAvatarUrl = activePeerTuple.avatar,
                                             callType = "AUDIO",
                                             isOutgoing = true,
                                             initialStatus = if (res.optBoolean("busy")) "BUSY" else "OUTGOING"
@@ -1809,9 +2117,13 @@ private fun WhispersMessengerTab(
                     }
                     IconButton(
                         onClick = {
+                            if (com.godstales.app.webrtc.WhisperCallManager.activeCall.value != null) {
+                                onNotify("A call is already active.")
+                                return@IconButton
+                            }
                             scope.launch {
                                 runCatching {
-                                    val res = ApiClient.createCall(activePeerTuple.first, "VIDEO")
+                                    val res = ApiClient.createCall(activePeerTuple.id, "VIDEO")
                                     val c = res.getJSONObject("call")
                                     com.godstales.app.webrtc.WhisperCallManager.startOutgoingCall(
                                         com.godstales.app.webrtc.ActiveCallSession(
@@ -1819,9 +2131,9 @@ private fun WhispersMessengerTab(
                                             callerGodId = me.id,
                                             callerGodname = me.godname,
                                             callerAvatarUrl = me.avatarUrl,
-                                            recipientGodId = activePeerTuple.first,
-                                            recipientGodname = activePeerTuple.second,
-                                            recipientAvatarUrl = activePeerTuple.third,
+                                            recipientGodId = activePeerTuple.id,
+                                            recipientGodname = activePeerTuple.name,
+                                            recipientAvatarUrl = activePeerTuple.avatar,
                                             callType = "VIDEO",
                                             isOutgoing = true,
                                             initialStatus = if (res.optBoolean("busy")) "BUSY" else "OUTGOING"
@@ -1839,11 +2151,11 @@ private fun WhispersMessengerTab(
         }
 
         val timeline = remember(thread, callHistory) {
-            val msgs = thread.map { pm -> Triple(pm.createdAt, "MSG_${pm.pmId}", pm as Any) }
+            val msgs = thread.map { pm -> Triple(parseIsoEpochMs(pm.createdAt), "MSG_${pm.pmId}", pm as Any) }
             val calls = callHistory.map { ch ->
                 val ts = ch.optString("ended_at").takeIf { it.isNotBlank() && it != "null" }
                     ?: ch.optString("started_at")
-                Triple(ts, "CALL_${ch.optString("call_id")}", ch as Any)
+                Triple(parseIsoEpochMs(ts), "CALL_${ch.optString("call_id")}", ch as Any)
             }
             (msgs + calls).sortedBy { it.first }
         }
@@ -1859,7 +2171,6 @@ private fun WhispersMessengerTab(
                 items(timeline, key = { it.second }) { entry ->
                     val obj = entry.third
                     if (obj is org.json.JSONObject) {
-                        val callId = obj.optString("call_id")
                         val callerId = obj.optString("caller_god_id")
                         val callerName = obj.optString("caller_godname", "Caller")
                         val callerAvatar = obj.optString("caller_avatar_url")
@@ -1965,53 +2276,170 @@ private fun WhispersMessengerTab(
                     val isMe = pm.senderGodId == me.id
                     var showPmMenu by remember { mutableStateOf(false) }
 
-                    Box(Modifier.fillMaxWidth(), contentAlignment = if (isMe) Alignment.CenterEnd else Alignment.CenterStart) {
-                        Surface(
-                            shape = RoundedCornerShape(
-                                topStart = 16.dp,
-                                topEnd = 16.dp,
-                                bottomStart = if (isMe) 16.dp else 4.dp,
-                                bottomEnd = if (isMe) 4.dp else 16.dp
-                            ),
-                            color = if (isMe) TuxColors.AccentGold else TuxColors.SurfaceInput,
-                            modifier = Modifier
-                                .widthIn(max = 280.dp)
-                                .clickable { showPmMenu = true }
-                        ) {
-                            Column(Modifier.padding(horizontal = 14.dp, vertical = 9.dp)) {
-                                Text(
-                                    pm.body,
-                                    color = if (isMe) TuxColors.CanvasBlack else TuxColors.TextPrimary,
-                                    style = MaterialTheme.typography.bodyMedium
+                    Column(
+                        Modifier.fillMaxWidth(),
+                        horizontalAlignment = if (isMe) Alignment.End else Alignment.Start
+                    ) {
+                        Box {
+                            Surface(
+                                shape = RoundedCornerShape(
+                                    topStart = 16.dp,
+                                    topEnd = 16.dp,
+                                    bottomStart = if (isMe) 16.dp else 4.dp,
+                                    bottomEnd = if (isMe) 4.dp else 16.dp
+                                ),
+                                color = if (pm.isDeleted) TuxColors.ElevatedCard else if (isMe) TuxColors.AccentGold else TuxColors.SurfaceInput,
+                                modifier = Modifier
+                                    .widthIn(max = 280.dp)
+                                    .clickable { if (!pm.isDeleted) showPmMenu = true }
+                            ) {
+                                Column(Modifier.padding(horizontal = 14.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    if (!pm.replyToPmId.isNullOrBlank() && !pm.replyToBody.isNullOrBlank()) {
+                                        Surface(
+                                            color = Color.Black.copy(alpha = 0.16f),
+                                            shape = RoundedCornerShape(8.dp)
+                                        ) {
+                                            Text(
+                                                "${pm.replyToSenderGodname ?: "Whisper"}: ${pm.replyToBody.take(60)}",
+                                                color = if (isMe) Color(0xFF1F2937) else TuxColors.TextSecondary,
+                                                fontSize = 11.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                    if (pm.attachmentUrl.isNotBlank() && !pm.isDeleted) {
+                                        val fullUrl = ApiClient.resolveMediaUrl(pm.attachmentUrl)
+                                        if (pm.attachmentType.equals("IMAGE", ignoreCase = true)) {
+                                            AsyncImage(
+                                                model = fullUrl,
+                                                contentDescription = pm.attachmentName.ifBlank { "Image attachment" },
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(max = 180.dp)
+                                                    .clip(RoundedCornerShape(8.dp))
+                                            )
+                                        } else {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Icon(
+                                                    Icons.Default.AttachFile,
+                                                    null,
+                                                    tint = if (isMe) TuxColors.CanvasBlack else TuxColors.AccentGold,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Text(
+                                                    pm.attachmentName.ifBlank { pm.attachmentType.ifBlank { "Attachment" } },
+                                                    color = if (isMe) TuxColors.CanvasBlack else TuxColors.AccentCyan,
+                                                    fontSize = 12.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (pm.body.isNotBlank()) {
+                                        Text(
+                                            pm.body,
+                                            color = if (pm.isDeleted) TuxColors.TextTertiary else if (isMe) TuxColors.CanvasBlack else TuxColors.TextPrimary,
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
+                                    }
+                                    if (!pm.editedAt.isNullOrBlank() && !pm.isDeleted) {
+                                        Text(
+                                            "(edited)",
+                                            color = if (isMe) Color(0xFF374151) else TuxColors.TextTertiary,
+                                            fontSize = 10.sp
+                                        )
+                                    }
+                                }
+                            }
+
+                            DropdownMenu(
+                                expanded = showPmMenu,
+                                onDismissRequest = { showPmMenu = false },
+                                containerColor = TuxColors.SurfaceVariant
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("React ❤️") },
+                                    onClick = {
+                                        showPmMenu = false
+                                        scope.launch {
+                                            runCatching { ApiClient.service.reactMessage(pm.pmId, mapOf("emoji" to "❤️")) }
+                                                .onFailure { onNotify(it.message ?: "Reaction failed") }
+                                            repo.refreshWhispers(messageSearch.trim())
+                                        }
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Reply") },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.Send, null, modifier = Modifier.size(16.dp)) },
+                                    onClick = {
+                                        showPmMenu = false
+                                        editingPm = null
+                                        replyToPm = pm
+                                    }
+                                )
+                                if (pm.body.isNotBlank()) {
+                                    DropdownMenuItem(
+                                        text = { Text("Copy text") },
+                                        leadingIcon = { Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(16.dp)) },
+                                        onClick = {
+                                            showPmMenu = false
+                                            clipboard.setText(AnnotatedString(pm.body))
+                                            onNotify("Copied to clipboard")
+                                        }
+                                    )
+                                }
+                                if (isMe) {
+                                    DropdownMenuItem(
+                                        text = { Text("Edit") },
+                                        leadingIcon = { Icon(Icons.Default.Edit, null, modifier = Modifier.size(16.dp)) },
+                                        onClick = {
+                                            showPmMenu = false
+                                            replyToPm = null
+                                            editingPm = pm
+                                            pmBody = pm.body
+                                        }
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text("Delete…", color = TuxColors.WarningCoral) },
+                                    leadingIcon = { Icon(Icons.Default.Delete, null, tint = TuxColors.WarningCoral, modifier = Modifier.size(16.dp)) },
+                                    onClick = {
+                                        showPmMenu = false
+                                        deleteDialogPm = pm
+                                    }
                                 )
                             }
                         }
 
-                        DropdownMenu(
-                            expanded = showPmMenu,
-                            onDismissRequest = { showPmMenu = false },
-                            containerColor = TuxColors.SurfaceVariant
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("Reply") },
-                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.Send, null, modifier = Modifier.size(16.dp)) },
-                                onClick = {
-                                    showPmMenu = false
-                                    pmBody = "Replying to \"${pm.body.take(30)}\": "
-                                }
-                            )
-                            if (isMe) {
-                                DropdownMenuItem(
-                                    text = { Text("Delete Whisper", color = TuxColors.WarningCoral) },
-                                    leadingIcon = { Icon(Icons.Default.Delete, null, tint = TuxColors.WarningCoral, modifier = Modifier.size(16.dp)) },
-                                    onClick = {
-                                        showPmMenu = false
-                                        scope.launch {
-                                            runCatching { ApiClient.service.deleteMessage(pm.pmId) }
-                                            repo.refreshFypLive()
-                                        }
+                        // Reactions & read receipt row
+                        val reactionValues = pm.reactions.values.filter { it.isNotBlank() }
+                        if (reactionValues.isNotEmpty() || pm.pmId == lastReadOutgoingPmId) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                            ) {
+                                if (reactionValues.isNotEmpty()) {
+                                    Surface(
+                                        color = TuxColors.ElevatedCard,
+                                        shape = RoundedCornerShape(999.dp),
+                                        border = BorderStroke(1.dp, TuxColors.BorderSubtle)
+                                    ) {
+                                        Text(
+                                            reactionValues.groupingBy { it }.eachCount().entries.joinToString(" ") { "${it.key}${if (it.value > 1) " ${it.value}" else ""}" },
+                                            fontSize = 11.sp,
+                                            color = TuxColors.TextPrimary,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
                                     }
-                                )
+                                }
+                                if (pm.pmId == lastReadOutgoingPmId) {
+                                    Text("· Seen", color = TuxColors.TextTertiary, fontSize = 10.sp)
+                                }
                             }
                         }
                     }
@@ -2019,11 +2447,84 @@ private fun WhispersMessengerTab(
             }
         }
 
-        Row(Modifier.fillMaxWidth().padding(bottom = TuxSpacing.xs), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        // Reply / Edit / Attachment banners
+        if (replyToPm != null) {
+            val rp = replyToPm!!
+            Surface(color = TuxColors.ElevatedCard, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        "Replying to ${rp.senderGodname}: ${rp.body.take(40)}",
+                        color = TuxColors.AccentGold,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = { replyToPm = null }, modifier = Modifier.size(24.dp)) {
+                        Icon(Icons.Default.Close, "Cancel reply", tint = TuxColors.TextTertiary, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+        }
+        if (editingPm != null) {
+            Surface(color = TuxColors.ElevatedCard, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Editing whisper", color = TuxColors.AccentCyan, fontSize = 12.sp)
+                    IconButton(onClick = { editingPm = null; pmBody = "" }, modifier = Modifier.size(24.dp)) {
+                        Icon(Icons.Default.Close, "Cancel edit", tint = TuxColors.TextTertiary, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+        }
+        if (pendingAttachment != null) {
+            Surface(color = TuxColors.ElevatedCard, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        "📎 ${pendingAttachment?.get("attachment_name") ?: "Attachment"}",
+                        color = TuxColors.AccentGold,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = { pendingAttachment = null }, modifier = Modifier.size(24.dp)) {
+                        Icon(Icons.Default.Close, "Remove attachment", tint = TuxColors.TextTertiary, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+        }
+
+        Row(
+            Modifier.fillMaxWidth().padding(bottom = TuxSpacing.xs),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(
+                onClick = { if (!uploadingAttachment) attachmentPicker.launch(arrayOf("*/*")) },
+                enabled = !uploadingAttachment && editingPm == null
+            ) {
+                if (uploadingAttachment) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = TuxColors.AccentGold)
+                } else {
+                    Icon(Icons.Default.AttachFile, contentDescription = "Attach file", tint = TuxColors.TextSecondary)
+                }
+            }
             OutlinedTextField(
                 value = pmBody,
                 onValueChange = { pmBody = it },
-                placeholder = { Text("Send whisper…") },
+                placeholder = { Text(if (editingPm != null) "Update whisper…" else "Send whisper…") },
                 shape = RoundedCornerShape(TuxRadius.pill),
                 colors = tuxTextFieldColors(),
                 singleLine = true,
@@ -2031,10 +2532,29 @@ private fun WhispersMessengerTab(
             )
             IconButton(
                 onClick = {
-                    if (activePeerId.isBlank() || pmBody.isBlank()) return@IconButton
+                    val text = pmBody.trim()
+                    val ed = editingPm
+                    if (ed != null) {
+                        if (text.isBlank()) return@IconButton
+                        scope.launch {
+                            runCatching {
+                                ApiClient.service.editMessage(ed.pmId, mapOf("body" to text))
+                                repo.refreshWhispers(messageSearch.trim())
+                                editingPm = null
+                                pmBody = ""
+                                onNotify("Whisper edited")
+                            }.onFailure { onNotify(it.message ?: "Failed to edit whisper") }
+                        }
+                        return@IconButton
+                    }
+                    if (activePeerId.isBlank() || (text.isBlank() && pendingAttachment == null)) return@IconButton
+                    val rpId = replyToPm?.pmId
+                    val att = pendingAttachment
                     scope.launch {
-                        onNotify(repo.sendWhisper(activePeerId, pmBody.trim()))
+                        onNotify(repo.sendWhisper(activePeerId, text, rpId, att))
                         pmBody = ""
+                        replyToPm = null
+                        pendingAttachment = null
                     }
                 },
                 modifier = Modifier.size(44.dp).clip(CircleShape).background(TuxColors.AccentGold)
@@ -2042,5 +2562,41 @@ private fun WhispersMessengerTab(
                 Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", tint = TuxColors.CanvasBlack)
             }
         }
+    }
+
+    if (deleteDialogPm != null) {
+        val target = deleteDialogPm!!
+        val isMine = target.senderGodId == me.id
+        AlertDialog(
+            onDismissRequest = { deleteDialogPm = null },
+            containerColor = TuxColors.ElevatedCard,
+            title = { Text("Delete Whisper", color = TuxColors.TextPrimary) },
+            text = { Text("Choose how to remove this message.", color = TuxColors.TextSecondary) },
+            confirmButton = {
+                if (isMine) {
+                    TextButton(onClick = {
+                        deleteDialogPm = null
+                        scope.launch {
+                            runCatching { ApiClient.service.deleteMessageScope(target.pmId, "everyone") }
+                                .onFailure { onNotify(it.message ?: "Delete failed") }
+                            repo.refreshWhispers(messageSearch.trim())
+                        }
+                    }) { Text("Delete for everyone", color = TuxColors.WarningCoral) }
+                }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        deleteDialogPm = null
+                        scope.launch {
+                            runCatching { ApiClient.service.deleteMessageScope(target.pmId, "me") }
+                                .onFailure { onNotify(it.message ?: "Delete failed") }
+                            repo.refreshWhispers(messageSearch.trim())
+                        }
+                    }) { Text("Delete for me") }
+                    TextButton(onClick = { deleteDialogPm = null }) { Text("Cancel") }
+                }
+            }
+        )
     }
 }

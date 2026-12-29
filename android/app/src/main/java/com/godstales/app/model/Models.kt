@@ -54,6 +54,9 @@ data class WorldItem(
     @SerializedName("primary_concept_name") val primaryConcept: String = "",
     val status: String = "ACTIVE",
     val visibility: String = "PUBLIC",
+    val category: String = "GENERAL",
+    @SerializedName("template_type") val templateType: String = "CUSTOM",
+    @SerializedName("cover_url") val coverImageUrl: String = "",
     @SerializedName("member_count") val memberCount: Int = 0,
     @SerializedName("recommendation_reason") val recommendationReason: String = "",
     val roles: List<String> = emptyList(),
@@ -100,7 +103,9 @@ data class TaleChapterItem(
     @SerializedName("chapter_id") val chapterId: String = "",
     @SerializedName("chapter_number") val chapterNumber: Int = 1,
     val title: String = "",
-    val content: String = ""
+    val content: String = "",
+    @SerializedName("version_number") val version: Int = 1,
+    @SerializedName("updated_at") val updatedAt: String = ""
 )
 
 data class TaleItem(
@@ -111,6 +116,9 @@ data class TaleItem(
     @SerializedName("author_display_name") val authorLabel: String = "",
     @SerializedName("canon_status") val canonStatus: String = "CONTRIBUTION",
     @SerializedName("likes_count") val likesCount: Int = 0,
+    @SerializedName("comments_count") val commentsCount: Int = 0,
+    @SerializedName("is_pinned") val isPinned: Boolean = false,
+    @SerializedName("is_mine") val isMine: Boolean = false,
     val chapters: List<TaleChapterItem> = emptyList(),
     val chapterTitle: String = "",
     val content: String = ""
@@ -126,6 +134,8 @@ data class WorldMediaItem(
     @SerializedName("file_url") val fileUrl: String = "",
     @SerializedName("uploader_label") val uploaderLabel: String = "",
     @SerializedName("likes_count") val likesCount: Int = 0,
+    @SerializedName("comments_count") val commentsCount: Int = 0,
+    @SerializedName("allow_download") val allowDownload: Boolean = true,
     @SerializedName("created_at") val createdAt: String = ""
 )
 
@@ -253,7 +263,20 @@ data class PrivateMessageItem(
     @SerializedName("recipient_god_id") val recipientGodId: String = "",
     @SerializedName("sender_godname") val senderGodname: String = "",
     @SerializedName("recipient_godname") val recipientGodname: String = "",
+    @SerializedName("sender_avatar_url") val senderAvatarUrl: String = "",
+    @SerializedName("recipient_avatar_url") val recipientAvatarUrl: String = "",
     val body: String = "",
+    @SerializedName("is_read") val isRead: Boolean = false,
+    @SerializedName("edited_at") val editedAt: String? = null,
+    @SerializedName("is_deleted") val isDeleted: Boolean = false,
+    @SerializedName("reply_to_pm_id") val replyToPmId: String? = null,
+    @SerializedName("reply_to_body") val replyToBody: String? = null,
+    @SerializedName("reply_to_sender_godname") val replyToSenderGodname: String? = null,
+    val reactions: Map<String, String> = emptyMap(),
+    @SerializedName("attachment_url") val attachmentUrl: String = "",
+    @SerializedName("attachment_name") val attachmentName: String = "",
+    @SerializedName("attachment_mime") val attachmentMime: String = "",
+    @SerializedName("attachment_type") val attachmentType: String = "",
     @SerializedName("created_at") val createdAt: String = ""
 )
 
@@ -481,10 +504,37 @@ data class WorldsListResponse(
     val worlds: List<WorldItem> = emptyList()
 )
 
+data class WorldRuleItem(
+    @SerializedName("rule_id") val ruleId: String = "",
+    val title: String = "",
+    @SerializedName("body") val description: String = ""
+)
+
+data class WorldRoleDefItem(
+    @SerializedName("role_id") val roleId: String = "",
+    val name: String = "",
+    @SerializedName("rank_order") val rankOrder: Int = 1,
+    @SerializedName("is_moderator") val isModerator: Boolean = false,
+    @SerializedName("can_publish_canon") val canPublishCanon: Boolean = false,
+    @SerializedName("can_review_entry") val canReviewEntry: Boolean = false,
+    @SerializedName("can_promote_roles") val canPromoteRoles: Boolean = false,
+    @SerializedName("can_edit_rules") val canEditRules: Boolean = false
+)
+
+data class MyEntryRequestInfo(
+    @SerializedName("request_id") val requestId: String = "",
+    @SerializedName("avatar_name") val avatarName: String = "",
+    val status: String = "PENDING"
+)
+
 data class WorldDetailResponse(
     val world: WorldItem,
+    val rules: List<WorldRuleItem> = emptyList(),
+    val roles: List<WorldRoleDefItem> = emptyList(),
     val members: List<AvatarMember> = emptyList(),
     @SerializedName("pending_requests") val pendingRequests: List<EntryRequest> = emptyList(),
+    @SerializedName("my_permissions") val myPermissions: Map<String, Boolean> = emptyMap(),
+    @SerializedName("my_entry_request") val myEntryRequest: MyEntryRequestInfo? = null,
     @SerializedName("is_creator") val isCreator: Boolean = false
 )
 

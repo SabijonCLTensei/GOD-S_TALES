@@ -75,7 +75,7 @@ export default function GameArcadeView({ activeGod, initialGameId = null, onRefr
       const [gRes, cRes, lbRes, histRes] = await Promise.all([
         api.listGames({ category: cat, q: q.trim() }),
         api.getConcepts(),
-        api.getGameLeaderboards(leaderPeriod).catch(() => ({ leaderboard: [] })),
+        api.getGameLeaderboards(leaderPeriod, activeGame?.game_id || "").catch(() => ({ leaderboard: [] })),
         api.getGameHistory(20).catch(() => ({ history: [] }))
       ]);
       const list = gRes.games || [];
@@ -105,6 +105,13 @@ export default function GameArcadeView({ activeGod, initialGameId = null, onRefr
   useEffect(() => {
     loadAll(categoryFilter, searchQuery);
   }, [categoryFilter, leaderPeriod, initialGameId]);
+
+  useEffect(() => {
+    if (!activeGame?.game_id) return;
+    api.getGameLeaderboards(leaderPeriod, activeGame.game_id)
+      .then((lbRes) => setPeriodLeaders(lbRes.leaderboard || []))
+      .catch(() => {});
+  }, [activeGame?.game_id, leaderPeriod]);
 
   // Issue single-use server game session nonce & reset loading state when active game changes
   useEffect(() => {

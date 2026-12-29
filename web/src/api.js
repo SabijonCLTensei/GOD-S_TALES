@@ -409,7 +409,12 @@ export const api = {
   claimDailyCheckin: () => request("/vault/checkin", { method: "POST" }),
 
   // Heavenly Realm Feed & Discover Separation
-  getFeed: (filter = "ALL") => request(`/heavenly/feed?filter=${encodeURIComponent(filter)}`),
+  getFeed: (filter = "ALL", page = null, limit = null) => {
+    const qs = new URLSearchParams({ filter });
+    if (page != null) qs.set("page", String(page));
+    if (limit != null) qs.set("limit", String(limit));
+    return request(`/heavenly/feed?${qs.toString()}`);
+  },
   getDiscover: () => request("/heavenly/discover"),
 
   // Divine Power Purchase
@@ -454,6 +459,35 @@ export const api = {
   // Admin
   getAdminOverview: () => request("/admin/overview"),
   getAdminStorage: () => request("/admin/storage"),
+  getAdminSystem: () => request("/admin/system"),
+  getAdminAuditLog: () => request("/admin/audit-log"),
+  getAdminFailedLogins: () => request("/admin/failed-logins"),
+  searchAdminGods: (q = "") => request(`/admin/gods/search?q=${encodeURIComponent(q)}`),
+  banAdminGod: (godId, duration, reason) => request(`/admin/gods/${godId}/ban`, { method: "POST", body: JSON.stringify({ duration, reason }) }),
+  unbanAdminGod: (godId) => request(`/admin/gods/${godId}/unban`, { method: "POST" }),
+  warnAdminGod: (godId, reason) => request(`/admin/gods/${godId}/warn`, { method: "POST", body: JSON.stringify({ reason }) }),
+  changeAdminGodRole: (godId, role) => request(`/admin/gods/${godId}/role`, { method: "PATCH", body: JSON.stringify({ role }) }),
+  deleteAdminGod: (godId, confirm) => request(`/admin/gods/${godId}`, { method: "DELETE", body: JSON.stringify({ confirm }) }),
+  getAdminPosts: () => request("/admin/posts"),
+  pinAdminPost: (postId) => request(`/admin/posts/${postId}/pin`, { method: "POST" }),
+  unpinAdminPost: (postId) => request(`/admin/posts/${postId}/unpin`, { method: "POST" }),
+  hideAdminPost: (postId, hidden = true, reason = "Removed by GOD") => request(`/admin/posts/${postId}/hide`, { method: "POST", body: JSON.stringify({ hidden, reason }) }),
+  deleteAdminPost: (postId) => request(`/admin/posts/${postId}`, { method: "DELETE" }),
+  getAdminCoupons: () => request("/admin/coupons"),
+  saveAdminCoupon: (payload) => request("/admin/coupons", { method: "POST", body: JSON.stringify(payload) }),
+  deleteAdminCoupon: (code) => request(`/admin/coupons/${encodeURIComponent(code)}`, { method: "DELETE" }),
+  redeemCoupon: (code) => request("/dp/coupons/redeem", { method: "POST", body: JSON.stringify({ code }) }),
+  getAdminAnnouncements: () => request("/admin/announcements"),
+  createAdminAnnouncement: (payload) => request("/admin/announcements", { method: "POST", body: JSON.stringify(payload) }),
+  deleteAdminAnnouncement: (id) => request(`/admin/announcements/${id}`, { method: "DELETE" }),
+  setupAdmin2fa: () => request("/admin/2fa/setup", { method: "POST" }),
+  enableAdmin2fa: (totp_code) => request("/admin/2fa/enable", { method: "POST", body: JSON.stringify({ totp_code }) }),
+  disableAdmin2fa: () => request("/admin/2fa/disable", { method: "POST" }),
+  getAdminSessions: () => request("/admin/sessions"),
+  kickAllSessions: () => request("/admin/sessions/kick-all", { method: "POST" }),
+  getBlockedIps: () => request("/admin/blocked-ips"),
+  blockIp: (ip_address, reason) => request("/admin/blocked-ips", { method: "POST", body: JSON.stringify({ ip_address, reason }) }),
+  unblockIp: (ip) => request(`/admin/blocked-ips/${encodeURIComponent(ip)}`, { method: "DELETE" }),
   updateAdminStorage: (backup_relative_path) =>
     request("/admin/storage", { method: "PATCH", body: JSON.stringify({ backup_relative_path }) }),
   createAdminMediaBackup: () => request("/admin/storage/backup", { method: "POST", body: JSON.stringify({}) }),
@@ -466,5 +500,9 @@ export const api = {
   resolveReport: (reportId, payload) => request(`/admin/reports/${reportId}/resolve`, { method: "POST", body: JSON.stringify(payload) }),
   setGodStatus: (godId, status) => request(`/admin/gods/${godId}/status`, { method: "PATCH", body: JSON.stringify({ status }) }),
   adjustGodDp: (payload) => request("/admin/dp/adjust", { method: "POST", body: JSON.stringify(payload) }),
-  reviewPaaSGame: (gameId, payload) => request(`/admin/games/${gameId}/review`, { method: "POST", body: JSON.stringify(payload) })
+  reviewPaaSGame: (gameId, payload) => request(`/admin/games/${gameId}/review`, { method: "POST", body: JSON.stringify(payload) }),
+  getAdminExMachina: () => request("/admin/ex-machina"),
+  controlAdminExMachina: (action) => request("/admin/ex-machina/control", { method: "POST", body: JSON.stringify({ action }) }),
+  updateAdminExMachinaConfig: (config, restart = true) => request("/admin/ex-machina/config", { method: "PATCH", body: JSON.stringify({ config, restart }) }),
+  triggerAdminExMachina: (payload) => request("/admin/ex-machina/trigger", { method: "POST", body: JSON.stringify(payload) })
 };

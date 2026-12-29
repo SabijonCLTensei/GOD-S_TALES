@@ -464,4 +464,61 @@ router.post("/purchase/webhook", async (req, res) => {
   }
 });
 
+// POST /api/dp/coupons/redeem — Transactional 1x-per-user DP coupon redemption
+router.post("/coupons/redeem", requireAuth, async (req, res) => {
+  try {
+    const code = String(req.body?.code || "").trim().toUpperCase();
+    if (!code) return res.status(400).json({ error: "Coupon code is required." });
+
+    const result = await withTransaction(async (client) => {
+      const cRes = await client.query("SELECT * FROM dp_coupon WHERE code = $1 FOR UPDATE", [code]);
+      if (cRes.rows.length === 0) {
+        const err = new Error("Invalid coupon code.");
+        err.status = 404;
+        throw err;
+      }
+      const coupon = cRes.rows[0];
+      if (coupon.expires_at && new Date(coupon.expires_at).getTime() <= Date.now()) {
+        const err = new Error("This coupon has expired.");
+        err.status = 400;
+        throw err;
+      }
+      if (Number(coupon.uses) >= Number(coupon.max_uses)) {
+        const err = new Error("This coupon has reached its redemption limit.");
+        err.status = 400;
+        throw err;
+      }
+      const dup = await client.query(
+        "SELECT 1 FROM dp_coupon_redemption WHERE code = $1 AND god_id = $2",
+        [code, req.god.god_id]
+      );
+      if (dup.rows.length > 0) {
+        const err = new Error("You have already redeemed this coupon.");
+        err.status = 409;
+        throw err;
+      }
+      const dpAmount = Number(coupon.dp_amount);
+      await client.query(
+        "INSERT INTO dp_coupon_redemption (code, god_id) VALUES ($1, $2)",
+        [code, req.god.god_id]
+      );
+      await client.query("UPDATE dp_coupon SET uses = uses + 1 WHERE code = $1", [code]);
+      await client.query(
+        "UPDATE dp_account SET balance = balance + $1, total_earned = total_earned + $1, updated_at = NOW() WHERE god_id = $2",
+        [dpAmount, req.god.god_id]
+      );
+      await client.query(
+        `INSERT INTO dp_transaction (idempotency_key, tx_type, recipient_god_id, recipient_credit, newly_issued_amount, note)
+         VALUES ($1, 'GENESIS_GRANT', $2, $3, $3, $4)`,
+        [`COUPON_${code}_${req.god.god_id}`, req.god.god_id, dpAmount, `Redeemed coupon ${code}`]
+      );
+      return { code, dp_credited: dpAmount };
+    });
+
+    return res.json({ message: `Coupon ${result.code} redeemed! +${result.dp_credited} DP`, ...result });
+  } catch (err) {
+    return res.status(err.status || 500).json({ error: err.message || "Failed to redeem coupon." });
+  }
+});
+
 module.exports = router;

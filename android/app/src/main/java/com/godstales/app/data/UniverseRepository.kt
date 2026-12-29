@@ -17,19 +17,28 @@ class UniverseRepository {
             CoroutineScope(Dispatchers.IO).launch {
                 runCatching { refreshAllLive() }
             }
-            CoroutineScope(Dispatchers.IO).launch {
-                while (true) {
-                    delay(30_000)
-                    if (ApiClient.authToken.isNullOrBlank()) continue
-                    runCatching {
-                        val res = ApiClient.service.getActiveLiveStreams()
-                        @Suppress("UNCHECKED_CAST")
-                        val list = res["streams"] as? List<Map<String, Any>> ?: emptyList()
-                        activeLiveStreams.clear()
-                        activeLiveStreams.addAll(list)
-                    }
+        }
+        CoroutineScope(Dispatchers.IO).launch {
+            while (true) {
+                delay(30_000)
+                if (ApiClient.authToken.isNullOrBlank() || !isLiveMode.value) continue
+                runCatching {
+                    val res = ApiClient.service.getActiveLiveStreams()
+                    @Suppress("UNCHECKED_CAST")
+                    val list = res["streams"] as? List<Map<String, Any>> ?: emptyList()
+                    syncActiveLiveStreams(list)
                 }
             }
+        }
+    }
+
+    private fun syncActiveLiveStreams(list: List<Map<String, Any>>) {
+        activeLiveStreams.clear()
+        activeLiveStreams.addAll(list)
+        liveGodMap.clear()
+        list.forEach { s ->
+            val hostId = s["host_god_id"]?.toString().orEmpty()
+            if (hostId.isNotBlank()) liveGodMap[hostId] = s
         }
     }
 
@@ -39,7 +48,7 @@ class UniverseRepository {
 
     // Advanced UI & UX Preferences (100+ fine-grained settings)
     val enableRandomYouTubeMusicPosts = mutableStateOf(true)
-    val fontScale = mutableStateOf(1.0f) // 0.75f to 2.0f
+    val fontScale = mutableStateOf(ApiClient.getUiFloat("font_scale", 1.0f)) // 0.75f to 2.0f
     val uiDensity = mutableStateOf(1.0f) // 0.6f to 1.5f
     val animationsEnabled = mutableStateOf(true)
     val glowIntensity = mutableStateOf(1.0f)
@@ -47,13 +56,31 @@ class UniverseRepository {
     val soundEffectsEnabled = mutableStateOf(true)
     val hapticFeedbackEnabled = mutableStateOf(true)
     val particleEffectsEnabled = mutableStateOf(true)
-    val highContrastMode = mutableStateOf(false)
+    val highContrastMode = mutableStateOf(ApiClient.getUiBool("high_contrast", false))
     val immersiveMode = mutableStateOf(false)
     val developerDiagnostics = mutableStateOf(false)
-    val instagramMode = mutableStateOf(false)
-    val appMode = mutableStateOf("CLASSIC") // CLASSIC | GRAM | PANTHEON
+    val appMode = mutableStateOf(ApiClient.getUiPref("app_mode", "CLASSIC")) // CLASSIC | GRAM | PANTHEON
+    val instagramMode = mutableStateOf(appMode.value == "GRAM")
     val isRestoringSession = mutableStateOf(false)
+
+    fun setAppMode(mode: String) {
+        val valid = if (mode in listOf("CLASSIC", "GRAM", "PANTHEON")) mode else "CLASSIC"
+        appMode.value = valid
+        instagramMode.value = (valid == "GRAM")
+        ApiClient.saveUiPref("app_mode", valid)
+    }
+
+    fun setFontScale(scale: Float) {
+        fontScale.value = scale
+        ApiClient.saveUiFloat("font_scale", scale)
+    }
+
+    fun setHighContrast(enabled: Boolean) {
+        highContrastMode.value = enabled
+        ApiClient.saveUiBool("high_contrast", enabled)
+    }
     val activeLiveStreams = mutableStateListOf<Map<String, Any>>()
+    val liveGodMap = androidx.compose.runtime.mutableStateMapOf<String, Map<String, Any>>()
     val storyTrays = mutableStateListOf<Map<String, Any>>()
 
     val currentGod = mutableStateOf<GodAccount?>(null)
@@ -85,6 +112,7 @@ class UniverseRepository {
     val activeTales = mutableStateListOf<TaleItem>()
     val activeWorldMedia = mutableStateListOf<WorldMediaItem>()
     val activeConvo = mutableStateListOf<ConvoItem>()
+    val activeConvoChannels = mutableStateListOf<ConvoChannelItem>()
 
     val games = mutableStateListOf<PaasGameItem>()
     val gameHighScores = mutableStateListOf<GameHighScoreItem>()
@@ -139,23 +167,36 @@ class UniverseRepository {
         }
     }
 
-    suspend fun registerLive(email: String, godname: String, weakness: String, domainName: String, conceptName: String, ageConfirmed: Boolean = false, privacyConsent: Boolean = false, termsConsent: Boolean = false): Boolean {
+    suspend fun registerLive(
+        email: String,
+        godname: String,
+        weakness: String,
+        domainName: String,
+        conceptName: String,
+        ageConfirmed: Boolean = false,
+        privacyConsent: Boolean = false,
+        termsConsent: Boolean = false,
+        conceptId: String = ""
+    ): Boolean {
         isLoading.value = true
         errorMessage.value = null
         return try {
-            val res = ApiClient.service.register(
-                mapOf(
-                    "email" to email.trim(),
-                    "godname" to godname.trim(),
-                    "weakness" to weakness,
-                    "domain_name" to domainName.trim(),
-                    "concept_name" to conceptName.trim(),
-                    "platform" to "ANDROID",
-                    "age_confirmed" to ageConfirmed,
-                    "privacy_consent" to privacyConsent,
-                    "terms_consent" to termsConsent
-                )
+            val payload = mutableMapOf<String, Any>(
+                "email" to email.trim(),
+                "godname" to godname.trim(),
+                "weakness" to weakness,
+                "domain_name" to domainName.trim(),
+                "platform" to "ANDROID",
+                "age_confirmed" to ageConfirmed,
+                "privacy_consent" to privacyConsent,
+                "terms_consent" to termsConsent
             )
+            if (conceptId.isNotBlank()) {
+                payload["concept_id"] = conceptId
+            } else {
+                payload["concept_name"] = conceptName.trim()
+            }
+            val res = ApiClient.service.register(payload)
             ApiClient.saveAuthToken(res.token)
             isLiveMode.value = true
             refreshAllLive()
@@ -316,8 +357,7 @@ class UniverseRepository {
         runCatching { ApiClient.service.getActiveLiveStreams() }.onSuccess { res ->
             @Suppress("UNCHECKED_CAST")
             val list = res["streams"] as? List<Map<String, Any>> ?: emptyList()
-            activeLiveStreams.clear()
-            activeLiveStreams.addAll(list)
+            syncActiveLiveStreams(list)
         }
         runCatching { ApiClient.service.getStories() }.onSuccess { res ->
             @Suppress("UNCHECKED_CAST")
@@ -362,7 +402,19 @@ class UniverseRepository {
         activeWorldMedia.clear()
         activeWorldMedia.addAll(ApiClient.service.getWorldMedia(worldId).media)
         activeConvo.clear()
-        activeConvo.addAll(ApiClient.service.getConvo(worldId).messages)
+        activeConvoChannels.clear()
+        val convoRes = ApiClient.service.getConvo(worldId)
+        activeConvoChannels.addAll(convoRes.channels)
+        activeConvo.addAll(convoRes.messages)
+    }
+
+    suspend fun refreshWorldsFiltered(q: String? = null, category: String? = null) {
+        if (!isLiveMode.value) return
+        val cat = category?.takeIf { it.isNotBlank() && it != "ALL" }
+        runCatching { ApiClient.service.listWorlds(q?.takeIf { it.isNotBlank() }, cat) }.onSuccess { res ->
+            worlds.clear()
+            worlds.addAll(res.worlds)
+        }
     }
 
     suspend fun uploadMediaBytes(bytes: ByteArray, filename: String, mimeType: String): MediaUploadResponse? {
@@ -438,9 +490,15 @@ class UniverseRepository {
     suspend fun likeTale(worldId: String, taleId: String): String {
         if (!isLiveMode.value) return "Liked in Sandbox!"
         return try {
-            ApiClient.service.likeTale(worldId, taleId)
-            refreshAllLive()
-            "Liked Tale (+0.1 DP to creator)!"
+            val res = ApiClient.service.likeTale(worldId, taleId)
+            loadWorldLive(worldId)
+            val already = res["already_liked"] == true
+            val dp = (res["dp_rewarded"] as? Number)?.toDouble() ?: 0.0
+            when {
+                already -> "Already liked."
+                dp > 0.0 -> "Liked Tale (+${dp} DP to creator)!"
+                else -> "Liked Tale!"
+            }
         } catch (e: Exception) {
             e.message ?: "Failed to like Tale"
         }
@@ -449,9 +507,15 @@ class UniverseRepository {
     suspend fun likeMedia(worldId: String, mediaId: String): String {
         if (!isLiveMode.value) return "Liked in Sandbox!"
         return try {
-            ApiClient.service.likeMedia(worldId, mediaId)
-            refreshAllLive()
-            "Liked Media (+0.1 DP to creator)!"
+            val res = ApiClient.service.likeMedia(worldId, mediaId)
+            loadWorldLive(worldId)
+            val already = res["already_liked"] == true
+            val dp = (res["dp_rewarded"] as? Number)?.toDouble() ?: 0.0
+            when {
+                already -> "Already liked."
+                dp > 0.0 -> "Liked Media (+${dp} DP to creator)!"
+                else -> "Liked Media!"
+            }
         } catch (e: Exception) {
             e.message ?: "Failed to like Media"
         }
@@ -562,14 +626,39 @@ class UniverseRepository {
         }
     }
 
-    suspend fun sendWhisper(recipientGodId: String, body: String): String {
+    suspend fun sendWhisper(
+        recipientGodId: String,
+        body: String,
+        replyToPmId: String? = null,
+        attachment: Map<String, Any>? = null
+    ): String {
         if (!isLiveMode.value) return "Whispered in Sandbox!"
         return try {
-            ApiClient.service.sendMessage(mapOf("recipient_god_id" to recipientGodId, "body" to body))
+            val payload = linkedMapOf<String, Any>(
+                "recipient_god_id" to recipientGodId,
+                "body" to body
+            )
+            if (!replyToPmId.isNullOrBlank()) payload["reply_to_pm_id"] = replyToPmId
+            if (attachment != null) {
+                attachment["attachment_url"]?.toString()?.takeIf { it.isNotBlank() }?.let { payload["attachment_url"] = it }
+                attachment["attachment_name"]?.toString()?.takeIf { it.isNotBlank() }?.let { payload["attachment_name"] = it }
+                attachment["attachment_mime"]?.toString()?.takeIf { it.isNotBlank() }?.let { payload["attachment_mime"] = it }
+                attachment["attachment_type"]?.toString()?.takeIf { it.isNotBlank() }?.let { payload["attachment_type"] = it }
+                attachment["attachment_size_bytes"]?.let { payload["attachment_size_bytes"] = it }
+            }
+            ApiClient.service.sendMessage(payload)
             refreshFypLive()
             "Whisper delivered!"
         } catch (e: Exception) {
             e.message ?: "Failed to send whisper"
+        }
+    }
+
+    suspend fun refreshWhispers(query: String? = null) {
+        if (!isLiveMode.value) return
+        runCatching { ApiClient.service.getMessages(query?.takeIf { it.isNotBlank() }) }.onSuccess { res ->
+            messages.clear()
+            messages.addAll(res.messages)
         }
     }
 
@@ -647,7 +736,15 @@ class UniverseRepository {
         }
     }
 
-    suspend fun createWorld(name: String, tagline: String, scenario: String, conceptId: String): String {
+    suspend fun createWorld(
+        name: String,
+        tagline: String,
+        scenario: String,
+        conceptId: String,
+        templateType: String = "CUSTOM",
+        category: String = "GENERAL",
+        visibility: String = "PUBLIC"
+    ): String {
         if (!isLiveMode.value) return "World created in Sandbox!"
         return try {
             val res = ApiClient.service.createWorld(
@@ -656,7 +753,9 @@ class UniverseRepository {
                     "tagline" to tagline,
                     "main_scenario" to scenario,
                     "primary_concept_id" to conceptId,
-                    "visibility" to "PUBLIC"
+                    "template_type" to templateType,
+                    "category" to category,
+                    "visibility" to visibility
                 )
             )
             refreshAllLive()
@@ -666,15 +765,120 @@ class UniverseRepository {
         }
     }
 
-    suspend fun publishWorldMedia(worldId: String, title: String, mediaType: String, fileUrl: String, desc: String): String {
+    suspend fun updateWorldSettings(
+        worldId: String,
+        tagline: String,
+        scenario: String,
+        coverUrl: String,
+        category: String,
+        visibility: String
+    ): String {
+        return try {
+            ApiClient.service.updateWorld(
+                worldId,
+                mapOf(
+                    "tagline" to tagline,
+                    "main_scenario" to scenario,
+                    "cover_url" to coverUrl,
+                    "category" to category,
+                    "visibility" to visibility
+                )
+            )
+            loadWorldLive(worldId)
+            refreshWorldsFiltered()
+            "World updated!"
+        } catch (e: Exception) {
+            e.message ?: "Failed to update World"
+        }
+    }
+
+    suspend fun leaveWorldGroup(worldId: String): String {
+        return try {
+            val res = ApiClient.service.leaveWorld(worldId)
+            refreshAllLive()
+            res["message"]?.toString() ?: "Left World."
+        } catch (e: Exception) {
+            e.message ?: "Failed to leave World"
+        }
+    }
+
+    suspend fun createConvoChannel(worldId: String, name: String): String {
+        return try {
+            ApiClient.service.createWorldChannel(worldId, mapOf("name" to name.trim()))
+            loadWorldLive(worldId)
+            "Channel #$name created!"
+        } catch (e: Exception) {
+            e.message ?: "Failed to create channel"
+        }
+    }
+
+    suspend fun addWorldRule(worldId: String, title: String, desc: String): String {
+        return try {
+            ApiClient.service.addWorldRule(worldId, mapOf("title" to title, "body" to desc))
+            loadWorldLive(worldId)
+            "Rule added!"
+        } catch (e: Exception) {
+            e.message ?: "Failed to add rule"
+        }
+    }
+
+    suspend fun deleteWorldRule(worldId: String, ruleId: String): String {
+        return try {
+            ApiClient.service.deleteWorldRule(worldId, ruleId)
+            loadWorldLive(worldId)
+            "Rule removed."
+        } catch (e: Exception) {
+            e.message ?: "Failed to delete rule"
+        }
+    }
+
+    suspend fun createWorldRole(worldId: String, name: String, rank: Int, canReview: Boolean, canCanon: Boolean): String {
+        return try {
+            ApiClient.service.createWorldRole(
+                worldId,
+                mapOf(
+                    "name" to name,
+                    "rank_order" to rank,
+                    "can_review_entry" to canReview,
+                    "can_publish_canon" to canCanon,
+                    "is_moderator" to (canReview || canCanon)
+                )
+            )
+            loadWorldLive(worldId)
+            "Role '$name' created!"
+        } catch (e: Exception) {
+            e.message ?: "Failed to create role"
+        }
+    }
+
+    suspend fun promoteWorldMember(worldId: String, avatarId: String, roleId: String): String {
+        return try {
+            ApiClient.service.promoteMember(worldId, avatarId, mapOf("role_id" to roleId))
+            loadWorldLive(worldId)
+            "Member role updated!"
+        } catch (e: Exception) {
+            e.message ?: "Failed to update role"
+        }
+    }
+
+    suspend fun publishWorldMedia(
+        worldId: String,
+        title: String,
+        mediaType: String,
+        fileUrl: String,
+        desc: String,
+        category: String? = null
+    ): String {
         if (!isLiveMode.value) return "Media shared in Sandbox!"
         return try {
+            val resolvedCat = category?.takeIf { it.isNotBlank() }
+                ?: if (mediaType == "VIDEO") "CHARACTER_ART" else "ILLUSTRATION"
             val res = ApiClient.service.createWorldMedia(
                 worldId,
                 mapOf(
                     "title" to title,
                     "media_type" to mediaType,
-                    "category" to if (mediaType == "VIDEO") "CHARACTER_ART" else "ILLUSTRATION",
+                    "category" to resolvedCat,
                     "file_url" to fileUrl,
                     "description" to desc
                 )
@@ -746,6 +950,21 @@ class UniverseRepository {
             res["message"]?.toString() ?: "Followed as Angel!"
         } catch (e: Exception) {
             e.message ?: "Failed to follow"
+        }
+    }
+
+    suspend fun unfollowAsAngel(targetGodId: String): String {
+        if (!isLiveMode.value) {
+            followingGodIds.remove(targetGodId)
+            return "Unfollowed in Sandbox."
+        }
+        return try {
+            val res = ApiClient.service.unfollowAngel(mapOf("target_god_id" to targetGodId))
+            followingGodIds.remove(targetGodId)
+            refreshAllLive()
+            res["message"]?.toString() ?: "Unfollowed Angel."
+        } catch (e: Exception) {
+            e.message ?: "Failed to unfollow"
         }
     }
 
@@ -883,6 +1102,17 @@ class UniverseRepository {
         }
     }
 
+    suspend fun rejectEntry(worldId: String, req: EntryRequest): String {
+        if (!isLiveMode.value) return "Rejected in sandbox."
+        return try {
+            ApiClient.service.reviewEntry(worldId, req.requestId, mapOf("decision" to "REJECTED"))
+            loadWorldLive(worldId)
+            "Rejected ${req.avatarName}."
+        } catch (e: Exception) {
+            e.message ?: "Failed to reject"
+        }
+    }
+
     suspend fun revealMyAvatar(worldId: String, avatarId: String): String {
         if (!isLiveMode.value) return "Revealed in sandbox."
         return try {
@@ -894,10 +1124,13 @@ class UniverseRepository {
         }
     }
 
-    suspend fun publishTale(worldId: String, title: String, content: String): String {
+    suspend fun publishTale(worldId: String, title: String, content: String, chapterTitle: String = "Chapter 1"): String {
         if (!isLiveMode.value) return "Published in sandbox."
         return try {
-            val res = ApiClient.service.createTale(worldId, mapOf("title" to title, "content" to content))
+            val res = ApiClient.service.createTale(
+                worldId,
+                mapOf("title" to title, "content" to content, "chapter_title" to chapterTitle.ifBlank { "Chapter 1" })
+            )
             loadWorldLive(worldId)
             refreshAllLive()
             res["message"]?.toString() ?: "Tale published!"
@@ -906,14 +1139,58 @@ class UniverseRepository {
         }
     }
 
-    suspend fun sendConvoMessage(worldId: String, body: String, isIdea: Boolean): String {
+    suspend fun addTaleChapter(worldId: String, taleId: String, title: String, content: String): String {
+        return try {
+            ApiClient.service.addTaleChapter(worldId, taleId, mapOf("title" to title, "content" to content))
+            loadWorldLive(worldId)
+            "Chapter added!"
+        } catch (e: Exception) {
+            e.message ?: "Failed to add chapter"
+        }
+    }
+
+    suspend fun editTaleChapter(worldId: String, taleId: String, chapterId: String, title: String, content: String): String {
+        return try {
+            ApiClient.service.editTaleChapter(worldId, taleId, chapterId, mapOf("title" to title, "content" to content))
+            loadWorldLive(worldId)
+            "Chapter updated!"
+        } catch (e: Exception) {
+            e.message ?: "Failed to edit chapter"
+        }
+    }
+
+    suspend fun ratifyTaleCanon(worldId: String, taleId: String, status: String): String {
+        return try {
+            ApiClient.service.ratifyTaleCanon(worldId, taleId, mapOf("canon_status" to status))
+            loadWorldLive(worldId)
+            "Tale marked $status!"
+        } catch (e: Exception) {
+            e.message ?: "Failed to update canon status"
+        }
+    }
+
+    suspend fun sendConvoMessage(worldId: String, body: String, isIdea: Boolean, channelId: String? = null): String {
         if (!isLiveMode.value) return "Sent in sandbox."
         return try {
-            ApiClient.service.sendConvo(worldId, mapOf("body" to body, "is_idea_proposal" to isIdea))
+            val payload = linkedMapOf<String, Any>("body" to body, "is_idea_proposal" to isIdea)
+            if (!channelId.isNullOrBlank()) payload["channel_id"] = channelId
+            ApiClient.service.sendConvo(worldId, payload)
             loadWorldLive(worldId)
             "Message delivered."
         } catch (e: Exception) {
             e.message ?: "Failed to send message"
+        }
+    }
+
+    suspend fun reviewConvoIdea(worldId: String, messageId: String, action: String, taleTitle: String? = null): String {
+        return try {
+            val payload = linkedMapOf("idea_status" to action)
+            if (!taleTitle.isNullOrBlank()) payload["tale_title"] = taleTitle
+            val res = ApiClient.service.reviewConvoIdea(worldId, messageId, payload)
+            loadWorldLive(worldId)
+            res["message"]?.toString() ?: "Idea updated ($action)."
+        } catch (e: Exception) {
+            e.message ?: "Failed to review idea"
         }
     }
 
@@ -937,8 +1214,11 @@ class UniverseRepository {
 
     fun logout() {
         com.godstales.app.webrtc.WhisperCallManager.disconnectSignaling()
+        val tokenSnapshot = ApiClient.authToken
         CoroutineScope(Dispatchers.IO).launch {
-            runCatching { ApiClient.logoutServer() }
+            if (!tokenSnapshot.isNullOrBlank()) {
+                ApiClient.logoutServer(tokenSnapshot)
+            }
         }
         ApiClient.saveAuthToken(null)
         currentGod.value = null

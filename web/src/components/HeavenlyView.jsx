@@ -320,9 +320,11 @@ export default function HeavenlyView({
       await api.sendMessage({
         recipient_god_id: activePeerId,
         body: pmBody.trim(),
+        ...(replyTo?.pm_id ? { reply_to_pm_id: replyTo.pm_id } : {}),
         ...(pendingAttachment || {})
       });
       setPmBody("");
+      setReplyTo(null);
       setPendingAttachment(null);
       await loadAll();
     } catch (err) {
@@ -724,7 +726,27 @@ export default function HeavenlyView({
                             </div>
                           ) : (
                             <div>
+                              {pm.reply_to_body && (
+                                <div style={{ fontSize: "0.7rem", color: "var(--cyan)", opacity: 0.9, borderLeft: "2px solid var(--cyan)", paddingLeft: "0.4rem", marginBottom: "0.25rem" }}>
+                                  {pm.reply_to_sender_godname ? `${pm.reply_to_sender_godname}: ` : ""}{String(pm.reply_to_body).slice(0, 80)}
+                                </div>
+                              )}
                               {pm.body}
+                              {pm.reactions && typeof pm.reactions === "object" && Object.keys(pm.reactions).length > 0 && (
+                                <div style={{ display: "flex", flexWrap: "wrap", gap: "0.25rem", marginTop: "0.25rem" }}>
+                                  {Object.entries(
+                                    Object.values(pm.reactions).reduce((acc, emoji) => {
+                                      if (!emoji) return acc;
+                                      acc[emoji] = (acc[emoji] || 0) + 1;
+                                      return acc;
+                                    }, {})
+                                  ).map(([emoji, count]) => (
+                                    <span key={emoji} style={{ fontSize: "0.7rem", background: "rgba(255,255,255,0.08)", borderRadius: 999, padding: "0.08rem 0.4rem" }}>
+                                      {emoji}{count > 1 ? ` ${count}` : ""}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
                               {pm.attachment_url && (
                                 <div style={{ marginTop: "0.35rem" }}>
                                   {pm.attachment_type === "IMAGE" ? (
@@ -788,10 +810,7 @@ export default function HeavenlyView({
                 </div>
               )}
 
-              <form className="whisper-composer" onSubmit={(e) => {
-                setReplyTo(null);
-                handleSendPm(e);
-              }}>
+              <form className="whisper-composer" onSubmit={handleSendPm}>
                 <label className="btn btn-pill whisper-attachment-button" title="Attach image, video, audio, document, or archive" style={{ cursor: "pointer", opacity: attUploading ? 0.6 : 1, flexShrink: 0 }}>
                   <Paperclip size={15} />
                   <input type="file" aria-label="Attach a file" onChange={handleAttachFile} disabled={!activePeerId || attUploading} style={{ display: "none" }} />

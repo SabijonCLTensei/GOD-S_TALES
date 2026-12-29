@@ -34,6 +34,15 @@ interface GodsTalesApi {
     @DELETE("auth/account")
     suspend fun deleteAccount(@Body body: Map<String, String>): Map<String, @JvmSuppressWildcards Any>
 
+    @GET("auth/me")
+    suspend fun getMe(): Map<String, @JvmSuppressWildcards Any>
+
+    @GET("auth/sessions")
+    suspend fun getSessions(): Map<String, @JvmSuppressWildcards Any>
+
+    @DELETE("auth/sessions/{sessionId}")
+    suspend fun revokeSession(@Path("sessionId") sessionId: String): Map<String, @JvmSuppressWildcards Any>
+
     @GET("domain/dashboard")
     suspend fun getDashboard(): DashboardResponse
 
@@ -48,7 +57,11 @@ interface GodsTalesApi {
     suspend fun getFyp(): FypResponse
 
     @GET("heavenly/feed")
-    suspend fun getFeed(@Query("filter") filter: String = "ALL"): Map<String, @JvmSuppressWildcards Any>
+    suspend fun getFeed(
+        @Query("filter") filter: String = "ALL",
+        @Query("page") page: Int? = null,
+        @Query("limit") limit: Int? = null
+    ): Map<String, @JvmSuppressWildcards Any>
 
     @GET("heavenly/discover")
     suspend fun getDiscover(): Map<String, @JvmSuppressWildcards Any>
@@ -57,13 +70,28 @@ interface GodsTalesApi {
     suspend fun getLeaderboard(@Query("sort") sort: String = "angels"): LeaderboardResponse
 
     @GET("heavenly/messages")
-    suspend fun getMessages(): MessagesResponse
+    suspend fun getMessages(@Query("q") q: String? = null): MessagesResponse
+
+    @GET("heavenly/conversations")
+    suspend fun getWhisperConversations(): Map<String, @JvmSuppressWildcards Any>
 
     @POST("heavenly/messages")
-    suspend fun sendMessage(@Body body: Map<String, String>): Map<String, @JvmSuppressWildcards Any>
+    suspend fun sendMessage(@Body body: Map<String, @JvmSuppressWildcards Any>): Map<String, @JvmSuppressWildcards Any>
+
+    @PATCH("heavenly/messages/{pmId}")
+    suspend fun editMessage(@Path("pmId") pmId: String, @Body body: Map<String, String>): Map<String, @JvmSuppressWildcards Any>
 
     @DELETE("heavenly/messages/{pmId}")
     suspend fun deleteMessage(@Path("pmId") pmId: String): Map<String, @JvmSuppressWildcards Any>
+
+    @DELETE("heavenly/messages/{pmId}")
+    suspend fun deleteMessageScope(@Path("pmId") pmId: String, @Query("scope") scope: String): Map<String, @JvmSuppressWildcards Any>
+
+    @POST("heavenly/messages/{pmId}/react")
+    suspend fun reactMessage(@Path("pmId") pmId: String, @Body body: Map<String, String>): Map<String, @JvmSuppressWildcards Any>
+
+    @POST("heavenly/messages/read")
+    suspend fun markMessagesRead(@Body body: Map<String, String>): Map<String, @JvmSuppressWildcards Any>
 
     @GET("heavenly/notifications")
     suspend fun getNotifications(): NotificationsResponse
@@ -143,7 +171,10 @@ interface GodsTalesApi {
 
     // Worlds, Tales, Media, Convo & Avatars
     @GET("worlds")
-    suspend fun listWorlds(): WorldsListResponse
+    suspend fun listWorlds(
+        @Query("q") q: String? = null,
+        @Query("category") category: String? = null
+    ): WorldsListResponse
 
     @POST("worlds")
     suspend fun createWorld(@Body body: Map<String, @JvmSuppressWildcards Any>): Map<String, @JvmSuppressWildcards Any>
@@ -151,11 +182,64 @@ interface GodsTalesApi {
     @GET("worlds/{worldId}")
     suspend fun getWorldDetail(@Path("worldId") worldId: String): WorldDetailResponse
 
+    @PATCH("worlds/{worldId}")
+    suspend fun updateWorld(@Path("worldId") worldId: String, @Body body: Map<String, @JvmSuppressWildcards Any>): Map<String, @JvmSuppressWildcards Any>
+
+    @POST("worlds/{worldId}/leave")
+    suspend fun leaveWorld(@Path("worldId") worldId: String): Map<String, @JvmSuppressWildcards Any>
+
+    @POST("worlds/{worldId}/channels")
+    suspend fun createWorldChannel(@Path("worldId") worldId: String, @Body body: Map<String, String>): Map<String, @JvmSuppressWildcards Any>
+
+    @POST("worlds/{worldId}/rules")
+    suspend fun addWorldRule(@Path("worldId") worldId: String, @Body body: Map<String, String>): Map<String, @JvmSuppressWildcards Any>
+
+    @DELETE("worlds/{worldId}/rules/{ruleId}")
+    suspend fun deleteWorldRule(@Path("worldId") worldId: String, @Path("ruleId") ruleId: String): Map<String, @JvmSuppressWildcards Any>
+
+    @POST("worlds/{worldId}/roles")
+    suspend fun createWorldRole(@Path("worldId") worldId: String, @Body body: Map<String, @JvmSuppressWildcards Any>): Map<String, @JvmSuppressWildcards Any>
+
+    @POST("worlds/{worldId}/members/{avatarId}/promote")
+    suspend fun promoteMember(
+        @Path("worldId") worldId: String,
+        @Path("avatarId") avatarId: String,
+        @Body body: Map<String, String>
+    ): Map<String, @JvmSuppressWildcards Any>
+
     @GET("worlds/{worldId}/tales")
     suspend fun getTales(@Path("worldId") worldId: String): TalesResponse
 
     @POST("worlds/{worldId}/tales")
     suspend fun createTale(@Path("worldId") worldId: String, @Body body: Map<String, @JvmSuppressWildcards Any>): Map<String, @JvmSuppressWildcards Any>
+
+    @POST("worlds/{worldId}/tales/{taleId}/chapters")
+    suspend fun addTaleChapter(
+        @Path("worldId") worldId: String,
+        @Path("taleId") taleId: String,
+        @Body body: Map<String, String>
+    ): Map<String, @JvmSuppressWildcards Any>
+
+    @PATCH("worlds/{worldId}/tales/{taleId}/chapters/{chapterId}")
+    suspend fun editTaleChapter(
+        @Path("worldId") worldId: String,
+        @Path("taleId") taleId: String,
+        @Path("chapterId") chapterId: String,
+        @Body body: Map<String, String>
+    ): Map<String, @JvmSuppressWildcards Any>
+
+    @GET("worlds/{worldId}/tales/{taleId}/versions")
+    suspend fun getTaleVersions(
+        @Path("worldId") worldId: String,
+        @Path("taleId") taleId: String
+    ): Map<String, @JvmSuppressWildcards Any>
+
+    @PATCH("worlds/{worldId}/tales/{taleId}/canon")
+    suspend fun ratifyTaleCanon(
+        @Path("worldId") worldId: String,
+        @Path("taleId") taleId: String,
+        @Body body: Map<String, String>
+    ): Map<String, @JvmSuppressWildcards Any>
 
     @POST("worlds/{worldId}/tales/{taleId}/like")
     suspend fun likeTale(@Path("worldId") worldId: String, @Path("taleId") taleId: String): Map<String, @JvmSuppressWildcards Any>
@@ -187,11 +271,21 @@ interface GodsTalesApi {
     @POST("worlds/{worldId}/convo")
     suspend fun sendConvo(@Path("worldId") worldId: String, @Body body: Map<String, @JvmSuppressWildcards Any>): Map<String, @JvmSuppressWildcards Any>
 
+    @PATCH("worlds/{worldId}/convo/{messageId}/idea")
+    suspend fun reviewConvoIdea(
+        @Path("worldId") worldId: String,
+        @Path("messageId") messageId: String,
+        @Body body: Map<String, String>
+    ): Map<String, @JvmSuppressWildcards Any>
+
     @POST("avatars")
     suspend fun createAvatar(@Body body: Map<String, @JvmSuppressWildcards Any>): Map<String, @JvmSuppressWildcards Any>
 
     @POST("avatars/{avatarId}/reveal")
     suspend fun revealAvatar(@Path("avatarId") avatarId: String): Map<String, @JvmSuppressWildcards Any>
+
+    @GET("avatars/{avatarId}/history")
+    suspend fun getAvatarHistory(@Path("avatarId") avatarId: String): Map<String, @JvmSuppressWildcards Any>
 
     @POST("worlds/{worldId}/requests/{requestId}/review")
     suspend fun reviewEntry(
@@ -369,6 +463,8 @@ data class ServerHealthResult(
 )
 
 object ApiClient {
+    const val PROD_WEB_ORIGIN = "https://godstales.dpdns.org"
+    const val PROD_API_ORIGIN = "https://api.godstales.dpdns.org"
     const val DEFAULT_API_ORIGIN = "http://10.0.2.2:4000"
     const val LAN_API_ORIGIN = "http://192.168.1.1:4000"
     const val EMULATOR_API_ORIGIN = DEFAULT_API_ORIGIN
@@ -566,8 +662,8 @@ object ApiClient {
             }.getOrDefault(false)
         }
 
-    suspend fun logoutServer() = withContext(Dispatchers.IO) {
-        val tok = authToken ?: return@withContext
+    suspend fun logoutServer(tokenOverride: String? = authToken) = withContext(Dispatchers.IO) {
+        val tok = tokenOverride?.takeIf { it.isNotBlank() } ?: return@withContext
         runCatching {
             val req = Request.Builder()
                 .url("$currentOrigin/api/auth/logout")
@@ -575,6 +671,38 @@ object ApiClient {
                 .post(ByteArray(0).toRequestBody(null))
                 .build()
             healthClient.newCall(req).execute().close()
+        }
+    }
+
+    suspend fun uploadWhisperAttachment(
+        bytes: ByteArray,
+        filename: String,
+        mimeType: String
+    ): Result<Map<String, Any>> = withContext(Dispatchers.IO) {
+        val tok = authToken ?: return@withContext Result.failure(IllegalStateException("Not authenticated"))
+        runCatching {
+            val safeName = filename.ifBlank { "attachment.bin" }.replace(Regex("[^\\w.\\- ()]"), "_")
+            val mediaType = (mimeType.ifBlank { "application/octet-stream" }).toMediaTypeOrNull()
+            val req = Request.Builder()
+                .url("$currentOrigin/api/whispers/attachments")
+                .addHeader("Authorization", "Bearer $tok")
+                .addHeader("X-Filename", safeName)
+                .post(bytes.toRequestBody(mediaType))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                val json = runCatching { JSONObject(raw) }.getOrNull() ?: JSONObject()
+                if (!resp.isSuccessful) {
+                    throw IllegalStateException(json.optString("error").ifBlank { "Upload failed (HTTP ${resp.code})" })
+                }
+                mapOf(
+                    "attachment_url" to json.optString("attachment_url"),
+                    "attachment_name" to json.optString("attachment_name", safeName),
+                    "attachment_mime" to json.optString("attachment_mime", mimeType),
+                    "attachment_type" to json.optString("attachment_type", "FILE"),
+                    "attachment_size_bytes" to json.optLong("attachment_size_bytes", bytes.size.toLong())
+                )
+            }
         }
     }
 
@@ -651,6 +779,27 @@ object ApiClient {
         applyOriginInternal(DEFAULT_API_ORIGIN)
         prefs?.edit()?.remove(KEY_API_ORIGIN)?.apply()
         return DEFAULT_API_ORIGIN
+    }
+
+    fun getUiPref(key: String, defaultValue: String): String =
+        prefs?.getString("ui_$key", defaultValue) ?: defaultValue
+
+    fun saveUiPref(key: String, value: String) {
+        prefs?.edit()?.putString("ui_$key", value)?.apply()
+    }
+
+    fun getUiBool(key: String, defaultValue: Boolean): Boolean =
+        prefs?.getBoolean("ui_$key", defaultValue) ?: defaultValue
+
+    fun saveUiBool(key: String, value: Boolean) {
+        prefs?.edit()?.putBoolean("ui_$key", value)?.apply()
+    }
+
+    fun getUiFloat(key: String, defaultValue: Float): Float =
+        prefs?.getFloat("ui_$key", defaultValue) ?: defaultValue
+
+    fun saveUiFloat(key: String, value: Float) {
+        prefs?.edit()?.putFloat("ui_$key", value)?.apply()
     }
 
     suspend fun testConnection(raw: String): ServerHealthResult {

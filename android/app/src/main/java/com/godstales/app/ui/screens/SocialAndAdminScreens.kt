@@ -416,7 +416,12 @@ fun AdminGovernanceScreen(repo: UniverseRepository, onNotify: (String) -> Unit) 
             if (selectedCat == 10) {
                 item { AdminMediaStorageSection(onNotify) }
             } else {
-            when (tabIndex) {
+                val activeAdminTab = when (selectedCat) {
+                    6 -> 1
+                    2 -> 2
+                    else -> tabIndex
+                }
+                when (activeAdminTab) {
                 0 -> {
                     item {
                         TuxCard(modifier = Modifier.fillMaxWidth()) {
@@ -468,8 +473,8 @@ fun AdminGovernanceScreen(repo: UniverseRepository, onNotify: (String) -> Unit) 
                                 }
                             }
                         }
-                        }
                     }
+                }
 
                 1 -> items(ov.games) { gm ->
                     var rewardText by remember(gm.gameId) { mutableStateOf(gm.dpRewardPerWin.toInt().toString()) }
@@ -525,7 +530,6 @@ fun AdminGovernanceScreen(repo: UniverseRepository, onNotify: (String) -> Unit) 
                                 SandboxedGameWebView(game = gm, onWinScore = { onNotify("Admin preview score: $it") }, modifier = Modifier.fillMaxWidth().height(230.dp))
                             }
                         }
-                        }
                     }
                 }
 
@@ -555,9 +559,6 @@ fun AdminGovernanceScreen(repo: UniverseRepository, onNotify: (String) -> Unit) 
                             }
                         }
                     }
-                }
-
-                3 -> {
                     if (ov.reports.isEmpty()) {
                         item { Text("No safety reports.", color = TuxColors.TextTertiary) }
                     } else {
@@ -580,6 +581,7 @@ fun AdminGovernanceScreen(repo: UniverseRepository, onNotify: (String) -> Unit) 
                             }
                         }
                     }
+                }
                 }
             }
         }

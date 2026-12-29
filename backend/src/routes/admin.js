@@ -2,6 +2,10 @@ const express = require("express");
 const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
+const os = require("os");
+const bcrypt = require("bcryptjs");
+const speakeasy = require("speakeasy");
+const QRCode = require("qrcode");
 const { pool, withTransaction } = require("../config/db");
 const { getAllPolicies } = require("../config/policy");
 const {
@@ -12,7 +16,7 @@ const {
   resolveStoragePath,
   saveStorageConfig
 } = require("../config/mediaStorage");
-const { requireAuth, requireAdmin } = require("../middleware/auth");
+const { requireAuth, requireAdmin, requireGOD, requireModerator } = require("../middleware/auth");
 
 const router = express.Router();
 
@@ -710,6 +714,593 @@ router.post("/dp/orders/:orderId/refund", requireAuth, requireAdmin, async (req,
     return res.json({ message: `Order refunded (-${result.dp_reversed} DP).`, ...result });
   } catch (err) {
     return res.status(err.status || 500).json({ error: err.message || "Failed to refund order." });
+  }
+});
+
+// =============================================================================
+// TRACK 2 — EXPANDED GOD & MODERATOR GOVERNANCE, 2FA, COUPONS, SYSTEM & SAFETY
+// =============================================================================
+
+async function logAdminAudit(actorGodId, actionType, targetType, targetId, metadata = {}) {
+  try {
+    await pool.query(
+      `INSERT INTO audit_log (actor_god_id, action_type, target_type, target_id, metadata)
+       VALUES ($1, $2, $3, $4, $5::jsonb)`,
+      [actorGodId, actionType, targetType, String(targetId || ""), JSON.stringify(metadata)]
+    );
+  } catch (_) {}
+}
+
+// --- Moderator + GOD Routes ---
+
+router.get("/reports", requireAuth, requireModerator, async (req, res) => {
+  try {
+    const status = String(req.query.status || "").toUpperCase();
+    const params = [];
+    let where = "";
+    if (["OPEN", "RESOLVED", "DISMISSED"].includes(status)) {
+      params.push(status);
+      where = "WHERE cr.status = $1";
+    }
+    const r = await pool.query(
+      `SELECT cr.*, g.godname AS reporter_godname
+       FROM content_report cr
+       JOIN god g ON g.god_id = cr.reporter_god_id
+       ${where}
+       ORDER BY cr.created_at DESC
+       LIMIT 100`,
+      params
+    );
+    return res.json({ reports: r.rows });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to load reports queue." });
+  }
+});
+
+router.post("/gods/:godId/warn", requireAuth, requireModerator, async (req, res) => {
+  try {
+    const reason = String(req.body?.reason || "").trim().slice(0, 400);
+    if (!reason) return res.status(400).json({ error: "Warning reason is required." });
+    await pool.query(
+      `INSERT INTO user_warning (god_id, issued_by_god_id, reason) VALUES ($1, $2, $3)`,
+      [req.params.godId, req.god.god_id, reason]
+    );
+    const cntRes = await pool.query(
+      `SELECT COUNT(*)::int AS total FROM user_warning WHERE god_id = $1`,
+      [req.params.godId]
+    );
+    const total = cntRes.rows[0]?.total || 1;
+    await logAdminAudit(req.god.god_id, "GOD_WARNED", "GOD", req.params.godId, { reason, total_warnings: total });
+    return res.json({ message: `Warning #${total} issued.`, total_warnings: total });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to warn user." });
+  }
+});
+
+router.post("/gods/:godId/ban", requireAuth, requireModerator, async (req, res) => {
+  try {
+    const isGod = Boolean(req.god.is_admin || String(req.god.role || "").toUpperCase() === "GOD");
+    const duration = String(req.body?.duration || "1d").toLowerCase(); // 1d | 7d | permanent
+    const reason = String(req.body?.reason || "Policy violation").trim().slice(0, 400);
+    if (!isGod && duration !== "1d") {
+      return res.status(403).json({ error: "Moderators can only issue 1-day bans." });
+    }
+    const targetRes = await pool.query("SELECT god_id, is_admin, role FROM god WHERE god_id = $1", [req.params.godId]);
+    if (targetRes.rows.length === 0) return res.status(404).json({ error: "User not found." });
+    if (targetRes.rows[0].is_admin || targetRes.rows[0].role === "GOD") {
+      return res.status(403).json({ error: "Cannot ban a GOD account." });
+    }
+
+    let bannedUntil = null;
+    if (duration === "1d") bannedUntil = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    else if (duration === "7d") bannedUntil = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    else if (duration === "permanent") bannedUntil = "2099-12-31T23:59:59.000Z";
+    else return res.status(400).json({ error: "duration must be 1d, 7d, or permanent." });
+
+    await pool.query(
+      `UPDATE god SET banned_until = $1, ban_reason = $2 WHERE god_id = $3`,
+      [bannedUntil, reason, req.params.godId]
+    );
+    await logAdminAudit(req.god.god_id, "GOD_BANNED", "GOD", req.params.godId, { duration, reason, banned_until: bannedUntil });
+    return res.json({ message: `User banned (${duration}).`, banned_until: bannedUntil });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to ban user." });
+  }
+});
+
+router.post("/posts/:postId/hide", requireAuth, requireModerator, async (req, res) => {
+  try {
+    const hidden = req.body?.hidden !== false;
+    const reason = String(req.body?.reason || "Removed by GOD").trim().slice(0, 240);
+    const r = await pool.query(
+      `UPDATE heavenly_post SET is_hidden = $1, hidden_reason = $2 WHERE post_id = $3 RETURNING post_id`,
+      [hidden, hidden ? reason : null, req.params.postId]
+    );
+    if (r.rows.length === 0) return res.status(404).json({ error: "Post not found." });
+    await logAdminAudit(req.god.god_id, hidden ? "POST_HIDDEN" : "POST_UNHIDDEN", "HEAVENLY_POST", req.params.postId, { reason });
+    return res.json({ message: hidden ? "Post hidden (Removed by GOD)." : "Post restored." });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to update post visibility." });
+  }
+});
+
+router.delete("/posts/:postId", requireAuth, requireModerator, async (req, res) => {
+  try {
+    const r = await pool.query("DELETE FROM heavenly_post WHERE post_id = $1 RETURNING post_id", [req.params.postId]);
+    if (r.rows.length === 0) return res.status(404).json({ error: "Post not found." });
+    await logAdminAudit(req.god.god_id, "POST_DELETED", "HEAVENLY_POST", req.params.postId);
+    return res.json({ message: "Post deleted." });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to delete post." });
+  }
+});
+
+router.delete("/comments/:commentId", requireAuth, requireModerator, async (req, res) => {
+  try {
+    const r = await pool.query("DELETE FROM heavenly_post_comment WHERE comment_id = $1 RETURNING comment_id", [req.params.commentId]);
+    if (r.rows.length === 0) return res.status(404).json({ error: "Comment not found." });
+    await logAdminAudit(req.god.god_id, "COMMENT_DELETED", "COMMENT", req.params.commentId);
+    return res.json({ message: "Comment deleted." });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to delete comment." });
+  }
+});
+
+// --- GOD-Only User Governance ---
+
+router.get("/gods/search", requireAuth, requireGOD, async (req, res) => {
+  try {
+    const q = String(req.query.q || "").trim();
+    const pattern = `%${q}%`;
+    const r = await pool.query(
+      `SELECT g.god_id, g.godname, g.email, g.domain_name, g.role, g.is_admin, g.status,
+              g.banned_until, g.ban_reason, g.last_login_at, g.last_login_ip, g.created_at,
+              COALESCE(dp.balance, 0) AS dp_balance
+       FROM god g
+       LEFT JOIN dp_account dp ON dp.god_id = g.god_id
+       WHERE $1 = '' OR g.godname ILIKE $2 OR g.email ILIKE $2 OR g.god_id::text ILIKE $2
+       ORDER BY g.created_at DESC
+       LIMIT 100`,
+      [q, pattern]
+    );
+    return res.json({ gods: r.rows });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to search users." });
+  }
+});
+
+router.post("/gods/:godId/unban", requireAuth, requireGOD, async (req, res) => {
+  try {
+    await pool.query("UPDATE god SET banned_until = NULL, ban_reason = NULL, status = 'ACTIVE' WHERE god_id = $1", [req.params.godId]);
+    await logAdminAudit(req.god.god_id, "GOD_UNBANNED", "GOD", req.params.godId);
+    return res.json({ message: "User unbanned." });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to unban user." });
+  }
+});
+
+router.patch("/gods/:godId/role", requireAuth, requireGOD, async (req, res) => {
+  try {
+    const nextRole = String(req.body?.role || "").toUpperCase();
+    if (!["USER", "MODERATOR", "GOD"].includes(nextRole)) {
+      return res.status(400).json({ error: "Role must be USER, MODERATOR, or GOD." });
+    }
+    const isAdmin = nextRole === "GOD";
+    const r = await pool.query(
+      "UPDATE god SET role = $1, is_admin = $2 WHERE god_id = $3 RETURNING god_id, godname, role, is_admin",
+      [nextRole, isAdmin, req.params.godId]
+    );
+    if (r.rows.length === 0) return res.status(404).json({ error: "User not found." });
+    await logAdminAudit(req.god.god_id, "GOD_ROLE_CHANGED", "GOD", req.params.godId, { role: nextRole });
+    return res.json({ message: `Role updated to ${nextRole}.`, god: r.rows[0] });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to update role." });
+  }
+});
+
+router.post("/gods/:godId/reset-password", requireAuth, requireGOD, async (req, res) => {
+  try {
+    const newPassword = String(req.body?.new_password || "");
+    if (newPassword.length < 8) {
+      return res.status(400).json({ error: "Temporary password must be at least 8 characters." });
+    }
+    const hash = await bcrypt.hash(newPassword, 10);
+    await pool.query("UPDATE god SET weakness_hash = $1, failed_login_count = 0, locked_until = NULL WHERE god_id = $2", [hash, req.params.godId]);
+    await pool.query("UPDATE user_session SET revoked_at = NOW() WHERE god_id = $1 AND revoked_at IS NULL", [req.params.godId]);
+    await logAdminAudit(req.god.god_id, "GOD_PASSWORD_RESET", "GOD", req.params.godId);
+    return res.json({ message: "Password reset and active sessions revoked." });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to reset password." });
+  }
+});
+
+router.delete("/gods/:godId", requireAuth, requireGOD, async (req, res) => {
+  try {
+    if (req.body?.confirm !== "DELETE") {
+      return res.status(400).json({ error: 'Confirmation phrase "DELETE" is required.' });
+    }
+    if (req.params.godId === req.god.god_id) {
+      return res.status(400).json({ error: "Cannot delete your own active GOD account from this panel." });
+    }
+    await pool.query("DELETE FROM god WHERE god_id = $1", [req.params.godId]);
+    await logAdminAudit(req.god.god_id, "GOD_DELETED", "GOD", req.params.godId);
+    return res.json({ message: "User and associated data deleted." });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to delete user." });
+  }
+});
+
+router.get("/gods/:godId/activity", requireAuth, requireGOD, async (req, res) => {
+  try {
+    const [godRes, postsRes, warningsRes] = await Promise.all([
+      pool.query("SELECT god_id, godname, last_login_at, last_login_ip, banned_until, ban_reason, created_at FROM god WHERE god_id = $1", [req.params.godId]),
+      pool.query("SELECT post_id, title, post_type, is_hidden, created_at FROM heavenly_post WHERE author_god_id = $1 ORDER BY created_at DESC LIMIT 20", [req.params.godId]),
+      pool.query("SELECT warning_id, reason, created_at FROM user_warning WHERE god_id = $1 ORDER BY created_at DESC LIMIT 20", [req.params.godId])
+    ]);
+    if (godRes.rows.length === 0) return res.status(404).json({ error: "User not found." });
+    return res.json({ god: godRes.rows[0], posts: postsRes.rows, warnings: warningsRes.rows });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to load user activity." });
+  }
+});
+
+// --- GOD-Only Content & Whispers ---
+
+router.get("/posts", requireAuth, requireGOD, async (_req, res) => {
+  try {
+    const r = await pool.query(
+      `SELECT hp.post_id, hp.author_god_id, g.godname AS author_godname, hp.title, hp.body,
+              hp.post_type, hp.is_pinned, hp.is_hidden, hp.hidden_reason, hp.likes_count, hp.created_at
+       FROM heavenly_post hp
+       JOIN god g ON g.god_id = hp.author_god_id
+       ORDER BY hp.is_pinned DESC, hp.created_at DESC
+       LIMIT 100`
+    );
+    return res.json({ posts: r.rows });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to load posts." });
+  }
+});
+
+router.patch("/posts/:postId", requireAuth, requireGOD, async (req, res) => {
+  try {
+    const title = req.body?.title !== undefined ? String(req.body.title).slice(0, 200) : null;
+    const body = req.body?.body !== undefined ? String(req.body.body) : null;
+    const r = await pool.query(
+      `UPDATE heavenly_post
+       SET title = COALESCE($1, title), body = COALESCE($2, body), updated_at = NOW()
+       WHERE post_id = $3
+       RETURNING post_id, title, body`,
+      [title, body, req.params.postId]
+    );
+    if (r.rows.length === 0) return res.status(404).json({ error: "Post not found." });
+    await logAdminAudit(req.god.god_id, "POST_EDITED", "HEAVENLY_POST", req.params.postId);
+    return res.json({ message: "Post updated.", post: r.rows[0] });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to edit post." });
+  }
+});
+
+router.post("/posts/:postId/pin", requireAuth, requireGOD, async (req, res) => {
+  try {
+    await pool.query("UPDATE heavenly_post SET is_pinned = TRUE WHERE post_id = $1", [req.params.postId]);
+    await logAdminAudit(req.god.god_id, "POST_PINNED", "HEAVENLY_POST", req.params.postId);
+    return res.json({ message: "Post pinned as Featured GOD'S TALE." });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to pin post." });
+  }
+});
+
+router.post("/posts/:postId/unpin", requireAuth, requireGOD, async (req, res) => {
+  try {
+    await pool.query("UPDATE heavenly_post SET is_pinned = FALSE WHERE post_id = $1", [req.params.postId]);
+    await logAdminAudit(req.god.god_id, "POST_UNPINNED", "HEAVENLY_POST", req.params.postId);
+    return res.json({ message: "Post unpinned." });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to unpin post." });
+  }
+});
+
+router.delete("/whispers/:pmId", requireAuth, requireGOD, async (req, res) => {
+  try {
+    const r = await pool.query("DELETE FROM private_message WHERE pm_id = $1 RETURNING pm_id", [req.params.pmId]);
+    if (r.rows.length === 0) return res.status(404).json({ error: "Whisper not found." });
+    await logAdminAudit(req.god.god_id, "WHISPER_DELETED", "PRIVATE_MESSAGE", req.params.pmId);
+    return res.json({ message: "Whisper deleted." });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to delete whisper." });
+  }
+});
+
+// --- Banned Words & Prompt Injections ---
+
+router.get("/bad-words", requireAuth, requireGOD, async (_req, res) => {
+  const r = await pool.query("SELECT word, created_at FROM banned_word ORDER BY word ASC");
+  return res.json({ words: r.rows });
+});
+
+router.post("/bad-words", requireAuth, requireGOD, async (req, res) => {
+  const word = String(req.body?.word || "").trim().toLowerCase().slice(0, 80);
+  if (!word) return res.status(400).json({ error: "Word is required." });
+  await pool.query(
+    "INSERT INTO banned_word (word, added_by_god_id) VALUES ($1, $2) ON CONFLICT (word) DO NOTHING",
+    [word, req.god.god_id]
+  );
+  await logAdminAudit(req.god.god_id, "BAD_WORD_ADDED", "BANNED_WORD", word);
+  return res.status(201).json({ message: `Added "${word}" to banned words.` });
+});
+
+router.delete("/bad-words/:word", requireAuth, requireGOD, async (req, res) => {
+  const word = String(req.params.word || "").trim().toLowerCase();
+  await pool.query("DELETE FROM banned_word WHERE word = $1", [word]);
+  await logAdminAudit(req.god.god_id, "BAD_WORD_REMOVED", "BANNED_WORD", word);
+  return res.json({ message: `Removed "${word}".` });
+});
+
+router.get("/prompt-injections", requireAuth, requireGOD, async (_req, res) => {
+  const r = await pool.query(
+    `SELECT pil.*, g.godname FROM prompt_injection_log pil LEFT JOIN god g ON g.god_id = pil.god_id ORDER BY pil.created_at DESC LIMIT 100`
+  );
+  return res.json({ logs: r.rows });
+});
+
+// --- DP Coupons CRUD ---
+
+router.get("/coupons", requireAuth, requireGOD, async (_req, res) => {
+  const r = await pool.query("SELECT * FROM dp_coupon ORDER BY created_at DESC");
+  return res.json({ coupons: r.rows });
+});
+
+router.post("/coupons", requireAuth, requireGOD, async (req, res) => {
+  const code = String(req.body?.code || "").trim().toUpperCase().slice(0, 40);
+  const dpAmount = Number(req.body?.dp_amount || 0);
+  const maxUses = Math.max(1, parseInt(String(req.body?.max_uses || "100"), 10) || 100);
+  const expiresAt = req.body?.expires_at || null;
+  if (!code || dpAmount <= 0) return res.status(400).json({ error: "Valid code and positive dp_amount required." });
+  await pool.query(
+    `INSERT INTO dp_coupon (code, dp_amount, max_uses, expires_at, created_by_god_id)
+     VALUES ($1, $2, $3, $4, $5)
+     ON CONFLICT (code) DO UPDATE SET dp_amount = EXCLUDED.dp_amount, max_uses = EXCLUDED.max_uses, expires_at = EXCLUDED.expires_at`,
+    [code, dpAmount, maxUses, expiresAt, req.god.god_id]
+  );
+  await logAdminAudit(req.god.god_id, "COUPON_SAVED", "DP_COUPON", code, { dp_amount: dpAmount, max_uses: maxUses });
+  return res.status(201).json({ message: `Coupon ${code} saved.` });
+});
+
+router.delete("/coupons/:code", requireAuth, requireGOD, async (req, res) => {
+  const code = String(req.params.code || "").trim().toUpperCase();
+  await pool.query("DELETE FROM dp_coupon WHERE code = $1", [code]);
+  await logAdminAudit(req.god.god_id, "COUPON_DELETED", "DP_COUPON", code);
+  return res.json({ message: `Coupon ${code} deleted.` });
+});
+
+// --- System Telemetry, Audit Log, Failed Logins & Announcements ---
+
+function safeDiskFree(targetPath) {
+  try {
+    if (!fs.existsSync(targetPath) || typeof fs.statfsSync !== "function") return null;
+    const stats = fs.statfsSync(targetPath);
+    return {
+      path: targetPath,
+      free_gb: Number(((stats.bavail * stats.bsize) / 1024 ** 3).toFixed(2)),
+      total_gb: Number(((stats.blocks * stats.bsize) / 1024 ** 3).toFixed(2))
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
+router.get("/system", requireAuth, requireGOD, async (_req, res) => {
+  const ssdPath = path.resolve(__dirname, "../../uploads");
+  const dDrivePath = "D:\\";
+  return res.json({
+    uptime_sec: Math.round(os.uptime()),
+    process_uptime_sec: Math.round(process.uptime()),
+    memory_total_gb: Number((os.totalmem() / 1024 ** 3).toFixed(2)),
+    memory_free_gb: Number((os.freemem() / 1024 ** 3).toFixed(2)),
+    ssd: safeDiskFree(ssdPath),
+    hdd: safeDiskFree(dDrivePath),
+    node_version: process.version
+  });
+});
+
+router.get("/audit-log", requireAuth, requireGOD, async (_req, res) => {
+  const r = await pool.query(
+    `SELECT al.*, g.godname AS actor_godname
+     FROM audit_log al
+     LEFT JOIN god g ON g.god_id = al.actor_god_id
+     ORDER BY al.created_at DESC
+     LIMIT 150`
+  );
+  return res.json({ logs: r.rows });
+});
+
+router.get("/failed-logins", requireAuth, requireGOD, async (_req, res) => {
+  const r = await pool.query("SELECT * FROM failed_login_log ORDER BY created_at DESC LIMIT 100");
+  return res.json({ logs: r.rows });
+});
+
+router.get("/announcements", requireAuth, requireGOD, async (_req, res) => {
+  const r = await pool.query("SELECT * FROM platform_announcement ORDER BY created_at DESC LIMIT 50");
+  return res.json({ announcements: r.rows });
+});
+
+router.post("/announcements", requireAuth, requireGOD, async (req, res) => {
+  const title = String(req.body?.title || "").trim().slice(0, 160);
+  const message = String(req.body?.message || "").trim().slice(0, 1000);
+  if (!title || !message) return res.status(400).json({ error: "Title and message are required." });
+  const r = await pool.query(
+    `INSERT INTO platform_announcement (title, message, created_by_god_id) VALUES ($1, $2, $3) RETURNING *`,
+    [title, message, req.god.god_id]
+  );
+  await logAdminAudit(req.god.god_id, "ANNOUNCEMENT_CREATED", "ANNOUNCEMENT", r.rows[0].announcement_id, { title });
+  return res.status(201).json({ announcement: r.rows[0] });
+});
+
+router.delete("/announcements/:id", requireAuth, requireGOD, async (req, res) => {
+  await pool.query("DELETE FROM platform_announcement WHERE announcement_id = $1", [req.params.id]);
+  return res.json({ message: "Announcement deleted." });
+});
+
+// --- Opt-in GOD-Only 2FA (TOTP), Sessions, Password Change & IP Blocklist ---
+
+router.post("/2fa/setup", requireAuth, requireGOD, async (req, res) => {
+  const secret = speakeasy.generateSecret({ name: `GOD'S TALES (${req.god.godname})` });
+  await pool.query("UPDATE god SET totp_secret = $1 WHERE god_id = $2", [secret.base32, req.god.god_id]);
+  const qrDataUrl = await QRCode.toDataURL(secret.otpauth_url);
+  return res.json({ base32: secret.base32, otpauth_url: secret.otpauth_url, qr_data_url: qrDataUrl });
+});
+
+router.post("/2fa/enable", requireAuth, requireGOD, async (req, res) => {
+  const code = String(req.body?.totp_code || "").trim();
+  const r = await pool.query("SELECT totp_secret FROM god WHERE god_id = $1", [req.god.god_id]);
+  const secret = r.rows[0]?.totp_secret;
+  if (!secret) return res.status(400).json({ error: "Call /api/admin/2fa/setup first." });
+  const ok = speakeasy.totp.verify({ secret, encoding: "base32", token: code, window: 1 });
+  if (!ok) return res.status(400).json({ error: "Invalid 6-digit TOTP code." });
+  await pool.query("UPDATE god SET totp_enabled = TRUE WHERE god_id = $1", [req.god.god_id]);
+  await logAdminAudit(req.god.god_id, "2FA_ENABLED", "GOD", req.god.god_id);
+  return res.json({ message: "GOD 2FA enabled." });
+});
+
+router.post("/2fa/disable", requireAuth, requireGOD, async (req, res) => {
+  await pool.query("UPDATE god SET totp_enabled = FALSE, totp_secret = NULL WHERE god_id = $1", [req.god.god_id]);
+  await logAdminAudit(req.god.god_id, "2FA_DISABLED", "GOD", req.god.god_id);
+  return res.json({ message: "GOD 2FA disabled." });
+});
+
+router.get("/sessions", requireAuth, requireGOD, async (_req, res) => {
+  const r = await pool.query(
+    `SELECT s.session_id, s.god_id, g.godname, s.platform, s.device_label, s.created_at, s.last_used_at, s.expires_at
+     FROM user_session s
+     JOIN god g ON g.god_id = s.god_id
+     WHERE s.revoked_at IS NULL AND s.expires_at > NOW()
+     ORDER BY s.last_used_at DESC
+     LIMIT 100`
+  );
+  return res.json({ sessions: r.rows });
+});
+
+router.post("/sessions/kick-all", requireAuth, requireGOD, async (req, res) => {
+  await pool.query("UPDATE user_session SET revoked_at = NOW() WHERE revoked_at IS NULL AND god_id != $1", [req.god.god_id]);
+  await logAdminAudit(req.god.god_id, "SESSIONS_KICKED_ALL", "SYSTEM", "ALL");
+  return res.json({ message: "All other active sessions revoked." });
+});
+
+router.post("/change-password", requireAuth, requireGOD, async (req, res) => {
+  const currentPassword = String(req.body?.current_password || "");
+  const newPassword = String(req.body?.new_password || "");
+  if (newPassword.length < 8) return res.status(400).json({ error: "New password must be at least 8 characters." });
+  const r = await pool.query("SELECT weakness_hash FROM god WHERE god_id = $1", [req.god.god_id]);
+  const ok = await bcrypt.compare(currentPassword, r.rows[0]?.weakness_hash || "");
+  if (!ok) return res.status(401).json({ error: "Current password is incorrect." });
+  const hash = await bcrypt.hash(newPassword, 10);
+  await pool.query("UPDATE god SET weakness_hash = $1 WHERE god_id = $2", [hash, req.god.god_id]);
+  await pool.query("UPDATE user_session SET revoked_at = NOW() WHERE god_id = $1 AND revoked_at IS NULL", [req.god.god_id]);
+  await logAdminAudit(req.god.god_id, "GOD_PASSWORD_CHANGED", "GOD", req.god.god_id);
+  return res.json({ message: "GOD password changed. Please sign in again." });
+});
+
+router.get("/blocked-ips", requireAuth, requireGOD, async (_req, res) => {
+  const r = await pool.query("SELECT * FROM blocked_ip ORDER BY created_at DESC");
+  return res.json({ blocked_ips: r.rows });
+});
+
+router.post("/blocked-ips", requireAuth, requireGOD, async (req, res) => {
+  const ip = String(req.body?.ip_address || "").trim().slice(0, 64);
+  const reason = String(req.body?.reason || "Blocked by GOD").trim().slice(0, 240);
+  if (!ip) return res.status(400).json({ error: "ip_address is required." });
+  await pool.query(
+    "INSERT INTO blocked_ip (ip_address, reason, blocked_by_god_id) VALUES ($1, $2, $3) ON CONFLICT (ip_address) DO UPDATE SET reason = EXCLUDED.reason",
+    [ip, reason, req.god.god_id]
+  );
+  await logAdminAudit(req.god.god_id, "IP_BLOCKED", "IP", ip, { reason });
+  return res.status(201).json({ message: `Blocked IP ${ip}.` });
+});
+
+router.delete("/blocked-ips/:ip", requireAuth, requireGOD, async (req, res) => {
+  await pool.query("DELETE FROM blocked_ip WHERE ip_address = $1", [decodeURIComponent(req.params.ip)]);
+  await logAdminAudit(req.god.god_id, "IP_UNBLOCKED", "IP", req.params.ip);
+  return res.json({ message: "IP unblocked." });
+});
+
+// --- Ex Machina AI Resident Control (GOD Only) ---
+
+router.get("/ex-machina", requireAuth, requireGOD, async (_req, res) => {
+  try {
+    const ex = require("../utils/exMachinaRunner");
+    const status = await ex.getExMachinaStatus();
+    return res.json({ ...status, allowed_actions: ex.ALLOWED_TRIGGER_ACTIONS });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || "Failed to load Ex Machina status." });
+  }
+});
+
+router.post("/ex-machina/control", requireAuth, requireGOD, async (req, res) => {
+  try {
+    const action = String(req.body?.action || "").trim().toUpperCase();
+    const ex = require("../utils/exMachinaRunner");
+    const port = process.env.PORT || 4000;
+    if (action === "START") {
+      await ex.startExMachina({ port, force: true });
+    } else if (action === "STOP") {
+      ex.stopExMachina();
+    } else if (action === "RESTART_BOT") {
+      await ex.restartBotOnly({ port });
+    } else if (action === "RESTART") {
+      await ex.restartExMachina({ port });
+    } else if (action === "CLEAR_LOGS") {
+      ex.clearExMachinaLogs();
+    } else if (action === "RESET_SEEN") {
+      ex.resetExMachinaSeen();
+    } else {
+      return res.status(400).json({ error: "Invalid control action." });
+    }
+    await logAdminAudit(req.god.god_id, `EX_MACHINA_${action}`, "EX_MACHINA", "LOCAL_BOT");
+    return res.json({ message: `Ex Machina ${action} executed.` });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || "Control action failed." });
+  }
+});
+
+router.patch("/ex-machina/config", requireAuth, requireGOD, async (req, res) => {
+  try {
+    const ex = require("../utils/exMachinaRunner");
+    const patch = req.body?.config || {};
+    const shouldRestart = req.body?.restart !== false;
+    const result = ex.updateExMachinaConfig(patch);
+    if (shouldRestart) {
+      await ex.restartBotOnly({ port: process.env.PORT || 4000 });
+    }
+    await logAdminAudit(req.god.god_id, "EX_MACHINA_CONFIG_UPDATED", "EX_MACHINA", "LOCAL_BOT", {
+      keys: result.updatedKeys,
+      restarted: shouldRestart
+    });
+    return res.json({
+      message: `Saved ${result.updatedKeys.length} setting(s)${shouldRestart ? " and restarted bot" : ""}.`,
+      ...result
+    });
+  } catch (err) {
+    return res.status(err.status || 500).json({ error: err.message || "Failed to update Ex Machina config." });
+  }
+});
+
+router.post("/ex-machina/trigger", requireAuth, requireGOD, async (req, res) => {
+  try {
+    const ex = require("../utils/exMachinaRunner");
+    const entry = ex.enqueueExMachinaCommand(req.body || {});
+    await logAdminAudit(req.god.god_id, "EX_MACHINA_TRIGGER", "EX_MACHINA", entry.action, {
+      id: entry.id,
+      topic: entry.topic,
+      targetName: entry.targetName,
+      worldName: entry.worldName
+    });
+    return res.status(202).json({
+      message: `Queued ${entry.action} for Ex Machina (runs within ~3s).`,
+      command: entry
+    });
+  } catch (err) {
+    return res.status(err.status || 500).json({ error: err.message || "Failed to queue Ex Machina action." });
   }
 });
 

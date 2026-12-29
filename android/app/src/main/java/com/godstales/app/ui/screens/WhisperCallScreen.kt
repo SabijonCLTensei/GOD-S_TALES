@@ -44,11 +44,11 @@ fun WhisperCallScreen(
     session: ActiveCallSession,
     onClose: () -> Unit
 ) {
-    // Always default to SCALE_ASPECT_FIT so faces/frames are never cropped
-    var videoScaling by remember {
-        mutableStateOf(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
-    }
-    val isFitMode = videoScaling == RendererCommon.ScalingType.SCALE_ASPECT_FIT
+    // Separate FIT / FILL toggles per feed (default FIT so faces/frames are never cropped)
+    var remoteScaling by remember { mutableStateOf(RendererCommon.ScalingType.SCALE_ASPECT_FIT) }
+    var localScaling by remember { mutableStateOf(RendererCommon.ScalingType.SCALE_ASPECT_FIT) }
+    val remoteIsFit = remoteScaling == RendererCommon.ScalingType.SCALE_ASPECT_FIT
+    val localIsFit = localScaling == RendererCommon.ScalingType.SCALE_ASPECT_FIT
 
     val context = LocalContext.current
     val uiState = WhisperCallManager.callUiState.value
@@ -106,7 +106,7 @@ fun WhisperCallScreen(
             .background(Color(0xFF050710))
             .then(if (fullscreen) Modifier else Modifier.safeDrawingPadding())
     ) {
-        val videoCallActive = session.isVideo && uiState == "ACTIVE" && permissionsGranted
+        val videoCallActive = session.isVideo && uiState in listOf("ACTIVE", "OUTGOING", "CONNECTING") && permissionsGranted
 
         if (videoCallActive) {
             when (layoutMode) {
@@ -128,7 +128,7 @@ fun WhisperCallScreen(
                             RemoteParticipantSurface(
                                 session = session,
                                 peerCamOn = peerCamOn,
-                                videoScaling = videoScaling,
+                                videoScaling = remoteScaling,
                                 isOverlay = false,
                                 compact = false
                             )
@@ -144,7 +144,7 @@ fun WhisperCallScreen(
                             LocalParticipantSurface(
                                 camOn = camOn,
                                 isFrontCamera = isFrontCamera,
-                                videoScaling = videoScaling,
+                                videoScaling = localScaling,
                                 isOverlay = false,
                                 compact = false
                             )
@@ -158,7 +158,7 @@ fun WhisperCallScreen(
                             RemoteParticipantSurface(
                                 session = session,
                                 peerCamOn = peerCamOn,
-                                videoScaling = videoScaling,
+                                videoScaling = remoteScaling,
                                 isOverlay = false,
                                 compact = false
                             )
@@ -166,7 +166,7 @@ fun WhisperCallScreen(
                             LocalParticipantSurface(
                                 camOn = camOn,
                                 isFrontCamera = isFrontCamera,
-                                videoScaling = videoScaling,
+                                videoScaling = localScaling,
                                 isOverlay = false,
                                 compact = false
                             )
@@ -184,7 +184,7 @@ fun WhisperCallScreen(
                                 RemoteParticipantSurface(
                                     session = session,
                                     peerCamOn = peerCamOn,
-                                    videoScaling = videoScaling,
+                                    videoScaling = remoteScaling,
                                     isOverlay = false,
                                     compact = false
                                 )
@@ -192,7 +192,7 @@ fun WhisperCallScreen(
                                 LocalParticipantSurface(
                                     camOn = camOn,
                                     isFrontCamera = isFrontCamera,
-                                    videoScaling = videoScaling,
+                                    videoScaling = localScaling,
                                     isOverlay = false,
                                     compact = false
                                 )
@@ -217,7 +217,7 @@ fun WhisperCallScreen(
                                 LocalParticipantSurface(
                                     camOn = camOn,
                                     isFrontCamera = isFrontCamera,
-                                    videoScaling = videoScaling,
+                                    videoScaling = localScaling,
                                     isOverlay = true,
                                     compact = true
                                 )
@@ -225,7 +225,7 @@ fun WhisperCallScreen(
                                 RemoteParticipantSurface(
                                     session = session,
                                     peerCamOn = peerCamOn,
-                                    videoScaling = videoScaling,
+                                    videoScaling = remoteScaling,
                                     isOverlay = true,
                                     compact = true
                                 )
@@ -366,28 +366,32 @@ fun WhisperCallScreen(
                         }
                     }
 
-                    // FIT / FILL toggle
+                    // Per-feed FIT / FILL toggles (Remote & Mine)
                     Box(
                         modifier = Modifier
-                            .height(34.dp)
+                            .height(32.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(Color.Black.copy(alpha = 0.55f))
                             .clickable {
-                                videoScaling = if (isFitMode) {
-                                    RendererCommon.ScalingType.SCALE_ASPECT_FILL
-                                } else {
-                                    RendererCommon.ScalingType.SCALE_ASPECT_FIT
-                                }
+                                remoteScaling = if (remoteIsFit) RendererCommon.ScalingType.SCALE_ASPECT_FILL else RendererCommon.ScalingType.SCALE_ASPECT_FIT
                             }
-                            .padding(horizontal = 8.dp),
+                            .padding(horizontal = 7.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            if (isFitMode) "FIT" else "FILL",
-                            color = Color.White,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Text(if (remoteIsFit) "R:FIT" else "R:FILL", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .height(32.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color.Black.copy(alpha = 0.55f))
+                            .clickable {
+                                localScaling = if (localIsFit) RendererCommon.ScalingType.SCALE_ASPECT_FILL else RendererCommon.ScalingType.SCALE_ASPECT_FIT
+                            }
+                            .padding(horizontal = 7.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(if (localIsFit) "M:FIT" else "M:FILL", color = TuxColors.AccentGold, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                     }
                 }
 
@@ -468,7 +472,6 @@ fun WhisperCallScreen(
                 IconButton(
                     onClick = {
                         WhisperCallManager.endCurrentCall("ENDED")
-                        onClose()
                     },
                     modifier = Modifier.size(58.dp).clip(CircleShape).background(Color(0xFFEF4444))
                 ) {

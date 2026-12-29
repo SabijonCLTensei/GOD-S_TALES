@@ -20,12 +20,12 @@ object TuxColors {
 
     // White-Alpha Border & Fill Ladder
     val FillSubtle = Color(0x14FFFFFF)       // 8% white
-    val BorderSubtle = Color(0x1FFFFFFF)     // 12% white hairline
+    val BorderSubtle = Color(0x1AFFFFFF)     // 10% white hairline (matches Web)
     val BorderControl = Color(0x33FFFFFF)    // 20% white active/outline border
     val ScrimLight = Color(0x33000000)       // 20% black
     val ScrimMid = Color(0x80000000)         // 50% black
     val ScrimDeep = Color(0xCC000000)        // 80% black
-    val SheetBackdrop = Color(0x52000000)    // ~32% dim amount for modals/sheets
+    val SheetBackdrop = Color(0x85000000)    // 52% dim amount for modals/sheets (matches Web rgba(0,0,0,0.52))
 
     // Text Hierarchy
     val TextPrimary = Color(0xFFFFFFFF)      // 100% white
@@ -38,7 +38,7 @@ object TuxColors {
     val AccentGold = Color(0xFFFACE15)       // Divine Power, Crowns, primary brand CTA
     val AccentGoldDim = Color(0x26FACE15)    // 15% gold tint container
     val AccentCrimson = Color(0xFFFE2C55)    // Likes, active heart, unread badge, follow '+' pip
-    val AccentCrimsonDim = Color(0x26FE2C55)
+    val AccentCrimsonDim = Color(0x29FE2C55) // 16% crimson tint (matches Web)
     val AccentCyan = Color(0xFF20D5EC)       // Links, concepts, hashtags, world pills
     val AccentCyanBright = Color(0xFF25F4EE)
     val AccentCyanDim = Color(0x2220D5EC)

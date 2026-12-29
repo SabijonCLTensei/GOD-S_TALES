@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { api, resolveMediaUrl } from "../api";
+import AdminSecurityPanels from "./AdminSecurityPanels";
 
 const CATEGORIES = [
   "1. Platform Overview",
@@ -564,18 +565,21 @@ export default function AdminView({ notify, onRefreshDashboard }) {
 
       {/* 12. SECURITY & PRIVACY */}
       {activeCategory === "12. Security & Privacy" && (
-        <div className="card">
-          <h3 style={{ marginTop: 0 }}>Recent Security & Admin Audit Logs</h3>
-          <div style={{ maxHeight: 420, overflowY: "auto" }}>
-            {(overview.audit_logs || []).length === 0 ? (
-              <p style={{ color: "var(--text-muted)" }}>No audit logs recorded yet.</p>
-            ) : overview.audit_logs.map((log) => (
-              <div key={log.log_id || log.audit_id} style={{ padding: "0.45rem 0", borderBottom: "1px solid var(--border-subtle)", fontSize: "0.8rem" }}>
-                <span className="badge badge-cyan">{log.action_type}</span> <strong>{log.actor_godname || "SYSTEM"}</strong> → {log.target_type} ({log.target_id})
-              </div>
-            ))}
+        <>
+          <AdminSecurityPanels notify={notify} />
+          <div className="card" style={{ marginTop: "1rem" }}>
+            <h3 style={{ marginTop: 0 }}>Recent Security & Admin Audit Logs</h3>
+            <div style={{ maxHeight: 420, overflowY: "auto" }}>
+              {(overview.audit_logs || []).length === 0 ? (
+                <p style={{ color: "var(--text-muted)" }}>No audit logs recorded yet.</p>
+              ) : overview.audit_logs.map((log) => (
+                <div key={log.log_id || log.audit_id} style={{ padding: "0.45rem 0", borderBottom: "1px solid var(--border-subtle)", fontSize: "0.8rem" }}>
+                  <span className="badge badge-cyan">{log.action_type}</span> <strong>{log.actor_godname || "SYSTEM"}</strong> → {log.target_type} ({log.target_id})
+                </div>
+              ))}
+            </div>
           </div>
-        </div>
+        </>
       )}
 
       {/* 13. SYSTEM CONFIGURATION */}

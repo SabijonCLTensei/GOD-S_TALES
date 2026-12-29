@@ -97,10 +97,12 @@ function getGodLastSeenAt(godId) {
 }
 
 function signGodToken(god, sessionId = null) {
+  const resolvedRole = god.role || (god.is_admin ? "GOD" : "USER");
   const payload = {
     god_id: god.god_id,
     godname: god.godname,
-    is_admin: Boolean(god.is_admin),
+    role: resolvedRole,
+    is_admin: Boolean(god.is_admin || resolvedRole === "GOD"),
     admin_aspect: god.admin_aspect || null
   };
   if (sessionId) payload.sid = sessionId;
@@ -188,8 +190,33 @@ async function optionalAuth(req, _res, next) {
 }
 
 function requireAdmin(req, res, next) {
-  if (!req.god || !req.god.is_admin) {
-    return res.status(403).json({ error: "Platform Administrator authority required." });
+  const role = String(req.god?.role || "").toUpperCase();
+  if (!req.god || (!req.god.is_admin && role !== "GOD")) {
+    return res.status(403).json({ error: "Platform Administrator (GOD) authority required." });
+  }
+  return next();
+}
+
+const requireGOD = requireAdmin;
+
+function requireModerator(req, res, next) {
+  const role = String(req.god?.role || "").toUpperCase();
+  if (!req.god || (!req.god.is_admin && role !== "GOD" && role !== "MODERATOR")) {
+    return res.status(403).json({ error: "Moderator or GOD authority required." });
+  }
+  return next();
+}
+
+async function checkBlockedIp(req, res, next) {
+  try {
+    const ip = String(req.ip || req.headers["cf-connecting-ip"] || req.headers["x-forwarded-for"] || "").split(",")[0].trim();
+    if (!ip) return next();
+    const hit = await pool.query("SELECT ip_address FROM blocked_ip WHERE ip_address = $1 LIMIT 1", [ip]);
+    if (hit.rows.length > 0) {
+      return res.status(403).json({ error: "Access denied from this IP address." });
+    }
+  } catch (_) {
+    // Do not break requests if table is not yet initialized in unit test bootstrap
   }
   return next();
 }
@@ -237,6 +264,9 @@ module.exports = {
   requireAuth,
   optionalAuth,
   requireAdmin,
+  requireGOD,
+  requireModerator,
+  checkBlockedIp,
   sanitizeAvatarDTO,
   touchGodPresence,
   isGodOnline,

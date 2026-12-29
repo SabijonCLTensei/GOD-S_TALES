@@ -33,15 +33,16 @@ router.get("/gods/:godId", optionalAuth, async (req, res) => {
 
     // Check relationship & block status with viewer
     let isNeighbor = false;
+    let neighborStatus = "NONE";
     let isFollowing = false;
     let isBlocked = false;
 
     if (viewerGodId && !isSelf) {
       const [nbRes, flRes, blkRes] = await Promise.all([
         pool.query(
-          `SELECT 1 FROM neighbor
+          `SELECT status, requester_god_id FROM neighbor
            WHERE ((requester_god_id = $1 AND addressee_god_id = $2) OR (requester_god_id = $2 AND addressee_god_id = $1))
-             AND status = 'ACCEPTED'`,
+           ORDER BY updated_at DESC LIMIT 1`,
           [viewerGodId, godId]
         ),
         pool.query(
@@ -54,7 +55,15 @@ router.get("/gods/:godId", optionalAuth, async (req, res) => {
           [viewerGodId, godId]
         )
       ]);
-      isNeighbor = nbRes.rows.length > 0;
+      if (nbRes.rows.length > 0) {
+        const nb = nbRes.rows[0];
+        if (nb.status === "ACCEPTED") {
+          isNeighbor = true;
+          neighborStatus = "ACCEPTED";
+        } else if (nb.status === "PENDING") {
+          neighborStatus = nb.requester_god_id === viewerGodId ? "PENDING_SENT" : "PENDING_RECEIVED";
+        }
+      }
       isFollowing = flRes.rows.length > 0;
       isBlocked = blkRes.rows.length > 0;
     }
@@ -241,7 +250,7 @@ router.get("/gods/:godId", optionalAuth, async (req, res) => {
         comment_visibility: god.comment_visibility || "PUBLIC",
         activity_visibility: god.activity_visibility || "PRIVATE"
       },
-      relationship: { is_self: isSelf, is_neighbor: isNeighbor, is_following: isFollowing, is_blocked: isBlocked }
+      relationship: { is_self: isSelf, is_neighbor: isNeighbor, neighbor_status: neighborStatus, is_following: isFollowing, is_blocked: isBlocked }
     });
   } catch (err) {
     return res.status(500).json({ error: "Failed to load God profile." });

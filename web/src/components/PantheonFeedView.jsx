@@ -12,6 +12,8 @@ import {
   getConceptGradient,
   getInitials
 } from "../utils/cosmicArt";
+import { fetchDailyWhisperQuote } from "../utils/quote";
+import { fetchGodVerse } from "../utils/bible";
 
 const REACTIONS = [
   { key: "LIKE", emoji: "❤️", label: "Like" },
@@ -64,6 +66,66 @@ export default function PantheonFeedView({
   const [immersiveFeed, setImmersiveFeed] = useState(false);
   const [expandedComments, setExpandedComments] = useState({});
   const [commentInputs, setCommentInputs] = useState({});
+  const [dailyQuote, setDailyQuote] = useState(null);
+  const [godVerses, setGodVerses] = useState({});
+  const [optimisticRx, setOptimisticRx] = useState({});
+  const [extraItems, setExtraItems] = useState([]);
+  const [extraPage, setExtraPage] = useState(1);
+  const [hasMoreFeed, setHasMoreFeed] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const loadMoreRef = useRef(null);
+
+  useEffect(() => {
+    let active = true;
+    fetchDailyWhisperQuote().then((q) => {
+      if (active && q?.content) setDailyQuote(q);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
+
+  const handleLoadMoreFeed = async () => {
+    if (loadingMore || !hasMoreFeed) return;
+    setLoadingMore(true);
+    try {
+      const nextPage = extraPage + 1;
+      const res = await api.getFeed("ALL", nextPage, 10);
+      const incoming = res.feed || [];
+      setExtraItems((prev) => {
+        const seen = new Set(prev.map((x) => `${x.feed_type}-${x.post_id || x.tale_id || x.media_id}`));
+        const fresh = incoming.filter((x) => !seen.has(`${x.feed_type}-${x.post_id || x.tale_id || x.media_id}`));
+        return [...prev, ...fresh];
+      });
+      setExtraPage(nextPage);
+      setHasMoreFeed(Boolean(res.hasMore));
+    } catch (err) {
+      notify(err.message || "Could not load more stories.");
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  useEffect(() => {
+    const el = loadMoreRef.current;
+    if (!el || !hasMoreFeed || typeof IntersectionObserver === "undefined") return undefined;
+    const obs = new IntersectionObserver((entries) => {
+      if (entries[0]?.isIntersecting) handleLoadMoreFeed();
+    }, { rootMargin: "240px" });
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [hasMoreFeed, extraPage, loadingMore]);
+
+  const handleToggleGodVerse = async (itemKey) => {
+    if (godVerses[itemKey]) {
+      setGodVerses((prev) => {
+        const next = { ...prev };
+        delete next[itemKey];
+        return next;
+      });
+      return;
+    }
+    const verse = await fetchGodVerse("john 3:16");
+    setGodVerses((prev) => ({ ...prev, [itemKey]: verse }));
+  };
 
   // Quick Composer (progressive disclosure modal/sheet)
   const [showComposer, setShowComposer] = useState(false);
@@ -356,6 +418,14 @@ export default function PantheonFeedView({
   };
 
   const handleLikeOrReact = async (item, reactionType = "LIKE") => {
+    const prevRx = item.my_reaction || null;
+    const prevCount = Number(item.likes_count || 0);
+    const toggledOff = prevRx === reactionType;
+    const optNext = {
+      my_reaction: toggledOff ? null : reactionType,
+      likes_count: Math.max(0, prevCount + (toggledOff ? -1 : prevRx ? 0 : 1))
+    };
+    setOptimisticRx((prev) => ({ ...prev, [item.key]: optNext }));
     try {
       const res = item.feed_type === "HEAVENLY_POST"
         ? await api.reactHeavenlyPost(item.post_id, reactionType)
@@ -368,8 +438,18 @@ export default function PantheonFeedView({
         notify(res.already_liked ? `Reaction updated (${reactionType}).` : `Appreciated! (+${res.dp_rewarded ?? 0.1} DP to creator)`);
       }
       await Promise.all([onRefreshFeed(), onRefreshDashboard()]);
+      setOptimisticRx((prev) => {
+        const next = { ...prev };
+        delete next[item.key];
+        return next;
+      });
     } catch (err) {
-      notify(err.message);
+      setOptimisticRx((prev) => {
+        const next = { ...prev };
+        delete next[item.key];
+        return next;
+      });
+      notify("Failed, try again");
     }
   };
 
@@ -491,6 +571,22 @@ export default function PantheonFeedView({
             <div className="feed-skeleton-line" />
             <div className="feed-skeleton-line medium" />
             <div className="feed-skeleton-media" />
+          </div>
+          <div className="feed-skeleton-card">
+            <div className="feed-skeleton-line short" />
+            <div className="feed-skeleton-line" />
+            <div className="feed-skeleton-line medium" />
+            <div className="feed-skeleton-media" />
+          </div>
+        </div>
+      )}
+      {dailyQuote && (
+        <div className="card" style={{ padding: "0.7rem 1rem", marginBottom: "0.75rem", borderLeft: "3px solid var(--gold)" }}>
+          <div style={{ fontSize: "0.72rem", color: "var(--gold)", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.04em" }}>
+            Today&apos;s Whisper
+          </div>
+          <div style={{ fontSize: "0.88rem", color: "var(--text-main)", marginTop: "0.2rem" }}>
+            &ldquo;{dailyQuote.content}&rdquo; <span style={{ color: "var(--text-muted)" }}>— {dailyQuote.author}</span>
           </div>
         </div>
       )}
@@ -788,7 +884,12 @@ export default function PantheonFeedView({
                         <img
                           src={mediaSrc}
                           alt={item.title || "Post artwork"}
+                          loading="lazy"
+                          decoding="async"
+                          width={800}
+                          height={450}
                           className="immersive-feed-media-image"
+                          style={{ background: "rgba(255,255,255,0.06)" }}
                         />
                       )}
                       {hasMedia && <div className="immersive-feed-scrim" />}
@@ -859,11 +960,14 @@ export default function PantheonFeedView({
                     {item.feed_type === "HEAVENLY_POST" ? (
                       <div className="immersive-feed-reactions" style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap" }}>
                         {REACTIONS.map((rx) => {
-                          const count = item.reaction_counts?.[rx.key] ?? (rx.key === "LIKE" ? item.likes_count || 0 : 0);
+                          const opt = optimisticRx[item.key];
+                          const activeRx = opt ? opt.my_reaction : item.my_reaction;
+                          const baseCount = item.reaction_counts?.[rx.key] ?? (rx.key === "LIKE" ? item.likes_count || 0 : 0);
+                          const count = opt && rx.key === "LIKE" ? opt.likes_count : baseCount;
                           return (
                             <button
                               key={rx.key}
-                              className={`reaction-pill ${item.my_reaction === rx.key ? "active" : ""}`}
+                              className={`reaction-pill ${activeRx === rx.key ? "active" : ""}`}
                               onClick={() => handleLikeOrReact(item, rx.key)}
                               title={rx.label}
                             >
@@ -874,7 +978,13 @@ export default function PantheonFeedView({
                       </div>
                     ) : (
                       <button className="btn" title="Like" aria-label="Like post" onClick={() => handleLikeOrReact(item, "LIKE")}>
-                        <Heart size={14} color="var(--rose)" /> <span className="immersive-feed-count">{item.likes_count || 0}</span>
+                        <Heart size={14} color="var(--rose)" fill={optimisticRx[item.key]?.my_reaction ? "var(--rose)" : "none"} />{" "}
+                        <span className="immersive-feed-count">{optimisticRx[item.key]?.likes_count ?? (item.likes_count || 0)}</span>
+                      </button>
+                    )}
+                    {String(item.primary_concept_name || "").toUpperCase() === "GOD" && (
+                      <button className="btn" title="Read WEB Scripture" onClick={() => handleToggleGodVerse(item.key)}>
+                        <BookOpen size={14} color="var(--gold)" /> {godVerses[item.key] ? "Hide WEB Verse" : "WEB Verse"}
                       </button>
                     )}
 
@@ -903,6 +1013,15 @@ export default function PantheonFeedView({
                       </button>
                     )}
                   </div>
+
+                  {godVerses[item.key] && (
+                    <div style={{ marginTop: "0.65rem", padding: "0.65rem 0.85rem", borderRadius: 10, background: "rgba(250, 206, 21, 0.08)", borderLeft: "3px solid var(--gold)", fontSize: "0.85rem" }}>
+                      <div style={{ fontSize: "0.72rem", color: "var(--gold)", fontWeight: 700, marginBottom: "0.2rem" }}>
+                        {godVerses[item.key].reference} ({godVerses[item.key].translation || "WEB"})
+                      </div>
+                      <div style={{ color: "var(--text-main)", fontStyle: "italic" }}>{godVerses[item.key].text}</div>
+                    </div>
+                  )}
 
                   {/* Inline Comments */}
                   {expandedComments[item.key] && (
@@ -933,6 +1052,15 @@ export default function PantheonFeedView({
                 </article>
               );
               })}
+              <div ref={loadMoreRef} style={{ textAlign: "center", padding: "0.75rem 0" }}>
+                {hasMoreFeed ? (
+                  <button type="button" className="btn btn-pill" onClick={handleLoadMoreFeed} disabled={loadingMore}>
+                    {loadingMore ? "Loading more…" : "Load More Stories"}
+                  </button>
+                ) : (
+                  <span style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>You&apos;ve reached the end of the timeline.</span>
+                )}
+              </div>
             </div>
           )}
         </div>

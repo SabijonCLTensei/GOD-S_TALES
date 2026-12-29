@@ -76,8 +76,40 @@ async function ensureSchemaUpgrades(executor) {
       ('MODE_CONFIG', '{"CLASSIC":true,"GRAM":true,"PANTHEON":true,"default_mode":"CLASSIC"}'::jsonb, 'Enabled platform modes and default mode'),
       ('AUTOPLAY_CONFIG', '{"gram_reels_autoplay":true,"pantheon_feed_autoplay":false,"visibility_threshold":0.6,"default_muted":true}'::jsonb, 'Viewport autoplay thresholds per mode'),
       ('WHISPER_CONFIG', '{"max_attachment_mb":25,"allow_voice_calls":true,"allow_video_calls":true,"ring_timeout_sec":30}'::jsonb, 'Whisper messaging, attachment, and calling settings'),
-      ('LIVE_CONFIG', '{"heartbeat_ttl_sec":45,"max_concurrent_per_god":1,"default_fit":"contain"}'::jsonb, 'Live streaming configuration and defaults')
-     ON CONFLICT (setting_key) DO NOTHING`
+      ('LIVE_CONFIG', '{"heartbeat_ttl_sec":45,"max_concurrent_per_god":1,"default_fit":"contain"}'::jsonb, 'Live streaming configuration and defaults'),
+      ('MAINTENANCE_MODE', '{"enabled":false,"message":"GOD''S TALES is down for maintenance, back soon."}'::jsonb, 'Site-wide maintenance/brownout banner toggle'),
+      ('CHECKIN_REWARDS', '{"day_1":10,"day_2":15,"day_3":20,"day_4":25,"day_5":35,"day_6":50,"day_7":100}'::jsonb, 'Daily streak DP rewards')
+     ON CONFLICT (setting_key) DO NOTHING`,
+    // Performance hot-path indexes
+    "CREATE INDEX IF NOT EXISTS idx_heavenly_post_comment_post ON heavenly_post_comment(post_id)",
+    "CREATE INDEX IF NOT EXISTS idx_heavenly_post_reaction_post_god ON heavenly_post_reaction(post_id, god_id)",
+    "CREATE INDEX IF NOT EXISTS idx_tale_comment_tale ON tale_comment(tale_id)",
+    "CREATE INDEX IF NOT EXISTS idx_media_comment_media ON media_comment(media_id)",
+    "CREATE INDEX IF NOT EXISTS idx_media_world_created ON media(world_id, created_at DESC)",
+    // Track 2: GOD / Moderator governance & security schema extensions
+    "ALTER TABLE god ADD COLUMN IF NOT EXISTS role VARCHAR(16) NOT NULL DEFAULT 'USER'",
+    "UPDATE god SET role = 'GOD' WHERE is_admin = TRUE AND role = 'USER'",
+    "ALTER TABLE god ADD COLUMN IF NOT EXISTS totp_secret TEXT NULL",
+    "ALTER TABLE god ADD COLUMN IF NOT EXISTS totp_enabled BOOLEAN NOT NULL DEFAULT FALSE",
+    "ALTER TABLE god ADD COLUMN IF NOT EXISTS banned_until TIMESTAMPTZ NULL",
+    "ALTER TABLE god ADD COLUMN IF NOT EXISTS ban_reason TEXT NULL",
+    "ALTER TABLE god ADD COLUMN IF NOT EXISTS failed_login_count INT NOT NULL DEFAULT 0",
+    "ALTER TABLE god ADD COLUMN IF NOT EXISTS locked_until TIMESTAMPTZ NULL",
+    "ALTER TABLE god ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMPTZ NULL",
+    "ALTER TABLE god ADD COLUMN IF NOT EXISTS last_login_ip VARCHAR(64) NULL",
+    "ALTER TABLE heavenly_post ADD COLUMN IF NOT EXISTS is_pinned BOOLEAN NOT NULL DEFAULT FALSE",
+    "ALTER TABLE heavenly_post ADD COLUMN IF NOT EXISTS is_hidden BOOLEAN NOT NULL DEFAULT FALSE",
+    "ALTER TABLE heavenly_post ADD COLUMN IF NOT EXISTS hidden_reason TEXT NULL",
+    "CREATE TABLE IF NOT EXISTS user_warning (warning_id UUID PRIMARY KEY DEFAULT gen_random_uuid(), god_id UUID NOT NULL, issued_by_god_id UUID NULL, reason TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())",
+    "CREATE INDEX IF NOT EXISTS idx_user_warning_god ON user_warning(god_id, created_at DESC)",
+    "CREATE TABLE IF NOT EXISTS banned_word (word VARCHAR(80) PRIMARY KEY, added_by_god_id UUID NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())",
+    "CREATE TABLE IF NOT EXISTS dp_coupon (code VARCHAR(40) PRIMARY KEY, dp_amount NUMERIC(12, 2) NOT NULL, max_uses INT NOT NULL DEFAULT 100, uses INT NOT NULL DEFAULT 0, expires_at TIMESTAMPTZ NULL, created_by_god_id UUID NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())",
+    "CREATE TABLE IF NOT EXISTS dp_coupon_redemption (code VARCHAR(40) NOT NULL, god_id UUID NOT NULL, redeemed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY (code, god_id))",
+    "CREATE TABLE IF NOT EXISTS platform_announcement (announcement_id UUID PRIMARY KEY DEFAULT gen_random_uuid(), title VARCHAR(160) NOT NULL, message TEXT NOT NULL, is_active BOOLEAN NOT NULL DEFAULT TRUE, created_by_god_id UUID NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())",
+    "CREATE TABLE IF NOT EXISTS failed_login_log (log_id UUID PRIMARY KEY DEFAULT gen_random_uuid(), identifier VARCHAR(255) NOT NULL DEFAULT '', ip_address VARCHAR(64) NOT NULL DEFAULT '', reason VARCHAR(120) NOT NULL DEFAULT '', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())",
+    "CREATE INDEX IF NOT EXISTS idx_failed_login_created ON failed_login_log(created_at DESC)",
+    "CREATE TABLE IF NOT EXISTS blocked_ip (ip_address VARCHAR(64) PRIMARY KEY, reason TEXT NOT NULL DEFAULT '', blocked_by_god_id UUID NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())",
+    "CREATE TABLE IF NOT EXISTS prompt_injection_log (log_id UUID PRIMARY KEY DEFAULT gen_random_uuid(), god_id UUID NULL, ip_address VARCHAR(64) NOT NULL DEFAULT '', payload_excerpt TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())"
   ];
   for (const sql of statements) {
     await executor.query(sql);

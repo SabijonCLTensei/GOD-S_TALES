@@ -3,11 +3,12 @@ const path = require("path");
 const crypto = require("crypto");
 const cors = require("cors");
 const helmet = require("helmet");
+const compression = require("compression");
 const { WebSocketServer } = require("ws");
 require("dotenv").config();
 
 const { pool } = require("./config/db");
-const { requireAuth, verifyTokenAndSession, parseCookies, SESSION_COOKIE_NAME, touchGodPresence } = require("./middleware/auth");
+const { requireAuth, verifyTokenAndSession, parseCookies, SESSION_COOKIE_NAME, touchGodPresence, checkBlockedIp } = require("./middleware/auth");
 const authRoutes = require("./routes/auth");
 const domainRoutes = require("./routes/domain");
 const conceptRoutes = require("./routes/concepts");
@@ -35,6 +36,15 @@ function createApp() {
   if (process.env.TRUST_PROXY) {
     app.set("trust proxy", process.env.TRUST_PROXY);
   }
+  app.set("etag", "weak");
+
+  app.use(compression({
+    threshold: 1024,
+    filter: (req, res) => {
+      if (req.headers["x-no-compression"]) return false;
+      return compression.filter(req, res);
+    }
+  }));
 
   app.use(helmet({
     crossOriginResourcePolicy: { policy: "cross-origin" },
@@ -87,7 +97,13 @@ function createApp() {
     if (scan(req.body) || scan(req.query) || scan(req.params)) {
       return res.status(400).json({ error: "Unsafe object keys are not allowed." });
     }
-    res.setHeader("Cache-Control", "no-store");
+    const cleanPath = String(req.originalUrl || req.path || "").split("?")[0];
+    const isCacheableMedia = cleanPath.startsWith("/api/uploads/") || cleanPath.startsWith("/assets/");
+    if (isCacheableMedia) {
+      res.setHeader("Cache-Control", "public, max-age=86400");
+    } else {
+      res.setHeader("Cache-Control", "no-store");
+    }
     res.setHeader("X-Content-Type-Options", "nosniff");
     next();
   });
@@ -144,6 +160,7 @@ function createApp() {
     return res.json({ streamId: req.params.streamId, clients });
   });
 
+  app.use(checkBlockedIp);
   app.use("/api/auth", authRoutes);
   app.use("/api/domain", domainRoutes);
   app.use("/api/concepts", conceptRoutes);
@@ -782,11 +799,21 @@ function startServer(port = process.env.PORT || 4000) {
   const sweepTimer = setInterval(runSweep, 30_000);
   if (typeof sweepTimer.unref === "function") sweepTimer.unref();
 
+  const { startExMachina, stopExMachina } = require("./utils/exMachinaRunner");
+  const exMachinaTimer = setTimeout(() => {
+    const boundAddress = server.address();
+    const activePort = (boundAddress && typeof boundAddress === "object" && boundAddress.port) ? boundAddress.port : port;
+    startExMachina({ port: activePort }).catch(() => {});
+  }, 1200);
+  if (typeof exMachinaTimer.unref === "function") exMachinaTimer.unref();
+
   let shuttingDown = false;
   const shutdown = async (signal) => {
     if (shuttingDown) return;
     shuttingDown = true;
     clearInterval(sweepTimer);
+    clearTimeout(exMachinaTimer);
+    stopExMachina();
     console.log(`[SERVER] Received ${signal}, shutting down cleanly...`);
     try {
       await pool.query(
