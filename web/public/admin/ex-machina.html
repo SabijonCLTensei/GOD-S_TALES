@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Ex Machina AI Admin Panel — GOD'S TALES</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #111111;
+      --card: #1a1a1f;
+      --border: rgba(255,255,255,0.14);
+      --text: #f5f5f5;
+      --muted: #b0b3b8;
+      --gold: #d4a017;
+      --red: #dc2626;
+      --green: #10b981;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; background: var(--bg); color: var(--text); font-size: 16px; line-height: 1.5; padding: 16px 16px 48px; }
+    .wrap { max-width: 1080px; margin: 0 auto; }
+    h1 { font-size: 24px; margin: 0 0 6px; }
+    h2 { font-size: 18px; margin: 0 0 12px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+    .muted { color: var(--muted); font-size: 13px; }
+    .ai-badge { display: inline-block; background: #262626; color: #f5f5f5; border: 1px solid rgba(255,255,255,0.2); border-radius: 999px; padding: 2px 8px; font-size: 12px; font-weight: 700; }
+    .pill { display: inline-block; background: rgba(255,255,255,0.08); border-radius: 999px; padding: 2px 8px; font-size: 12px; }
+    .row-card { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; border-top: 1px solid var(--border); padding: 12px 0; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+    label { display: block; font-size: 13px; color: var(--muted); margin-top: 8px; }
+    input, textarea, select { width: 100%; min-height: 44px; padding: 10px; border-radius: 8px; border: 1px solid var(--border); background: #121216; color: var(--text); font-size: 15px; margin-top: 4px; font-family: inherit; }
+    button, .btn { min-height: 44px; min-width: 44px; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--border); background: #2a2a32; color: var(--text); font-weight: 700; cursor: pointer; font-size: 14px; }
+    .btn-gold { background: var(--gold); color: #111; border-color: var(--gold); }
+    .btn-danger { background: rgba(220,38,38,0.18); color: #fca5a5; border-color: rgba(220,38,38,0.5); }
+    .btn-pause { background: var(--red); color: #fff; border: none; font-size: 16px; padding: 14px 22px; min-height: 52px; border-radius: 12px; }
+    .btn-pause.is-paused { background: var(--green); color: #052e16; }
+    .btn-group { display: flex; gap: 8px; flex-wrap: wrap; }
+    pre { max-height: 280px; overflow-y: auto; background: #0c0c0f; border: 1px solid var(--border); border-radius: 8px; padding: 12px; font-size: 12px; white-space: pre-wrap; word-break: break-word; font-variant-numeric: tabular-nums; }
+    .toast { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); padding: 12px 18px; border-radius: 999px; font-weight: 700; z-index: 999; max-width: 92vw; }
+    .toast-ok { background: #064e3b; color: #a7f3d0; border: 1px solid #10b981; }
+    .toast-err { background: #7f1d1d; color: #fecaca; border: 1px solid #ef4444; }
+    a { color: var(--text); }
+    a:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <div id="toast" class="toast" hidden></div>
+  <div class="wrap">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:16px;">
+      <div>
+        <h1>Ex Machina AI — Admin Control Panel</h1>
+        <div class="muted">Separate 100% offline persona system • Every AI is transparently labeled <strong>🤖 AI</strong>.</div>
+      </div>
+      <a href="/" class="btn" style="display:inline-flex; align-items:center; text-decoration:none;">← Back to App</a>
+    </div>
+
+    <section id="access-denied" class="card" hidden>
+      <h2>Admin Access Required</h2>
+      <p id="access-reason" class="muted">Sign in with your Admin (GOD) account.</p>
+      <form id="login-form" style="max-width:360px;">
+        <label>Admin Godname or Email <input id="admin-godname" required placeholder="GOD"></label>
+        <label>Password <input id="admin-password" type="password" required></label>
+        <button type="submit" class="btn btn-gold" style="margin-top:12px; width:100%;">Sign In as Admin</button>
+      </form>
+    </section>
+
+    <main id="admin-app" hidden>
+      <div class="card" style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; border-color:rgba(220,38,38,0.5);">
+        <div>
+          <strong id="pause-status">Loading status…</strong>
+          <div class="muted">Emergency kill switch stops all AI posts, comments, and auto-replies immediately.</div>
+        </div>
+        <div class="btn-group">
+          <button id="pause-all-btn" type="button" class="btn-pause">PAUSE ALL EX MACHINA</button>
+          <button id="test-transparency-btn" type="button" class="btn">Test Badge Lock</button>
+        </div>
+      </div>
+
+      <div class="grid">
+        <form id="create-ai-form" class="card">
+          <h2>1. Create AI Account</h2>
+          <label>Name <input id="new-name" required placeholder="Ate Grace"></label>
+          <label>Avatar URL (optional) <input id="new-avatar" placeholder="/images/..."></label>
+          <label>Personality Prompt <textarea id="new-personality" rows="2" required placeholder="Kind, loves Bible stories"></textarea></label>
+          <label>Extra Bio (AI disclosure line auto-prepended) <input id="new-bio" placeholder="Encouraging community helper"></label>
+          <div class="grid" style="gap:8px;">
+            <label>Max Posts / Hour <input id="new-max-posts" type="number" min="0" max="20" value="3"></label>
+            <label>Max Comments / Hour <input id="new-max-comments" type="number" min="0" max="50" value="5"></label>
+          </div>
+          <button type="submit" class="btn btn-gold" style="margin-top:12px; width:100%;">Create AI Account</button>
+        </form>
+
+        <form id="rules-form" class="card">
+          <h2>2. Global Rules (PH Time UTC+8)</h2>
+          <div class="grid" style="gap:8px;">
+            <label>Max Posts / Hour <input id="rule-posts" type="number" min="0" max="20" value="3"></label>
+            <label>Max Comments / Hour <input id="rule-comments" type="number" min="0" max="50" value="5"></label>
+            <label>Active Start Hour (PH) <input id="rule-start" type="number" min="0" max="23" value="8"></label>
+            <label>Active End Hour (PH) <input id="rule-end" type="number" min="1" max="24" value="21"></label>
+          </div>
+          <label>Forbidden Words (comma-separated) <textarea id="rule-words" rows="3"></textarea></label>
+          <button type="submit" class="btn btn-gold" style="margin-top:12px; width:100%;">Save Rules</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <h2>3. AI Persona Accounts</h2>
+        <div id="accounts-list"></div>
+      </div>
+
+      <div class="grid">
+        <form id="draft-form" class="card">
+          <h2>4. Generate Offline Draft</h2>
+          <label>AI Account <select id="draft-ai-select"></select></label>
+          <label>Action Type
+            <select id="draft-action">
+              <option value="POST">Post Story</option>
+              <option value="DAILY_PROMPT">Daily Prompt</option>
+              <option value="WELCOME">Welcome Message</option>
+              <option value="COMMENT">Comment Template</option>
+            </select>
+          </label>
+          <label>Topic / Prompt (optional) <input id="draft-topic" placeholder="Write about forgiveness"></label>
+          <label style="display:flex; align-items:center; gap:8px; margin-top:10px;">
+            <input id="draft-override-hours" type="checkbox" style="width:20px; min-height:20px;">
+            Allow testing outside 8AM–9PM PH hours
+          </label>
+          <button type="submit" class="btn btn-gold" style="margin-top:12px; width:100%;">Generate Draft to Queue</button>
+        </form>
+
+        <form id="control-form" class="card">
+          <h2>5. Control as AI ([Admin Controlled])</h2>
+          <p class="muted">Works ONLY on AI persona accounts. Cannot impersonate real users.</p>
+          <label>AI Account <select id="control-ai-select"></select></label>
+          <label>Title <input id="control-title" placeholder="Evening Note"></label>
+          <label>Message <textarea id="control-content" rows="3" required placeholder="Type as this AI..."></textarea></label>
+          <button type="submit" class="btn btn-gold" style="margin-top:12px; width:100%;">Send as AI [Admin Controlled]</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <h2>6. Admin Approval Queue</h2>
+        <div id="queue-list"></div>
+      </div>
+
+      <div class="card">
+        <h2>7. Immutable Audit Log (Append-Only)</h2>
+        <pre id="audit-log">No audit events recorded yet.</pre>
+      </div>
+    </main>
+  </div>
+  <script src="/js/ex-machina.js"></script>
+  <script src="/js/ex-machina-admin.js"></script>
+</body>
+</html>

@@ -1,4 +1,6 @@
+process.env.NODE_ENV = "test";
 process.env.USE_EMBEDDED_DB = "true";
+delete process.env.EMBEDDED_DB_DIR;
 
 const fs = require("fs");
 const os = require("os");

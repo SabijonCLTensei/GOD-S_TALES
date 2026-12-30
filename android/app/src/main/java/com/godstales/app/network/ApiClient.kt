@@ -25,6 +25,12 @@ interface GodsTalesApi {
     @GET("concepts")
     suspend fun getConcepts(): ConceptsResponse
 
+    @POST("concepts/combine")
+    suspend fun combineConcepts(@Body body: Map<String, @JvmSuppressWildcards Any>): Map<String, @JvmSuppressWildcards Any>
+
+    @POST("concepts/propose")
+    suspend fun proposeConcept(@Body body: Map<String, String>): Map<String, @JvmSuppressWildcards Any>
+
     @POST("auth/login")
     suspend fun login(@Body body: Map<String, String>): AuthResponse
 
@@ -160,6 +166,12 @@ interface GodsTalesApi {
     @GET("dp/ledger")
     suspend fun getLedger(): LedgerResponse
 
+    @GET("dp/packages")
+    suspend fun getDpPackages(): DpPackagesResponse
+
+    @GET("dp/orders")
+    suspend fun getDpOrders(): DpOrdersResponse
+
     @POST("dp/gift")
     suspend fun sendGift10x(@Body body: Map<String, @JvmSuppressWildcards Any>): Map<String, @JvmSuppressWildcards Any>
 
@@ -291,6 +303,13 @@ interface GodsTalesApi {
     suspend fun reviewEntry(
         @Path("worldId") worldId: String,
         @Path("requestId") requestId: String,
+        @Body body: Map<String, String>
+    ): Map<String, @JvmSuppressWildcards Any>
+
+    @POST("worlds/{worldId}/invitations/{invitationId}/respond")
+    suspend fun respondWorldInvitation(
+        @Path("worldId") worldId: String,
+        @Path("invitationId") invitationId: String,
         @Body body: Map<String, String>
     ): Map<String, @JvmSuppressWildcards Any>
 
@@ -451,6 +470,12 @@ interface GodsTalesApi {
 
     @PATCH("admin/gods/{godId}/status")
     suspend fun setGodStatus(@Path("godId") godId: String, @Body body: Map<String, String>): Map<String, @JvmSuppressWildcards Any>
+
+    @PATCH("admin/policies/{key}")
+    suspend fun updateAdminPolicy(@Path("key") key: String, @Body body: Map<String, @JvmSuppressWildcards Any>): Map<String, @JvmSuppressWildcards Any>
+
+    @POST("admin/dp/orders/{orderId}/refund")
+    suspend fun refundAdminDpOrder(@Path("orderId") orderId: String, @Body body: Map<String, String>): Map<String, @JvmSuppressWildcards Any>
 }
 
 data class ServerHealthResult(

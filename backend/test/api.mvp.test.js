@@ -1,4 +1,6 @@
+process.env.NODE_ENV = "test";
 process.env.USE_EMBEDDED_DB = "true";
+delete process.env.EMBEDDED_DB_DIR;
 
 const { describe, it, before, after } = require("node:test");
 const assert = require("node:assert/strict");

@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="180dp"
+    android:height="180dp"
+    android:viewportWidth="180"
+    android:viewportHeight="180">
+    <!-- Pure white backdrop -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M0,0h180v180h-180z" />
+    <!-- Outer gold ring -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#D4A017"
+        android:strokeWidth="6"
+        android:pathData="M90,22 A68,68 0 1,1 89.9,22 Z" />
+    <!-- Inner subtle gold ring -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#E8C662"
+        android:strokeWidth="2"
+        android:pathData="M90,32 A58,58 0 1,1 89.9,32 Z" />
+    <!-- Top star -->
+    <path
+        android:fillColor="#D4A017"
+        android:pathData="M90,42 L93,50 L101,53 L93,56 L90,64 L87,56 L79,53 L87,50 Z" />
+    <!-- Stylized Gold 'G' -->
+    <path
+        android:fillColor="#D4A017"
+        android:pathData="M74,76 C58,76 46,87 46,102 C46,117 58,128 74,128 C86,128 94,122 96,111 L96,99 L72,99 L72,108 L85,108 C83,115 79,118 73,118 C64,118 57,111 57,102 C57,93 64,86 74,86 C81,86 86,89 89,94 L97,87 C92,80 84,76 74,76 Z" />
+    <!-- Stylized Gold 'T' -->
+    <path
+        android:fillColor="#D4A017"
+        android:pathData="M100,76 L134,76 L134,86 L122,86 L122,127 L111,127 L111,86 L100,86 Z" />
+    <!-- Bottom star -->
+    <path
+        android:fillColor="#D4A017"
+        android:pathData="M90,136 L92,141 L97,143 L92,145 L90,150 L88,145 L83,143 L88,141 Z" />
+</vector>

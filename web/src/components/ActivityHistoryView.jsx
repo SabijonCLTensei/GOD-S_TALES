@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { History, Radio, Search, ExternalLink, Sparkles, Gamepad2, Heart, MessageSquare, Gift, Users, Coins } from "lucide-react";
 import { api } from "../api";
 import { formatRelativeTime } from "../utils/cosmicArt";
+import { formatDPText, formatNumber, formatViews } from "../utils/format";
 
 const CATEGORIES = [
   { key: "ALL", label: "All Activity" },
@@ -196,7 +197,7 @@ export default function ActivityHistoryView({
               </div>
               <div className="card" style={{ marginBottom: 0, background: "var(--bg-elevated)" }}>
                 <div style={{ fontSize: "0.72rem", color: "var(--text-muted)" }}>VIEWER DP SPENT</div>
-                <div style={{ fontSize: "1.25rem", fontWeight: 800, color: "var(--cyan)" }}>{Number(hostSummary.total_dp_spent || 0).toFixed(1)} DP</div>
+                <div className="tabular-nums" style={{ fontSize: "1.25rem", fontWeight: 800, color: "var(--cyan)" }}>{formatDPText(hostSummary.total_dp_spent || 0)}</div>
               </div>
             </div>
           )}
@@ -235,8 +236,8 @@ export default function ActivityHistoryView({
                     <strong>{p.title || p.post_type}</strong>
                     <div style={{ display: "flex", gap: "0.35rem", alignItems: "center" }}>
                       <span className="badge">{p.post_type}</span>
-                      <button className="btn" onClick={() => onOpenPost?.(p.post_id, null)}>Open</button>
-                      <button className="btn" onClick={() => handleDeleteContent("post", p.post_id)}>Delete</button>
+                      <button className="btn tap-target" onClick={() => onOpenPost?.(p.post_id, null)}>Read Story</button>
+                      <button className="btn tap-target" onClick={() => handleDeleteContent("post", p.post_id)}>Delete Post</button>
                     </div>
                   </div>
                   {p.body && <div style={{ fontSize: "0.82rem", color: "var(--text-muted)" }}>{p.body.slice(0, 120)}</div>}
@@ -251,15 +252,15 @@ export default function ActivityHistoryView({
               <div key={g.game_id} style={{ padding: "0.5rem 0", borderBottom: "1px solid var(--border-subtle)", display: "flex", justifyContent: "space-between", gap: "0.4rem", alignItems: "center" }}>
                 <span><strong>{g.title}</strong> ({g.status})</span>
                 <div style={{ display: "flex", gap: "0.35rem" }}>
-                  <button className="btn" onClick={() => onOpenGames?.(g.game_id)}>Open</button>
-                  <button className="btn" onClick={() => handleDeleteContent("game", g.game_id)}>Delete</button>
+                  <button className="btn tap-target" onClick={() => onOpenGames?.(g.game_id)}>Play Game</button>
+                  <button className="btn tap-target" onClick={() => handleDeleteContent("game", g.game_id)}>Delete Game</button>
                 </div>
               </div>
             ))}
             {myContent.stories.map((s) => (
               <div key={s.story_id} style={{ padding: "0.5rem 0", borderBottom: "1px solid var(--border-subtle)", display: "flex", justifyContent: "space-between", gap: "0.4rem", alignItems: "center" }}>
-                <span><strong>{s.caption || s.media_type}</strong> — {s.view_count} views • {formatRelativeTime(s.created_at)}</span>
-                <button className="btn" onClick={() => handleDeleteContent("story", s.story_id)}>Delete</button>
+                <span><strong>{s.caption || s.media_type}</strong> — <span className="tabular-nums">{formatViews(s.view_count)}</span> • {formatRelativeTime(s.created_at)}</span>
+                <button className="btn tap-target" onClick={() => handleDeleteContent("story", s.story_id)}>Delete Story</button>
               </div>
             ))}
             {myContent.games.length === 0 && myContent.stories.length === 0 && (

@@ -178,11 +178,11 @@ export default function FacebookModeView({
             {/* Stories strip */}
             {section === "HOME" && stories.length > 0 && (
               <div className="story-strip card" style={{ padding: "0.75rem" }}>
-                {stories.map((tray) => (
+                {stories.map((tray, idx) => (
                   <button key={tray.god_id} type="button" className="story-item" onClick={() => onOpenGod(tray.god_id)}>
                     <div className="story-ring" style={{ background: tray.has_unseen ? "linear-gradient(135deg, #38bdf8, #a855f7, #f5c451)" : "var(--border-subtle)" }}>
                       <div className="story-ring-inner" style={{ background: getConceptGradient("Time").background }}>
-                        {tray.avatar_url ? <img src={resolveMediaUrl(tray.avatar_url)} alt="" className="avatar-img" /> : getInitials(tray.godname)}
+                        {tray.avatar_url ? <img src={resolveMediaUrl(tray.avatar_url)} alt="" width={52} height={52} loading={idx < 6 ? "eager" : "lazy"} decoding="async" className="avatar-img" /> : getInitials(tray.godname)}
                       </div>
                     </div>
                     <span style={{ fontSize: "0.72rem", color: "var(--text-high)" }}>{tray.godname}</span>
@@ -196,7 +196,7 @@ export default function FacebookModeView({
               <form className="card" onSubmit={handleCreatePost}>
                 <div style={{ display: "flex", gap: "0.6rem", alignItems: "center", marginBottom: "0.6rem" }}>
                   <div className="avatar-orb" style={{ width: 38, height: 38, background: getConceptGradient("Time").background }}>
-                    {activeGod?.avatar_url ? <img src={resolveMediaUrl(activeGod.avatar_url)} alt="" className="avatar-img" /> : getInitials(activeGod?.godname)}
+                    {activeGod?.avatar_url ? <img src={resolveMediaUrl(activeGod.avatar_url)} alt="" width={38} height={38} loading="lazy" decoding="async" className="avatar-img" /> : getInitials(activeGod?.godname)}
                   </div>
                   <input
                     className="input"
@@ -258,7 +258,7 @@ export default function FacebookModeView({
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.55rem" }}>
                       <div style={{ display: "flex", gap: "0.6rem", alignItems: "center", cursor: "pointer" }} onClick={() => onOpenGod(p.author_god_id)}>
                         <div className="avatar-orb" style={{ width: 38, height: 38, background: getConceptGradient(p.primary_concept_name).background }}>
-                          {p.author_avatar_url ? <img src={resolveMediaUrl(p.author_avatar_url)} alt="" className="avatar-img" /> : getInitials(p.author_godname)}
+                          {p.author_avatar_url ? <img src={resolveMediaUrl(p.author_avatar_url)} alt="" width={38} height={38} loading="lazy" decoding="async" className="avatar-img" /> : getInitials(p.author_godname)}
                         </div>
                         <div>
                           <div style={{ fontWeight: 700, fontSize: "0.92rem" }}>{p.author_godname}</div>
@@ -292,7 +292,7 @@ export default function FacebookModeView({
                       </div>
                     )}
                     {mediaUrl && p.post_type !== "VIDEO" && (
-                      <img src={mediaUrl} alt={p.title || ""} style={{ width: "100%", maxHeight: 460, objectFit: "contain", background: "#000", borderRadius: 12, marginBottom: "0.6rem" }} />
+                      <img src={mediaUrl} alt={p.title || ""} width={800} height={460} loading="lazy" decoding="async" style={{ width: "100%", maxHeight: 460, objectFit: "contain", background: "#000", borderRadius: 12, marginBottom: "0.6rem" }} />
                     )}
 
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderTop: "1px solid var(--border-subtle)", paddingTop: "0.5rem", gap: "0.35rem", flexWrap: "wrap" }}>
@@ -364,7 +364,7 @@ export default function FacebookModeView({
                 <div key={n.god_id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "0.55rem 0", borderBottom: "1px solid var(--border-subtle)" }}>
                   <div style={{ display: "flex", gap: "0.55rem", alignItems: "center", cursor: "pointer" }} onClick={() => onOpenGod(n.god_id)}>
                     <div className="avatar-orb" style={{ width: 34, height: 34, background: getConceptGradient("Time").background }}>
-                      {n.avatar_url ? <img src={resolveMediaUrl(n.avatar_url)} alt="" className="avatar-img" /> : getInitials(n.godname)}
+                      {n.avatar_url ? <img src={resolveMediaUrl(n.avatar_url)} alt="" width={36} height={36} loading="lazy" decoding="async" className="avatar-img" /> : getInitials(n.godname)}
                     </div>
                     <div>
                       <strong>{n.godname}</strong>
@@ -396,7 +396,7 @@ export default function FacebookModeView({
               {worlds.map((w) => (
                 <div key={w.world_id} className="card" style={{ marginBottom: 0, background: "var(--bg-elevated)" }}>
                   {w.cover_url && (
-                    <img src={resolveMediaUrl(w.cover_url)} alt="" style={{ width: "100%", height: 110, objectFit: "cover", borderRadius: 10, marginBottom: "0.5rem" }} />
+                    <img src={resolveMediaUrl(w.cover_url)} alt="" width={400} height={110} loading="lazy" decoding="async" style={{ width: "100%", height: 110, objectFit: "cover", borderRadius: 10, marginBottom: "0.5rem" }} />
                   )}
                   <div style={{ display: "flex", justifyContent: "space-between", gap: "0.35rem", marginBottom: "0.3rem" }}>
                     <span className="badge badge-cyan">{w.category || w.template_type || "GROUP"}</span>

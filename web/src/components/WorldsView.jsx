@@ -662,6 +662,10 @@ export default function WorldsView({ activeGod, dashboard, selectedWorldId, setS
                           <img
                             src={resolveMediaUrl(featuredMedia.file_url) || buildSvgCoverDataUri(featuredMedia.title, world.name, world.primary_concept_name)}
                             alt={featuredMedia.title}
+                            width={800}
+                            height={450}
+                            loading="lazy"
+                            decoding="async"
                             style={{ width: "100%", height: "100%", objectFit: "contain" }}
                           />
                         )}

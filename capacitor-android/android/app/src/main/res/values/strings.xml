@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">GOD\'S TALES</string>
+    <string name="title_activity_main">GOD\'S TALES</string>
+    <string name="package_name">com.godstales.app</string>
+    <string name="custom_url_scheme">com.godstales.app</string>
+</resources>

@@ -91,6 +91,14 @@ class UniverseRepository {
     val myWorlds = mutableStateListOf<WorldItem>()
     val myAvatars = mutableStateListOf<MyAvatarSummary>()
     val delegatedTasks = mutableStateListOf<DelegatedTaskItem>()
+    val domainHistory = mutableStateListOf<DomainRenameHistoryItem>()
+    val pendingInvitations = mutableStateListOf<WorldInvitationItem>()
+    val dashboardPolicies = mutableStateOf<Map<String, Map<String, Any>>>(emptyMap())
+    val dpPackages = mutableStateListOf<DpPackageItem>()
+    val dpProviderConfigured = mutableStateOf(false)
+    val dpLiveKeyBlocked = mutableStateOf(false)
+    val dpOrders = mutableStateListOf<DpOrderItem>()
+    val giftPolicy = mutableStateOf<Map<String, Any>>(emptyMap())
 
     val fypGods = mutableStateListOf<GodAccount>()
     val fypWorlds = mutableStateListOf<WorldItem>()
@@ -229,6 +237,11 @@ class UniverseRepository {
         myAvatars.addAll(dash.myAvatars)
         delegatedTasks.clear()
         delegatedTasks.addAll(dash.delegatedTasks)
+        domainHistory.clear()
+        domainHistory.addAll(dash.domainHistory)
+        pendingInvitations.clear()
+        pendingInvitations.addAll(dash.pendingInvitations)
+        dashboardPolicies.value = dash.policies
 
         angelLinkedConcepts.clear()
         angelLinkedConcepts.addAll(
@@ -247,6 +260,17 @@ class UniverseRepository {
         runCatching { ApiClient.service.getLedger() }.onSuccess {
             ledger.clear()
             ledger.addAll(it.transactions)
+            giftPolicy.value = it.giftPolicy
+        }
+        runCatching { ApiClient.service.getDpPackages() }.onSuccess {
+            dpPackages.clear()
+            dpPackages.addAll(it.packages)
+            dpProviderConfigured.value = it.providerConfigured
+            dpLiveKeyBlocked.value = it.liveKeyBlocked
+        }
+        runCatching { ApiClient.service.getDpOrders() }.onSuccess {
+            dpOrders.clear()
+            dpOrders.addAll(it.orders)
         }
 
         runCatching { ApiClient.service.getNotifications() }.onSuccess {
@@ -903,7 +927,10 @@ class UniverseRepository {
         echoVis: String = "PUBLIC",
         followingVis: String = "PUBLIC",
         commentVis: String = "PUBLIC",
-        activityVis: String = "PRIVATE"
+        activityVis: String = "PRIVATE",
+        conceptVis: String = "PUBLIC",
+        worldVis: String = "PUBLIC",
+        followerVis: String = "PUBLIC"
     ): String {
         if (!isLiveMode.value) return "Updated in Sandbox!"
         return try {
@@ -914,6 +941,9 @@ class UniverseRepository {
                     "cover_url" to coverUrl,
                     "aura_theme" to auraTheme,
                     "profile_visibility" to profileVis,
+                    "concept_visibility" to conceptVis,
+                    "world_visibility" to worldVis,
+                    "follower_visibility" to followerVis,
                     "allow_pm_from" to allowPm,
                     "video_visibility" to videoVis,
                     "liked_visibility" to likedVis,
@@ -927,6 +957,52 @@ class UniverseRepository {
             "Domain profile & privacy settings saved!"
         } catch (e: Exception) {
             e.message ?: "Failed to save profile"
+        }
+    }
+
+    suspend fun respondWorldInvitation(worldId: String, invitationId: String, decision: String, avatarName: String = ""): String {
+        if (!isLiveMode.value) return "Updated in Sandbox!"
+        return try {
+            val body = mutableMapOf("decision" to decision)
+            if (decision == "ACCEPTED" && avatarName.isNotBlank()) body["avatar_name"] = avatarName.trim()
+            val res = ApiClient.service.respondWorldInvitation(worldId, invitationId, body)
+            refreshAllLive()
+            res["message"]?.toString() ?: if (decision == "ACCEPTED") "Invitation accepted!" else "Invitation declined."
+        } catch (e: Exception) {
+            e.message ?: "Failed to respond to invitation"
+        }
+    }
+
+    suspend fun removeNeighbor(godId: String): String {
+        if (!isLiveMode.value) return "Removed in Sandbox!"
+        return try {
+            val res = ApiClient.service.removeNeighbor(godId)
+            refreshAllLive()
+            res["message"]?.toString() ?: "Neighbor removed."
+        } catch (e: Exception) {
+            e.message ?: "Failed to remove neighbor"
+        }
+    }
+
+    suspend fun blockGod(godId: String): String {
+        if (!isLiveMode.value) return "Blocked in Sandbox!"
+        return try {
+            val res = ApiClient.service.blockGod(mapOf("target_god_id" to godId))
+            refreshAllLive()
+            res["message"]?.toString() ?: "God blocked."
+        } catch (e: Exception) {
+            e.message ?: "Failed to block God"
+        }
+    }
+
+    suspend fun unblockGod(godId: String): String {
+        if (!isLiveMode.value) return "Unblocked in Sandbox!"
+        return try {
+            val res = ApiClient.service.unblockGod(godId)
+            refreshAllLive()
+            res["message"]?.toString() ?: "God unblocked."
+        } catch (e: Exception) {
+            e.message ?: "Failed to unblock God"
         }
     }
 
@@ -1053,16 +1129,16 @@ class UniverseRepository {
         }
     }
 
-    suspend fun sendGift10x(recipient: GodAccount, spend: Double): String {
+    suspend fun sendGift10x(recipient: GodAccount, spend: Double, note: String = ""): String {
         if (!isLiveMode.value) return giftSandbox(recipient, spend)
         return try {
-            val res = ApiClient.service.sendGift10x(
-                mapOf(
-                    "recipient_god_id" to recipient.id,
-                    "spend_amount" to spend,
-                    "idempotency_key" to "android-${System.currentTimeMillis()}"
-                )
+            val body = mutableMapOf<String, Any>(
+                "recipient_god_id" to recipient.id,
+                "spend_amount" to spend,
+                "idempotency_key" to "gift-${currentGod.value?.id.orEmpty()}-${java.util.UUID.randomUUID()}"
             )
+            if (note.isNotBlank()) body["note"] = note.trim()
+            val res = ApiClient.service.sendGift10x(body)
             refreshAllLive()
             res["message"]?.toString() ?: "Gift sent!"
         } catch (e: Exception) {

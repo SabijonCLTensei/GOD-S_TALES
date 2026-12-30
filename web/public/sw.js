@@ -1,4 +1,78 @@
-// GOD'S TALES Web Push Notification Service Worker
+// GOD'S TALES Service Worker — Web Push + 7-Day Image/Story Cover Cache
+const MEDIA_CACHE = "gt-media-v1";
+const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+
+function isCacheableImage(url, req) {
+  if (req.method !== "GET") return false;
+  if (url.origin !== self.location.origin) return false;
+  const p = url.pathname;
+  // Never cache private API, auth, messages, DP, or admin routes
+  if (
+    p.startsWith("/api/heavenly/messages") ||
+    p.startsWith("/api/admin") ||
+    p.startsWith("/api/auth") ||
+    p.startsWith("/api/dp") ||
+    p.startsWith("/api/calls") ||
+    p.startsWith("/ws/")
+  ) {
+    return false;
+  }
+  if (p.startsWith("/api/uploads/") || p.startsWith("/images/")) {
+    return /\.(webp|png|jpe?g|gif|svg|ico)$/i.test(p);
+  }
+  return /\.(webp|png|jpe?g|svg|ico)$/i.test(p);
+}
+
+self.addEventListener("install", () => {
+  self.skipWaiting();
+});
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil(
+    caches
+      .keys()
+      .then((keys) => Promise.all(keys.filter((k) => k !== MEDIA_CACHE).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener("fetch", (event) => {
+  const req = event.request;
+  let url;
+  try {
+    url = new URL(req.url);
+  } catch (_) {
+    return;
+  }
+  if (!isCacheableImage(url, req)) return;
+
+  event.respondWith(
+    caches.open(MEDIA_CACHE).then(async (cache) => {
+      const cached = await cache.match(req);
+      if (cached) {
+        const cachedAt = Number(cached.headers.get("x-sw-cached-at") || 0);
+        if (cachedAt && Date.now() - cachedAt < SEVEN_DAYS_MS) {
+          return cached;
+        }
+      }
+      try {
+        const resp = await fetch(req);
+        if (resp && resp.ok && resp.type === "basic") {
+          const headers = new Headers(resp.headers);
+          headers.set("x-sw-cached-at", String(Date.now()));
+          const body = await resp.clone().blob();
+          const stamped = new Response(body, { status: resp.status, statusText: resp.statusText, headers });
+          cache.put(req, stamped).catch(() => {});
+        }
+        return resp;
+      } catch (err) {
+        if (cached) return cached;
+        throw err;
+      }
+    })
+  );
+});
+
 self.addEventListener("push", (event) => {
   if (!event.data) return;
   let data = {};

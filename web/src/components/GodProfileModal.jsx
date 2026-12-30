@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { X, Users, Heart, Send, ShieldAlert, Ban, Globe, Sparkles, Play } from "lucide-react";
 import { api, resolveMediaUrl } from "../api";
+import { formatDP, formatDPText, formatNumber } from "../utils/format";
 import { formatRelativeTime, getAuraBannerStyle, getConceptGradient, getInitials } from "../utils/cosmicArt";
 import MediaViewerModal from "./MediaViewerModal";
 
@@ -152,7 +153,7 @@ export default function GodProfileModal({ godId, onClose, onOpenWorld, onWatchLi
         {data && (
           <div>
             <div className="card" style={{ ...getAuraBannerStyle(data.god.aura_theme), padding: "1rem", marginBottom: "0.85rem" }}>
-              {coverSrc && <img src={coverSrc} alt="Domain cover" className="domain-cover-banner" style={{ height: 120 }} />}
+              {coverSrc && <img src={coverSrc} alt="Domain cover" width={800} height={120} loading="lazy" decoding="async" className="domain-cover-banner" style={{ height: 120 }} />}
               <div style={{ display: "flex", gap: "0.85rem", alignItems: "center" }}>
                 <div
                   className="avatar-orb"
@@ -168,7 +169,7 @@ export default function GodProfileModal({ godId, onClose, onOpenWorld, onWatchLi
                     position: "relative"
                   }}
                 >
-                  {avatarSrc ? <img src={avatarSrc} alt={data.god.godname} className="avatar-img" /> : getInitials(data.god.godname)}
+                  {avatarSrc ? <img src={avatarSrc} alt={data.god.godname} width={60} height={60} loading="lazy" decoding="async" className="avatar-img" /> : getInitials(data.god.godname)}
                 </div>
                 <div>
                   <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap", alignItems: "center" }}>
@@ -191,16 +192,28 @@ export default function GodProfileModal({ godId, onClose, onOpenWorld, onWatchLi
                       </span>
                     )}
                   </div>
-                  <h2 style={{ margin: "0.3rem 0 0.15rem" }}>{data.god.godname}</h2>
+                  <h2 style={{ margin: "0.3rem 0 0.15rem" }}>
+                    {data.god.godname}{" "}
+                    {data.god.account_type === "ai" && <span className="badge" title="Ex Machina AI">🤖 AI</span>}
+                  </h2>
+                  {data.god.account_type === "ai" && (
+                    <div className="status-pill status-pill-gray" role="status" style={{ margin: "6px 0" }}>
+                      <span aria-hidden="true">🤖</span>
+                      <span><strong>This is an AI account, not a real person.</strong></span>
+                    </div>
+                  )}
                   <p style={{ color: "#cbd5e1", fontSize: "0.88rem", margin: 0 }}>{data.god.bio}</p>
                 </div>
               </div>
             </div>
 
-            <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginBottom: "0.75rem" }}>
-              <span className="badge badge-gold">{Number(data.god.dp_balance).toFixed(1)} DP</span>
-              {data.god.angel_count !== null && <span className="badge">{data.god.angel_count} Angels</span>}
-              <span className="badge">{data.god.neighbor_count} Neighbors</span>
+            <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginBottom: "0.75rem", alignItems: "center" }}>
+              {(() => {
+                const dp = formatDP(data.god.dp_balance);
+                return <span className="dp-badge" title={dp.full}>{dp.text}</span>;
+              })()}
+              {data.god.angel_count !== null && <span className="badge tabular-nums">{formatNumber(data.god.angel_count)} Angels</span>}
+              <span className="badge tabular-nums">{formatNumber(data.god.neighbor_count)} Neighbors</span>
             </div>
 
             <div style={{ marginBottom: "0.75rem" }}>

@@ -24,6 +24,8 @@ export default function AuthView({ onAuthSuccess, onOpenDemoSandbox, notify }) {
 
   const [loginName, setLoginName] = useState("");
   const [loginWeakness, setLoginWeakness] = useState("");
+  const [touched, setTouched] = useState({});
+  const markTouched = (field) => setTouched((prev) => ({ ...prev, [field]: true }));
 
   const [regEmail, setRegEmail] = useState("");
   const [regGodname, setRegGodname] = useState("");
@@ -33,6 +35,21 @@ export default function AuthView({ onAuthSuccess, onOpenDemoSandbox, notify }) {
   const [ageConfirmed, setAgeConfirmed] = useState(false);
   const [privacyConsent, setPrivacyConsent] = useState(false);
   const [termsConsent, setTermsConsent] = useState(false);
+
+  const isEmailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(regEmail.trim());
+  const regEmailError = touched.regEmail && !isEmailValid ? "Please enter a valid email" : "";
+  const loginNameError = touched.loginName && !loginName.trim() ? "Please enter your Godname or Email" : "";
+  const loginPassError = touched.loginWeakness && !loginWeakness ? "Please enter your password" : "";
+  const regNameError = touched.regGodname && !regGodname.trim() ? "Please enter a Godname" : "";
+  const passwordStrength = (() => {
+    const p = regWeakness || "";
+    if (!p) return null;
+    if (p.length < 6) return { label: "Too short (min 6 chars)", color: "#ff6b7a" };
+    const score = (p.length >= 10 ? 1 : 0) + (/[A-Z]/.test(p) ? 1 : 0) + (/\d/.test(p) ? 1 : 0) + (/[^A-Za-z0-9]/.test(p) ? 1 : 0);
+    if (score >= 3) return { label: "Strong password", color: "#6ef7c8" };
+    if (score >= 1) return { label: "Medium password", color: "#fde68a" };
+    return { label: "Weak password", color: "#ff99ab" };
+  })();
 
   useEffect(() => {
     loadConcepts();
@@ -54,6 +71,10 @@ export default function AuthView({ onAuthSuccess, onOpenDemoSandbox, notify }) {
 
   const handleRegister = async (e) => {
     e.preventDefault();
+    setTouched({ regEmail: true, regGodname: true, regWeakness: true });
+    if (!isEmailValid || !regGodname.trim() || regWeakness.length < 6) {
+      return;
+    }
     setLoading(true);
     try {
       const res = await api.register({
@@ -136,12 +157,14 @@ export default function AuthView({ onAuthSuccess, onOpenDemoSandbox, notify }) {
             )}
 
             <label className="label">Godname or Email</label>
-            <input className="input" value={loginName} onChange={(e) => setLoginName(e.target.value)} placeholder="Godname or Email" required />
+            <input className="input" value={loginName} onChange={(e) => setLoginName(e.target.value)} onBlur={() => markTouched("loginName")} placeholder="Godname or Email" required />
+            {loginNameError && <div className="field-error" role="alert">{loginNameError}</div>}
 
             <label className="label">Weakness (Password)</label>
-            <input className="input" type="password" value={loginWeakness} onChange={(e) => setLoginWeakness(e.target.value)} required autoFocus={Boolean(selectedAccount)} />
+            <input className="input" type="password" value={loginWeakness} onChange={(e) => setLoginWeakness(e.target.value)} onBlur={() => markTouched("loginWeakness")} required autoFocus={Boolean(selectedAccount)} />
+            {loginPassError && <div className="field-error" role="alert">{loginPassError}</div>}
 
-            <button className="btn btn-primary" type="submit" disabled={loading} style={{ width: "100%", marginTop: "1.2rem" }}>
+            <button className="btn btn-primary" type="submit" disabled={loading} style={{ width: "100%", marginTop: "1.2rem", minHeight: 44 }}>
               {loading ? "Opening Gate..." : "Enter Domain"}
             </button>
             <p style={{ fontSize: "0.78rem", color: "var(--text-muted)", marginTop: "0.85rem" }}>
@@ -149,15 +172,20 @@ export default function AuthView({ onAuthSuccess, onOpenDemoSandbox, notify }) {
             </p>
           </form>
         ) : (
-          <form onSubmit={handleRegister}>
+          <form onSubmit={handleRegister} noValidate>
             <label className="label">Email Address</label>
-            <input className="input" type="email" value={regEmail} onChange={(e) => setRegEmail(e.target.value)} placeholder="sovereign@universe.org" required />
+            <input className="input" type="email" value={regEmail} onChange={(e) => setRegEmail(e.target.value)} onBlur={() => markTouched("regEmail")} placeholder="sovereign@universe.org" required />
+            {regEmailError && <div className="field-error" role="alert">{regEmailError}</div>}
 
             <label className="label">Godname</label>
-            <input className="input" value={regGodname} onChange={(e) => setRegGodname(e.target.value)} placeholder="Choose your unique Godname" required />
+            <input className="input" value={regGodname} onChange={(e) => setRegGodname(e.target.value)} onBlur={() => markTouched("regGodname")} placeholder="Choose your unique Godname" required />
+            {regNameError && <div className="field-error" role="alert">{regNameError}</div>}
 
             <label className="label">Weakness (Password, min 6 chars)</label>
-            <input className="input" type="password" value={regWeakness} onChange={(e) => setRegWeakness(e.target.value)} required minLength={6} />
+            <input className="input" type="password" value={regWeakness} onChange={(e) => setRegWeakness(e.target.value)} onBlur={() => markTouched("regWeakness")} required minLength={6} />
+            {touched.regWeakness && passwordStrength && (
+              <div className="password-strength" style={{ color: passwordStrength.color }}>{passwordStrength.label}</div>
+            )}
 
             <label className="label">Domain Name</label>
             <input className="input" value={regDomain} onChange={(e) => setRegDomain(e.target.value)} placeholder="e.g. Astral Observatory" />

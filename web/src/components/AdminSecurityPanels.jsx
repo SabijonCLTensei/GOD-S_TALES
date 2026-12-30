@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../api";
+import { formatDPText } from "../utils/format";
 import ExMachinaAdminPanel from "./ExMachinaAdminPanel";
 
 export default function AdminSecurityPanels({ notify }) {
@@ -96,7 +97,7 @@ export default function AdminSecurityPanels({ notify }) {
             <div key={u.god_id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem", padding: "0.45rem 0", borderBottom: "1px solid var(--border-subtle)", flexWrap: "wrap" }}>
               <div>
                 <strong>{u.godname}</strong> <span className="badge badge-cyan">{u.role || (u.is_admin ? "GOD" : "USER")}</span>
-                <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>{u.email} • {Number(u.dp_balance || 0).toFixed(0)} DP {u.banned_until ? `• Banned until ${u.banned_until}` : ""}</div>
+                <div className="caption tabular-nums">{u.email} • {formatDPText(u.dp_balance || 0)} {u.banned_until ? `• Banned until ${u.banned_until}` : ""}</div>
               </div>
               <div style={{ display: "flex", gap: "0.3rem", flexWrap: "wrap" }}>
                 <button type="button" className="btn" onClick={async () => { await api.banAdminGod(u.god_id, "1d", "Admin moderation"); notify("Banned 1d"); loadPanel("USERS"); }}>Ban 1d</button>

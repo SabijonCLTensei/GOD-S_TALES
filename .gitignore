@@ -27,3 +27,14 @@ Thumbs.db
 
 # Local PGlite DB
 backend/.pglite-data/
+
+# Capacitor Android generated/build artifacts
+capacitor-android/node_modules/
+capacitor-android/www/
+capacitor-android/android/.gradle/
+capacitor-android/android/.idea/
+capacitor-android/android/build/
+capacitor-android/android/app/build/
+capacitor-android/android/local.properties
+capacitor-android/android/app/src/main/assets/public/
+capacitor-android/android/app/src/main/assets/capacitor.config.json

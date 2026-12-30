@@ -234,7 +234,7 @@ router.get("/uploads/:filename", async (req, res) => {
 
     res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
     res.setHeader("Accept-Ranges", "bytes");
-    res.setHeader("Cache-Control", "public, max-age=86400, immutable");
+    res.setHeader("Cache-Control", "public, max-age=604800, immutable");
     res.setHeader("Content-Type", contentType);
     if ([".wasm", ".data", ".pck", ".unityweb"].includes(ext)) {
       res.setHeader("Cross-Origin-Opener-Policy", "same-origin");

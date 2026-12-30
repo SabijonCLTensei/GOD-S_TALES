@@ -6,6 +6,7 @@ import LiveBadgeAvatar from "./LiveBadgeAvatar";
 import ShortsFeedView from "./ShortsFeedView";
 import PantheonFeedView from "./PantheonFeedView";
 import { formatRelativeTime, getConceptGradient, getInitials } from "../utils/cosmicArt";
+import { formatDPText, formatNumber } from "../utils/format";
 
 export default function HeavenlyView({
   activeGod,
@@ -424,15 +425,15 @@ export default function HeavenlyView({
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
                     <div style={{ display: "flex", gap: "0.65rem", alignItems: "center" }}>
                       <div className="avatar-orb" style={{ background: getConceptGradient(g.primary_concept_name).background }}>
-                        {gAvatar ? <img src={gAvatar} alt={g.godname} className="avatar-img" /> : getInitials(g.godname)}
+                        {gAvatar ? <img src={gAvatar} alt={g.godname} width={44} height={44} loading="lazy" decoding="async" className="avatar-img" /> : getInitials(g.godname)}
                       </div>
                       <div>
                         <a href="#god" onClick={(e) => { e.preventDefault(); onOpenGod(g.god_id); }} style={{ color: "var(--text-main)", fontWeight: 700, textDecoration: "none" }}>
                           {g.godname}
                         </a>{" "}
                         <span className="badge badge-cyan">{g.primary_concept_name || "Unbound"}</span>
-                        <div style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>
-                          {g.domain_name} • {g.angel_count} Angels • {Number(g.dp_balance).toFixed(0)} DP
+                        <div className="caption tabular-nums">
+                          {g.domain_name} • {formatNumber(g.angel_count)} Angels • {formatDPText(g.dp_balance)}
                         </div>
                         <div style={{ fontSize: "0.75rem", color: "var(--emerald)", marginTop: "0.15rem" }}>{g.recommendation_reason}</div>
                       </div>
@@ -479,7 +480,7 @@ export default function HeavenlyView({
                   </a>{" "}
                   <span style={{ color: "var(--text-muted)" }}>({g.primary_concept || "—"})</span>
                 </span>
-                <span>{g.angel_count} Angels • {Number(g.earned_dp).toFixed(0)} Earned DP</span>
+                <span className="tabular-nums">{formatNumber(g.angel_count)} Angels • {formatDPText(g.earned_dp)} Earned</span>
               </div>
             ))}
           </div>

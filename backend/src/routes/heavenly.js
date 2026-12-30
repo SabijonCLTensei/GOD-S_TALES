@@ -253,7 +253,7 @@ router.get("/fyp", optionalAuth, async (req, res) => {
         [viewerGodId]
       ),
       pool.query(
-        `SELECT hp.*, g.godname AS author_godname, g.domain_name, gp.avatar_url AS author_avatar_url,
+        `SELECT hp.*, g.godname AS author_godname, g.domain_name, g.account_type, gp.avatar_url AS author_avatar_url,
                 c.name AS primary_concept_name,
                 (SELECT COUNT(*)::int FROM heavenly_post_comment hpc WHERE hpc.post_id = hp.post_id) AS comments_count,
                 (SELECT reaction_type FROM heavenly_post_reaction hpr WHERE hpr.post_id = hp.post_id AND hpr.god_id = $1 LIMIT 1) AS my_reaction
@@ -262,6 +262,11 @@ router.get("/fyp", optionalAuth, async (req, res) => {
          LEFT JOIN god_profile gp ON gp.god_id = g.god_id
          LEFT JOIN concept c ON c.concept_id = hp.concept_id
          WHERE g.status = 'ACTIVE'
+           AND (
+             $1::uuid IS NULL
+             OR COALESCE((SELECT hide_ai_accounts FROM god_profile WHERE god_id = $1::uuid), FALSE) = FALSE
+             OR (g.account_type <> 'ai' AND hp.author_type <> 'ai')
+           )
            AND (
              hp.visibility = 'PUBLIC'
              OR hp.author_god_id = $1
@@ -400,8 +405,9 @@ router.get("/feed", optionalAuth, async (req, res) => {
         `SELECT hp.post_id, hp.author_god_id, hp.title, hp.body, hp.post_type, hp.media_url,
                 hp.carousel_urls, hp.visibility, hp.concept_id, hp.likes_count,
                 hp.echo_target_type, hp.echo_target_id, hp.is_pinned, hp.is_hidden, hp.hidden_reason,
+                hp.author_type, hp.posted_by_ai_admin_controlled,
                 hp.created_at, hp.updated_at,
-                g.godname AS author_godname, g.domain_name, gp.avatar_url AS author_avatar_url,
+                g.godname AS author_godname, g.domain_name, g.account_type, gp.avatar_url AS author_avatar_url,
                 c.name AS primary_concept_name,
                 (SELECT COUNT(*)::int FROM heavenly_post_comment hpc WHERE hpc.post_id = hp.post_id) AS comments_count,
                 (SELECT reaction_type FROM heavenly_post_reaction hpr WHERE hpr.post_id = hp.post_id AND hpr.god_id = $1 LIMIT 1) AS my_reaction
@@ -410,6 +416,11 @@ router.get("/feed", optionalAuth, async (req, res) => {
          LEFT JOIN god_profile gp ON gp.god_id = g.god_id
          LEFT JOIN concept c ON c.concept_id = hp.concept_id
          WHERE g.status = 'ACTIVE'
+           AND (
+             $1::uuid IS NULL
+             OR COALESCE((SELECT hide_ai_accounts FROM god_profile WHERE god_id = $1::uuid), FALSE) = FALSE
+             OR (g.account_type <> 'ai' AND hp.author_type <> 'ai')
+           )
            AND (
              hp.author_god_id = $1
              OR $1 IS NULL
@@ -893,6 +904,15 @@ router.post("/messages", requireAuth, async (req, res) => {
       dedupeKey: `whisper:${ins.rows[0].pm_id}`,
       data: { action: "WHISPER_MESSAGE", senderGodId: req.god.god_id, pmId: ins.rows[0].pm_id }
     }).catch(() => {});
+    // Queue AI DM reply for Admin approval (AI never sends private DMs automatically)
+    const { handleUserInteractionWithAi } = require("./exMachinaPersonas");
+    handleUserInteractionWithAi({
+      targetGodId: recipient_god_id,
+      actorGodId: req.god.god_id,
+      actorGodname: req.god.godname,
+      interactionType: "DM",
+      userMessage: textBody
+    }).catch(() => {});
     const push = req.app?.locals?.pushToUser;
     if (typeof push === "function") {
       const wsPayload = {
@@ -1350,7 +1370,8 @@ router.post("/posts/:postId/react", requireAuth, async (req, res) => {
 router.get("/posts/:postId/comments", optionalAuth, async (req, res) => {
   try {
     const comments = await pool.query(
-      `SELECT c.comment_id, c.post_id, c.author_god_id, g.godname AS author_label, c.body, c.created_at
+      `SELECT c.comment_id, c.post_id, c.author_god_id, g.godname AS author_label, g.account_type,
+              c.author_type, c.posted_by_ai_admin_controlled, c.body, c.created_at
        FROM heavenly_post_comment c
        JOIN god g ON g.god_id = c.author_god_id
        WHERE c.post_id = $1
@@ -1384,7 +1405,19 @@ router.post("/posts/:postId/comments", requireAuth, async (req, res) => {
       summary: body.trim().slice(0, 200),
       metadata: { comment_id: ins.rows[0].comment_id }
     });
-    return res.status(201).json({ comment: { ...ins.rows[0], author_label: req.god.godname } });
+    const { handleUserInteractionWithAi } = require("./exMachinaPersonas");
+    const aiReply = await handleUserInteractionWithAi({
+      targetGodId: postRes.rows[0].author_god_id,
+      actorGodId: req.god.god_id,
+      actorGodname: req.god.godname,
+      interactionType: "COMMENT",
+      postId: req.params.postId,
+      userMessage: body.trim()
+    });
+    return res.status(201).json({
+      comment: { ...ins.rows[0], author_label: req.god.godname },
+      ai_response: aiReply.responded ? aiReply : undefined
+    });
   } catch (err) {
     return res.status(500).json({ error: "Failed to add comment." });
   }

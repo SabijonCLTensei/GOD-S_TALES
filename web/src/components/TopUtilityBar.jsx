@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Bell, Search, CheckCheck, Coins, Flame, Settings, LogOut } from "lucide-react";
 import { api, resolveMediaUrl } from "../api";
 import { formatRelativeTime, getConceptGradient, getInitials } from "../utils/cosmicArt";
+import { dpToPeso, formatDP, formatPeso, DP_PER_PESO_DEFAULT } from "../utils/format";
 import { fetchDinagatWeather } from "../utils/weather";
 import NotificationSettingsModal from "./NotificationSettingsModal";
 
@@ -227,7 +228,7 @@ export default function TopUtilityBar({
               }}
               title={`${god?.godname} — Left click to open Domain, Right click to switch account`}
             >
-              {avatarSrc ? <img src={avatarSrc} alt={god?.godname} className="avatar-img" /> : getInitials(god?.godname)}
+              {avatarSrc ? <img src={avatarSrc} alt={god?.godname} width={32} height={32} decoding="async" className="avatar-img avatar-home" /> : getInitials(god?.godname)}
             </button>
 
             <form onSubmit={handleSearch} className="tux-search-pill">
@@ -239,9 +240,19 @@ export default function TopUtilityBar({
               />
             </form>
 
-            <span className="badge badge-gold" style={{ height: 32, padding: "0 0.65rem", flexShrink: 0 }}>
-              <Coins size={13} /> {Number(god?.dp_balance || 0).toFixed(0)} DP
-            </span>
+            {(() => {
+              const dp = formatDP(god?.dp_balance || 0);
+              const pesoVal = formatPeso(dpToPeso(god?.dp_balance || 0));
+              const rateTip = `${(DP_PER_PESO_DEFAULT * 100).toLocaleString("en-PH")} DP = ${formatPeso(100)} (${DP_PER_PESO_DEFAULT} DP = ${formatPeso(1)})`;
+              return (
+                <div className="dp-badge-wrap" title={`${dp.full} · ${rateTip}`}>
+                  <span className="dp-badge" aria-label={`Balance ${dp.full}`}>
+                    <Coins size={13} aria-hidden="true" /> {dp.text}
+                  </span>
+                  <span className="dp-value-hint">{pesoVal} value</span>
+                </div>
+              );
+            })()}
 
             {weatherLabel && (
               <span className="badge badge-cyan" title="Dinagat Islands live weather (cached 30 min)" style={{ height: 32, padding: "0 0.65rem", flexShrink: 0 }}>

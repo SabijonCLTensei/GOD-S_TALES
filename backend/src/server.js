@@ -29,6 +29,7 @@ const storiesRoutes = require("./routes/stories");
 const activityRoutes = require("./routes/activity");
 const callsRoutes = require("./routes/calls");
 const notificationsRoutes = require("./routes/notifications");
+const exMachinaPersonasRoutes = require("./routes/exMachinaPersonas");
 
 function createApp() {
   const app = express();
@@ -100,7 +101,7 @@ function createApp() {
     const cleanPath = String(req.originalUrl || req.path || "").split("?")[0];
     const isCacheableMedia = cleanPath.startsWith("/api/uploads/") || cleanPath.startsWith("/assets/");
     if (isCacheableMedia) {
-      res.setHeader("Cache-Control", "public, max-age=86400");
+      res.setHeader("Cache-Control", "public, max-age=604800, immutable");
     } else {
       res.setHeader("Cache-Control", "no-store");
     }
@@ -179,6 +180,7 @@ function createApp() {
   app.use("/api/activity", activityRoutes);
   app.use("/api/calls", callsRoutes);
   app.use("/api/notifications", notificationsRoutes);
+  app.use("/api/ex-machina-personas", exMachinaPersonasRoutes);
   app.use("/api", uploadRoutes);
   app.use("/api", godsRoutes);
 

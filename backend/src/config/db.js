@@ -1,7 +1,10 @@
 const fs = require("fs");
 const path = require("path");
 const { Pool } = require("pg");
-require("dotenv").config();
+const isTestEnv = process.env.NODE_ENV === "test";
+if (!isTestEnv) {
+  require("dotenv").config();
+}
 
 const useEmbedded = process.env.USE_EMBEDDED_DB === "true";
 
@@ -109,16 +112,36 @@ async function ensureSchemaUpgrades(executor) {
     "CREATE TABLE IF NOT EXISTS failed_login_log (log_id UUID PRIMARY KEY DEFAULT gen_random_uuid(), identifier VARCHAR(255) NOT NULL DEFAULT '', ip_address VARCHAR(64) NOT NULL DEFAULT '', reason VARCHAR(120) NOT NULL DEFAULT '', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())",
     "CREATE INDEX IF NOT EXISTS idx_failed_login_created ON failed_login_log(created_at DESC)",
     "CREATE TABLE IF NOT EXISTS blocked_ip (ip_address VARCHAR(64) PRIMARY KEY, reason TEXT NOT NULL DEFAULT '', blocked_by_god_id UUID NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())",
-    "CREATE TABLE IF NOT EXISTS prompt_injection_log (log_id UUID PRIMARY KEY DEFAULT gen_random_uuid(), god_id UUID NULL, ip_address VARCHAR(64) NOT NULL DEFAULT '', payload_excerpt TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())"
+    "CREATE TABLE IF NOT EXISTS prompt_injection_log (log_id UUID PRIMARY KEY DEFAULT gen_random_uuid(), god_id UUID NULL, ip_address VARCHAR(64) NOT NULL DEFAULT '', payload_excerpt TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())",
+    // Ex Machina Offline AI Persona System (separate from Orchestrator & external LLM runner)
+    "ALTER TABLE god ADD COLUMN IF NOT EXISTS account_type VARCHAR(10) NOT NULL DEFAULT 'real'",
+    "ALTER TABLE god_profile ADD COLUMN IF NOT EXISTS hide_ai_accounts BOOLEAN NOT NULL DEFAULT FALSE",
+    "ALTER TABLE heavenly_post ADD COLUMN IF NOT EXISTS author_type VARCHAR(10) NOT NULL DEFAULT 'real'",
+    "ALTER TABLE heavenly_post ADD COLUMN IF NOT EXISTS posted_by_ai_admin_controlled BOOLEAN NOT NULL DEFAULT FALSE",
+    "ALTER TABLE heavenly_post_comment ADD COLUMN IF NOT EXISTS author_type VARCHAR(10) NOT NULL DEFAULT 'real'",
+    "ALTER TABLE heavenly_post_comment ADD COLUMN IF NOT EXISTS posted_by_ai_admin_controlled BOOLEAN NOT NULL DEFAULT FALSE",
+    "CREATE TABLE IF NOT EXISTS ai_accounts (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), god_id UUID NULL REFERENCES god(god_id) ON DELETE SET NULL, name VARCHAR(80) NOT NULL, avatar TEXT NOT NULL DEFAULT '', bio TEXT NOT NULL DEFAULT '', personality TEXT NOT NULL DEFAULT '', created_by_admin UUID NULL, status VARCHAR(16) NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'paused', 'disabled')), auto_approve BOOLEAN NOT NULL DEFAULT FALSE, badge_locked BOOLEAN NOT NULL DEFAULT TRUE CHECK (badge_locked = TRUE), max_posts_per_hour INT NOT NULL DEFAULT 3, max_comments_per_hour INT NOT NULL DEFAULT 5, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())",
+    "CREATE INDEX IF NOT EXISTS idx_ai_accounts_god ON ai_accounts(god_id)",
+    "CREATE TABLE IF NOT EXISTS ai_draft_queue (draft_id UUID PRIMARY KEY DEFAULT gen_random_uuid(), ai_id UUID NOT NULL REFERENCES ai_accounts(id) ON DELETE CASCADE, action_type VARCHAR(24) NOT NULL CHECK (action_type IN ('POST', 'COMMENT', 'REPLY', 'DM', 'DAILY_PROMPT', 'WELCOME')), target_type VARCHAR(24) NULL, target_id UUID NULL, title VARCHAR(180) NOT NULL DEFAULT '', content TEXT NOT NULL, status VARCHAR(16) NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED')), admin_controlled BOOLEAN NOT NULL DEFAULT FALSE, reviewed_by UUID NULL, reviewed_at TIMESTAMPTZ NULL, published_ref_id UUID NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())",
+    "CREATE INDEX IF NOT EXISTS idx_ai_draft_queue_status ON ai_draft_queue(status, created_at DESC)",
+    "CREATE TABLE IF NOT EXISTS ai_audit_log (log_id UUID PRIMARY KEY DEFAULT gen_random_uuid(), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), ai_id UUID NULL, ai_name VARCHAR(80) NOT NULL, action VARCHAR(48) NOT NULL, admin_status VARCHAR(120) NOT NULL, admin_god_id UUID NULL, content TEXT NOT NULL DEFAULT '')",
+    "CREATE INDEX IF NOT EXISTS idx_ai_audit_log_created ON ai_audit_log(created_at DESC)",
+    `INSERT INTO platform_setting (setting_key, setting_value, description)
+     VALUES ('EX_MACHINA_PERSONA_RULES', '{"paused_all":false,"max_posts_per_hour":3,"max_comments_per_hour":5,"active_hour_start_ph":8,"active_hour_end_ph":21,"forbidden_words":["i am human","i am a real person","not an ai","maya pin","paymongo secret"]}'::jsonb, 'Offline Ex Machina AI persona guardrails and PAUSE ALL switch')
+     ON CONFLICT (setting_key) DO NOTHING`
   ];
   for (const sql of statements) {
     await executor.query(sql);
   }
 }
 
-async function initEmbeddedDb(dataDir = process.env.EMBEDDED_DB_DIR || undefined) {
+async function initEmbeddedDb(dataDir = (!isTestEnv && process.env.EMBEDDED_DB_DIR) || undefined) {
   const { PGlite } = require("@electric-sql/pglite");
   if (dataDir) {
+    const root = path.parse(path.resolve(dataDir)).root;
+    if (root && !fs.existsSync(root)) {
+      throw new Error(`Database drive "${root}" is not mounted (EMBEDDED_DB_DIR=${dataDir}). Plug in your external drive and restart.`);
+    }
     fs.mkdirSync(dataDir, { recursive: true });
   }
   const db = new PGlite(dataDir);

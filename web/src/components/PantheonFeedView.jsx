@@ -7,6 +7,7 @@ import {
 import { api, resolveMediaUrl } from "../api";
 import MediaUploadPicker from "./MediaUploadPicker";
 import VideoPlayer from "./VideoPlayer";
+import SkeletonCard from "./SkeletonCard";
 import {
   formatRelativeTime,
   getConceptGradient,
@@ -558,28 +559,7 @@ export default function PantheonFeedView({
           Feed could not be refreshed: {feedError}
         </p>
       )}
-      {isFeedLoading && (
-        <div className="feed-skeleton" aria-label="Loading feed" aria-busy="true">
-          <div className="feed-skeleton-card">
-            <div className="feed-skeleton-line short" />
-            <div className="feed-skeleton-line" />
-            <div className="feed-skeleton-line medium" />
-            <div className="feed-skeleton-media" />
-          </div>
-          <div className="feed-skeleton-card">
-            <div className="feed-skeleton-line short" />
-            <div className="feed-skeleton-line" />
-            <div className="feed-skeleton-line medium" />
-            <div className="feed-skeleton-media" />
-          </div>
-          <div className="feed-skeleton-card">
-            <div className="feed-skeleton-line short" />
-            <div className="feed-skeleton-line" />
-            <div className="feed-skeleton-line medium" />
-            <div className="feed-skeleton-media" />
-          </div>
-        </div>
-      )}
+      {isFeedLoading && <SkeletonCard variant="list" count={3} />}
       {dailyQuote && (
         <div className="card" style={{ padding: "0.7rem 1rem", marginBottom: "0.75rem", borderLeft: "3px solid var(--gold)" }}>
           <div style={{ fontSize: "0.72rem", color: "var(--gold)", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.04em" }}>
@@ -597,8 +577,8 @@ export default function PantheonFeedView({
           onClick={() => openComposer()}
           style={{ padding: "0 0 0.75rem", marginBottom: "0.75rem", borderBottom: "1px solid var(--border-subtle)" }}
         >
-          <div className="avatar-orb" style={{ width: 36, height: 36, background: getConceptGradient("Time").background }}>
-            {myAvatarSrc ? <img src={myAvatarSrc} alt={activeGod.godname} className="avatar-img" /> : getInitials(activeGod.godname)}
+          <div className="avatar-orb avatar-home" style={{ background: getConceptGradient("Time").background }}>
+            {myAvatarSrc ? <img src={myAvatarSrc} alt={activeGod.godname} width={32} height={32} loading="lazy" decoding="async" className="avatar-img" /> : getInitials(activeGod.godname)}
           </div>
           <div className="tux-composer-fake-input">
             Share a dispatch, tale, or video…
@@ -806,7 +786,7 @@ export default function PantheonFeedView({
                   <div className="immersive-feed-header">
                     <div style={{ display: "flex", gap: "0.75rem", alignItems: "center" }}>
                       <div className="avatar-orb" style={{ background: grad.background }}>
-                        {authorAvatar ? <img src={authorAvatar} alt={item.authorLabel} className="avatar-img" /> : getInitials(item.authorLabel)}
+                        {authorAvatar ? <img src={authorAvatar} alt={item.authorLabel} width={40} height={40} loading="lazy" decoding="async" className="avatar-img" /> : getInitials(item.authorLabel)}
                       </div>
                       <div>
                         <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", flexWrap: "wrap" }}>
@@ -822,8 +802,17 @@ export default function PantheonFeedView({
                             <strong>🎭 {item.authorLabel}</strong>
                           )}
                           {item.primary_concept_name && <span className="badge badge-cyan">{item.primary_concept_name}</span>}
+                          {(item.author_type === "ai" || item.account_type === "ai") && (
+                            <span className="badge" title="Ex Machina AI persona controlled by Admin">🤖 AI</span>
+                          )}
+                          {item.posted_by_ai_admin_controlled && (
+                            <span className="badge">[Admin Controlled]</span>
+                          )}
                           {item.visibility === "NEIGHBORS" && <span className="badge badge-gold">Neighbors</span>}
                         </div>
+                        {(item.author_type === "ai" || item.account_type === "ai") && (
+                          <div className="caption">Posted by Ex Machina AI</div>
+                        )}
                         <div style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>
                           {item.world_id ? (
                             <>in <a href="#world" onClick={(e) => { e.preventDefault(); onOpenWorld(item.world_id); }} style={{ color: "var(--gold)", textDecoration: "none" }}>{item.world_name}</a> • </>

@@ -12,8 +12,8 @@ router.get("/gods/:godId", optionalAuth, async (req, res) => {
     const isSelf = viewerGodId === godId;
 
     const gRes = await pool.query(
-      `SELECT g.god_id, g.godname, g.domain_name, g.status, g.created_at,
-              p.bio, p.avatar_url, p.cover_url, p.aura_theme,
+      `SELECT g.god_id, g.godname, g.domain_name, g.status, g.account_type, g.created_at,
+              p.bio, p.avatar_url, p.cover_url, p.aura_theme, p.hide_ai_accounts,
               p.profile_visibility, p.concept_visibility, p.world_visibility, p.follower_visibility, p.allow_pm_from,
               p.video_visibility, p.liked_visibility, p.echo_visibility, p.following_visibility, p.comment_visibility, p.activity_visibility,
               dp.balance AS dp_balance, dp.total_earned AS earned_dp,

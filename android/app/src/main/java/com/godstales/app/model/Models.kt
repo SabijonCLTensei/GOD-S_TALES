@@ -21,6 +21,9 @@ data class GodAccount(
     val status: String = "ACTIVE",
     @SerializedName("allow_pm_from") val allowPmFrom: String = "EVERYONE",
     @SerializedName("profile_visibility") val profileVisibility: String = "PUBLIC",
+    @SerializedName("concept_visibility") val conceptVisibility: String = "PUBLIC",
+    @SerializedName("world_visibility") val worldVisibility: String = "PUBLIC",
+    @SerializedName("follower_visibility") val followerVisibility: String = "PUBLIC",
     @SerializedName("video_visibility") val videoVisibility: String = "PUBLIC",
     @SerializedName("liked_visibility") val likedVisibility: String = "PRIVATE",
     @SerializedName("echo_visibility") val echoVisibility: String = "PUBLIC",
@@ -41,7 +44,71 @@ data class ConceptItem(
     val description: String = "",
     @SerializedName("concept_type") val conceptType: String = "BASE",
     @SerializedName("association_role") val associationRole: String = "",
-    @SerializedName("is_admin_only") val isAdminOnly: Boolean = false
+    @SerializedName("is_admin_only") val isAdminOnly: Boolean = false,
+    @SerializedName("god_holders") val godHolders: Int = 0
+)
+
+data class ConceptRelationItem(
+    @SerializedName("relation_id") val relationId: String = "",
+    @SerializedName("source_name") val sourceName: String = "",
+    @SerializedName("secondary_input_name") val secondaryInputName: String? = null,
+    @SerializedName("target_name") val targetName: String = "",
+    @SerializedName("relation_type") val relationType: String = ""
+)
+
+data class DomainRenameHistoryItem(
+    @SerializedName("history_id") val historyId: String = "",
+    @SerializedName("old_domain_name") val oldDomainName: String = "",
+    @SerializedName("new_domain_name") val newDomainName: String = "",
+    @SerializedName("dp_cost") val dpCost: Double = 0.0,
+    @SerializedName("changed_at") val changedAt: String = ""
+)
+
+data class WorldInvitationItem(
+    @SerializedName("invitation_id") val invitationId: String = "",
+    @SerializedName("world_id") val worldId: String = "",
+    @SerializedName("world_name") val worldName: String = "",
+    @SerializedName("inviter_godname") val inviterGodname: String = "",
+    val status: String = "PENDING"
+)
+
+data class BlockedGodItem(
+    @SerializedName("god_id") val godId: String = "",
+    val godname: String = "",
+    @SerializedName("created_at") val createdAt: String = ""
+)
+
+data class DpPackageItem(
+    @SerializedName("package_id") val packageId: String = "",
+    val title: String = "",
+    val description: String = "",
+    @SerializedName("dp_amount") val dpAmount: Double = 0.0,
+    @SerializedName("php_amount") val phpAmount: Double = 0.0
+)
+
+data class DpPackagesResponse(
+    val packages: List<DpPackageItem> = emptyList(),
+    @SerializedName("payment_provider") val paymentProvider: String = "PAYMONGO",
+    @SerializedName("payment_mode") val paymentMode: String = "TEST",
+    @SerializedName("provider_configured") val providerConfigured: Boolean = false,
+    @SerializedName("live_key_blocked") val liveKeyBlocked: Boolean = false,
+    @SerializedName("webhook_configured") val webhookConfigured: Boolean = false
+)
+
+data class DpOrderItem(
+    @SerializedName("order_id") val orderId: String = "",
+    @SerializedName("god_id") val godId: String = "",
+    val godname: String? = null,
+    @SerializedName("dp_amount") val dpAmount: Double = 0.0,
+    @SerializedName("php_amount") val phpAmount: Double = 0.0,
+    @SerializedName("payment_provider") val paymentProvider: String = "PAYMONGO",
+    @SerializedName("provider_tx_id") val providerTxId: String? = null,
+    val status: String = "PENDING",
+    @SerializedName("created_at") val createdAt: String = ""
+)
+
+data class DpOrdersResponse(
+    val orders: List<DpOrderItem> = emptyList()
 )
 
 data class WorldItem(
@@ -431,7 +498,9 @@ data class AdminMetrics(
     @SerializedName("total_gods") val totalGods: Int = 0,
     @SerializedName("total_worlds") val totalWorlds: Int = 0,
     @SerializedName("total_avatars") val totalAvatars: Int = 0,
-    @SerializedName("total_issued_dp") val totalIssuedDp: Double = 0.0
+    @SerializedName("total_issued_dp") val totalIssuedDp: Double = 0.0,
+    @SerializedName("active_lives") val activeLives: Int = 0,
+    @SerializedName("open_reports") val openReports: Int = 0
 )
 
 data class AdminReportItem(
@@ -447,7 +516,8 @@ data class AdminAuditItem(
     @SerializedName("action_type") val actionType: String = "",
     @SerializedName("target_type") val targetType: String = "",
     @SerializedName("target_id") val targetId: String = "",
-    @SerializedName("actor_godname") val actorGodname: String? = null
+    @SerializedName("actor_godname") val actorGodname: String? = null,
+    @SerializedName("created_at") val createdAt: String = ""
 )
 
 data class AdminOverviewResponse(
@@ -456,6 +526,10 @@ data class AdminOverviewResponse(
     val gods: List<GodAccount> = emptyList(),
     @SerializedName("audit_logs") val auditLogs: List<AdminAuditItem> = emptyList(),
     val games: List<PaasGameItem> = emptyList(),
+    @SerializedName("dp_orders") val dpOrders: List<DpOrderItem> = emptyList(),
+    @SerializedName("live_streams") val liveStreams: List<Map<String, Any>> = emptyList(),
+    val policies: Map<String, Any> = emptyMap(),
+    @SerializedName("system_status") val systemStatus: Map<String, Any> = emptyMap(),
     val metrics: AdminMetrics = AdminMetrics()
 )
 
@@ -487,7 +561,8 @@ data class AuthResponse(
 )
 
 data class ConceptsResponse(
-    val concepts: List<ConceptItem> = emptyList()
+    val concepts: List<ConceptItem> = emptyList(),
+    val relations: List<ConceptRelationItem> = emptyList()
 )
 
 data class DashboardResponse(
@@ -497,7 +572,10 @@ data class DashboardResponse(
     val stats: Map<String, Int> = emptyMap(),
     @SerializedName("my_worlds") val myWorlds: List<WorldItem> = emptyList(),
     @SerializedName("my_avatars") val myAvatars: List<MyAvatarSummary> = emptyList(),
-    @SerializedName("delegated_tasks") val delegatedTasks: List<DelegatedTaskItem> = emptyList()
+    @SerializedName("delegated_tasks") val delegatedTasks: List<DelegatedTaskItem> = emptyList(),
+    @SerializedName("domain_history") val domainHistory: List<DomainRenameHistoryItem> = emptyList(),
+    @SerializedName("pending_invitations") val pendingInvitations: List<WorldInvitationItem> = emptyList(),
+    val policies: Map<String, Map<String, Any>> = emptyMap()
 )
 
 data class WorldsListResponse(
@@ -567,10 +645,12 @@ data class SearchResponse(
 data class SocialOverviewResponse(
     val neighbors: List<NeighborItem> = emptyList(),
     val angels: List<AngelItem> = emptyList(),
-    val following: List<AngelItem> = emptyList()
+    val following: List<AngelItem> = emptyList(),
+    val blocked: List<BlockedGodItem> = emptyList()
 )
 data class LedgerResponse(
-    val transactions: List<DpTransactionItem> = emptyList()
+    val transactions: List<DpTransactionItem> = emptyList(),
+    @SerializedName("gift_policy") val giftPolicy: Map<String, Any> = emptyMap()
 )
 data class NotificationsResponse(
     val notifications: List<NotificationItem> = emptyList()

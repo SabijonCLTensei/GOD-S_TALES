@@ -1,4 +1,4 @@
-name: Build and Release Android APK
+name: Build and Release Android APKs
 
 on:
   push:
@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 jobs:
-  build-and-release:
+  build-kotlin-apk:
     runs-on: ubuntu-latest
 
     defaults:
@@ -29,13 +29,96 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Build Debug APK
+      - name: Build Kotlin Debug APK
         run: ./gradlew assembleDebug
 
-      - name: Create GitHub Release and Upload APK
+      - name: Rename Kotlin APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/gods-tales-kotlin-debug.apk
+
+      - name: Upload Kotlin APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gods-tales-kotlin-apk
+          path: android/app/build/outputs/apk/debug/gods-tales-kotlin-debug.apk
+
+  build-capacitor-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Android SDK (API 35 / build-tools 35.0.0)
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android 35 SDK components
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Install and Build Web (1:1 Source of Truth)
+        env:
+          VITE_API_URL: https://api.godstales.dpdns.org
+        run: |
+          npm --prefix web ci
+          npm --prefix web run build
+
+      - name: Mirror web/dist to capacitor-android/www
+        run: |
+          rm -rf capacitor-android/www
+          mkdir -p capacitor-android/www
+          cp -r web/dist/. capacitor-android/www/
+
+      - name: Install Capacitor deps and sync Android
+        run: |
+          npm --prefix capacitor-android ci
+          cd capacitor-android && npx cap sync android
+
+      - name: Build Capacitor Debug APK
+        working-directory: ./capacitor-android/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/gods-tales-capacitor-debug.apk
+
+      - name: Upload Capacitor APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gods-tales-capacitor-apk
+          path: capacitor-android/android/app/build/outputs/apk/debug/gods-tales-capacitor-debug.apk
+
+  release:
+    needs: [build-kotlin-apk, build-capacitor-apk]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download Kotlin APK
+        uses: actions/download-artifact@v4
+        with:
+          name: gods-tales-kotlin-apk
+          path: release-assets
+
+      - name: Download Capacitor APK
+        uses: actions/download-artifact@v4
+        with:
+          name: gods-tales-capacitor-apk
+          path: release-assets
+
+      - name: Create GitHub Release and Upload Both APKs
         uses: softprops/action-gh-release@v1
         with:
-          files: android/app/build/outputs/apk/debug/app-debug.apk
+          files: |
+            release-assets/gods-tales-kotlin-debug.apk
+            release-assets/gods-tales-capacitor-debug.apk
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

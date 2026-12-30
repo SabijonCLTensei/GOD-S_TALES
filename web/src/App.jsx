@@ -1,34 +1,40 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import {
   Crown, Globe, Sparkles, Users, Coins, Compass, Shield, LogOut, Gamepad2, History, Settings
 } from "lucide-react";
 import { api, setToken, resolveMediaUrl } from "./api";
+import { formatDPText } from "./utils/format";
+import SkeletonCard from "./components/SkeletonCard";
 import AuthView from "./components/AuthView";
 import CookieNotice from "./components/CookieNotice";
 import TopUtilityBar from "./components/TopUtilityBar";
-import GodProfileModal from "./components/GodProfileModal";
-import DomainView from "./components/DomainView";
 import HeavenlyView from "./components/HeavenlyView";
-import WorldsView from "./components/WorldsView";
-import SocialView from "./components/SocialView";
-import ConceptsView from "./components/ConceptsView";
-import DivinePowerView from "./components/DivinePowerView";
-import AdminView from "./components/AdminView";
-import GameArcadeView from "./components/GameArcadeView";
-import ActivityHistoryView from "./components/ActivityHistoryView";
-import YouTubeMusicPlayer from "./components/YouTubeMusicPlayer";
-import LiveStreamModal from "./components/LiveStreamModal";
-import InstagramView from "./components/InstagramView";
-import FacebookModeView from "./components/FacebookModeView";
 import ModeSwitcher from "./components/ModeSwitcher";
-import WhisperCallModal from "./components/WhisperCallModal";
 import SavedAccountsPanel, { getSavedAccounts, rememberAccount, removeSavedAccount } from "./components/SavedAccountsPanel";
 import { LiveStatusContext } from "./utils/liveStatusContext";
 import { getInitials } from "./utils/cosmicArt";
 import { callClient } from "./utils/callClient";
 import { registerServiceWorker, showLocalBrowserNotification } from "./utils/pushNotifications";
-import VideoPlayer from "./components/VideoPlayer";
-import DemoSandbox from "./DemoSandbox";
+
+// Lazy-load non-initial views & modals to keep Slow-3G initial JS small
+const GodProfileModal = lazy(() => import("./components/GodProfileModal"));
+const DomainView = lazy(() => import("./components/DomainView"));
+const WorldsView = lazy(() => import("./components/WorldsView"));
+const SocialView = lazy(() => import("./components/SocialView"));
+const ConceptsView = lazy(() => import("./components/ConceptsView"));
+const DivinePowerView = lazy(() => import("./components/DivinePowerView"));
+const AdminView = lazy(() => import("./components/AdminView"));
+const GameArcadeView = lazy(() => import("./components/GameArcadeView"));
+const ActivityHistoryView = lazy(() => import("./components/ActivityHistoryView"));
+const YouTubeMusicPlayer = lazy(() => import("./components/YouTubeMusicPlayer"));
+const LiveStreamModal = lazy(() => import("./components/LiveStreamModal"));
+const InstagramView = lazy(() => import("./components/InstagramView"));
+const FacebookModeView = lazy(() => import("./components/FacebookModeView"));
+const WhisperCallModal = lazy(() => import("./components/WhisperCallModal"));
+const VideoPlayer = lazy(() => import("./components/VideoPlayer"));
+const DemoSandbox = lazy(() => import("./DemoSandbox"));
+
+const LazyFallback = () => <SkeletonCard variant="list" count={2} />;
 
 const VALID_TABS = new Set(["DOMAIN", "HEAVENLY", "WORLDS", "GAMES", "ACTIVITY", "SOCIAL", "CONCEPTS", "DP", "ADMIN"]);
 
@@ -447,7 +453,11 @@ export default function App() {
   }), [liveGodMap]);
 
   if (sandboxMode) {
-    return <DemoSandbox onExitSandbox={() => setSandboxMode(false)} />;
+    return (
+      <Suspense fallback={<LazyFallback />}>
+        <DemoSandbox onExitSandbox={() => setSandboxMode(false)} />
+      </Suspense>
+    );
   }
 
   if (booting) {
@@ -513,7 +523,7 @@ export default function App() {
         <div>
           <h2 className="brand-title">GOD'S TALES</h2>
           <div style={{ fontSize: "0.82rem", color: "var(--text-muted)" }}>
-            {activeGod.godname} • <span style={{ color: "var(--gold)" }}>{Number(activeGod.dp_balance).toFixed(1)} DP</span>
+            {activeGod.godname} • <span className="tabular-nums">{formatDPText(activeGod.dp_balance)}</span>
           </div>
         </div>
 
@@ -581,6 +591,7 @@ export default function App() {
           topBarVariant === "CLASSIC_FEED" ? null : topUtilityBar
         )}
 
+        <Suspense fallback={<LazyFallback />}>
         {activeTab === "DOMAIN" && (
           <DomainView
             dashboard={dashboard}
@@ -691,8 +702,11 @@ export default function App() {
         {activeTab === "ADMIN" && activeGod.is_admin && (
           <AdminView notify={notify} onRefreshDashboard={refreshAll} />
         )}
+        </Suspense>
       </main>
 
+      {profileModalGodId && (
+      <Suspense fallback={null}>
       <GodProfileModal
         godId={profileModalGodId}
         onClose={() => setProfileModalGodId(null)}
@@ -704,6 +718,8 @@ export default function App() {
         onRefreshDashboard={refreshAll}
         notify={notify}
       />
+      </Suspense>
+      )}
 
       {deepLinkPost && (
         <div className="modal-backdrop" onClick={() => setDeepLinkPost(null)}>
@@ -712,7 +728,7 @@ export default function App() {
               <h3 style={{ margin: 0 }}>Post Destination</h3>
               <button className="btn" onClick={() => setDeepLinkPost(null)}>Close</button>
             </div>
-            {deepLinkData.loading && <p style={{ color: "var(--text-muted)" }}>Loading post…</p>}
+            {deepLinkData.loading && <SkeletonCard variant="detail" />}
             {deepLinkData.error && <p style={{ color: "var(--rose)" }}>{deepLinkData.error}</p>}
             {deepLinkData.post && (
               <div>
@@ -729,6 +745,7 @@ export default function App() {
                 {deepLinkData.post.body && <p style={{ lineHeight: 1.55 }}>{deepLinkData.post.body}</p>}
                 {deepLinkData.post.media_url && deepLinkData.post.post_type === "VIDEO" && (
                   <div style={{ width: "100%", height: "min(60vh, 420px)", borderRadius: 12, overflow: "hidden", background: "#000" }}>
+                    <Suspense fallback={<LazyFallback />}>
                     <VideoPlayer
                       url={deepLinkData.post.media_url}
                       title={deepLinkData.post.title || "Video"}
@@ -736,10 +753,11 @@ export default function App() {
                       variant="theater"
                       muted={false}
                     />
+                    </Suspense>
                   </div>
                 )}
                 {deepLinkData.post.media_url && deepLinkData.post.post_type === "IMAGE" && (
-                  <img src={resolveMediaUrl(deepLinkData.post.media_url)} alt={deepLinkData.post.title || "Post media"} style={{ width: "100%", borderRadius: 10, maxHeight: 340, objectFit: "contain", background: "#000" }} />
+                  <img src={resolveMediaUrl(deepLinkData.post.media_url)} alt={deepLinkData.post.title || "Post media"} width={640} height={340} loading="lazy" decoding="async" style={{ width: "100%", borderRadius: 10, maxHeight: 340, objectFit: "contain", background: "#000" }} />
                 )}
                 <div style={{ marginTop: "0.85rem" }}>
                   <strong>Comments ({deepLinkData.comments.length})</strong>
@@ -800,7 +818,7 @@ export default function App() {
               border: activeTab === "DOMAIN" ? "2px solid var(--gold)" : "1.5px solid var(--border-subtle)"
             }}
           >
-            {myAvatarSrc ? <img src={myAvatarSrc} alt="Domain" className="avatar-img" /> : getInitials(activeGod.godname)}
+            {myAvatarSrc ? <img src={myAvatarSrc} alt="Domain" width={24} height={24} loading="lazy" decoding="async" className="avatar-img" /> : getInitials(activeGod.godname)}
           </span>
           Domain
         </button>
@@ -816,7 +834,7 @@ export default function App() {
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", padding: "0.5rem 0.65rem", borderRadius: 10, background: "var(--bg-elevated)", marginBottom: "0.75rem" }}>
               <div className="avatar-orb" style={{ width: 36, height: 36 }}>
-                {myAvatarSrc ? <img src={myAvatarSrc} alt={activeGod.godname} className="avatar-img" /> : getInitials(activeGod.godname)}
+                {myAvatarSrc ? <img src={myAvatarSrc} alt={activeGod.godname} width={36} height={36} loading="lazy" decoding="async" className="avatar-img" /> : getInitials(activeGod.godname)}
               </div>
               <div>
                 <strong>{activeGod.godname}</strong>
@@ -856,26 +874,28 @@ export default function App() {
         </div>
       )}
 
-      <YouTubeMusicPlayer notify={notify} />
-      {liveSession && (
-        <LiveStreamModal
-          streamId={liveSession.streamId}
-          mode={liveSession.mode}
-          streamTitle={liveSession.title}
-          hostGod={liveSession.hostGod}
-          currentGod={activeGod}
-          onClose={() => setLiveSession(null)}
-          notify={notify}
-        />
-      )}
-      {callSession && (
-        <WhisperCallModal
-          callSession={callSession}
-          activeGod={activeGod}
-          onClose={() => setCallSession(null)}
-          notify={notify}
-        />
-      )}
+      <Suspense fallback={null}>
+        <YouTubeMusicPlayer notify={notify} />
+        {liveSession && (
+          <LiveStreamModal
+            streamId={liveSession.streamId}
+            mode={liveSession.mode}
+            streamTitle={liveSession.title}
+            hostGod={liveSession.hostGod}
+            currentGod={activeGod}
+            onClose={() => setLiveSession(null)}
+            notify={notify}
+          />
+        )}
+        {callSession && (
+          <WhisperCallModal
+            callSession={callSession}
+            activeGod={activeGod}
+            onClose={() => setCallSession(null)}
+            notify={notify}
+          />
+        )}
+      </Suspense>
       {showAccountSettings && (
         <div className="modal-backdrop" onClick={() => {
           if (deletingAccount) return;
@@ -921,7 +941,7 @@ export default function App() {
                     <button className="btn" type="button" disabled={deletingAccount} onClick={() => {
                       setShowDeletionOptions(false);
                       setDeletionConfirmation("");
-                    }}>Cancel</button>
+                    }}>Cancel Payment</button>
                     <button
                       className="btn"
                       type="button"

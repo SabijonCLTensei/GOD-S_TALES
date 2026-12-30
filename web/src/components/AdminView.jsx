@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { api, resolveMediaUrl } from "../api";
+import { formatDPText, formatPeso } from "../utils/format";
 import AdminSecurityPanels from "./AdminSecurityPanels";
 
 const CATEGORIES = [
@@ -239,7 +240,7 @@ export default function AdminView({ notify, onRefreshDashboard }) {
             </div>
             <div className="card" style={{ marginBottom: 0 }}>
               <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>TOTAL ISSUED DP</div>
-              <div style={{ fontSize: "1.4rem", fontWeight: 800, color: "var(--gold)" }}>{Number(overview.metrics.total_issued_dp).toFixed(1)}</div>
+              <div className="tabular-nums" style={{ fontSize: "1.4rem", fontWeight: 800 }}>{formatDPText(overview.metrics.total_issued_dp, { compact: false })}</div>
             </div>
           </div>
           <div className="card">
@@ -277,7 +278,7 @@ export default function AdminView({ notify, onRefreshDashboard }) {
                   <tr key={g.god_id} style={{ borderBottom: "1px solid var(--border-subtle)" }}>
                     <td style={{ padding: "0.5rem" }}><strong>{g.godname}</strong></td>
                     <td>{g.domain_name}</td>
-                    <td style={{ color: "var(--gold)" }}>{Number(g.dp_balance).toFixed(1)} DP</td>
+                    <td className="tabular-nums">{formatDPText(g.dp_balance)}</td>
                     <td>{g.is_admin ? `ADMIN (${g.admin_aspect || "ALL"})` : "GOD"}</td>
                     <td><span className={`badge ${g.status === "ACTIVE" ? "badge-emerald" : "badge-rose"}`}>{g.status}</span></td>
                     <td>
@@ -437,7 +438,7 @@ export default function AdminView({ notify, onRefreshDashboard }) {
               <label className="label">Target God</label>
               <select className="select" value={dpTargetGodId} onChange={(e) => setDpTargetGodId(e.target.value)}>
                 {(overview.gods || []).map((g) => (
-                  <option key={g.god_id} value={g.god_id}>{g.godname} ({Number(g.dp_balance).toFixed(1)} DP)</option>
+                  <option key={g.god_id} value={g.god_id}>{g.godname} ({formatDPText(g.dp_balance)})</option>
                 ))}
               </select>
               <div className="grid-2" style={{ gap: "0.6rem" }}>
@@ -469,7 +470,7 @@ export default function AdminView({ notify, onRefreshDashboard }) {
             ) : overview.dp_orders.map((ord) => (
               <div key={ord.order_id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "0.5rem 0", borderBottom: "1px solid var(--border-subtle)", fontSize: "0.84rem", gap: "0.5rem", flexWrap: "wrap" }}>
                 <div>
-                  <strong>{ord.godname}</strong> • {Number(ord.dp_amount).toLocaleString()} DP (₱{Number(ord.php_amount).toFixed(2)})
+                  <strong>{ord.godname}</strong> • <span className="tabular-nums">{formatDPText(ord.dp_amount, { compact: false })} ({formatPeso(ord.php_amount)})</span>
                   <div style={{ fontSize: "0.72rem", color: "var(--text-muted)" }}>{ord.payment_provider} • {ord.status}</div>
                 </div>
                 {ord.status === "COMPLETED" && (
@@ -585,6 +586,15 @@ export default function AdminView({ notify, onRefreshDashboard }) {
       {/* 13. SYSTEM CONFIGURATION */}
       {activeCategory === "13. System Configuration" && (
         <div className="grid-2">
+          <div className="card" style={{ gridColumn: "1 / -1", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+            <div>
+              <strong>Ex Machina AI Personas (Offline Admin Panel)</strong>
+              <div className="caption">Separate AI persona control panel, draft approval queue, PAUSE ALL kill switch, and immutable audit log.</div>
+            </div>
+            <a href="/admin/ex-machina.html" className="btn btn-primary tap-target" style={{ textDecoration: "none" }}>
+              Open Ex Machina Panel
+            </a>
+          </div>
           {renderPolicyEditor("OD-03_ANGEL_FOLLOW_COST", "Angel Follow Cost", "DP cost for ascending as an Angel.")}
           {renderPolicyEditor("OD-04_POST_REWARD", "Post & Reaction DP Rewards", "Set DP rewards for text/media posts and reactions, plus the daily reward cap.")}
           {renderPolicyEditor("OD-05_DOMAIN_RENAME", "Domain Rename Policy", "Set free edits, the DP rename cost, and the alternate Angel threshold.")}

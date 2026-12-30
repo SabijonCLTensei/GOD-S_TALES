@@ -8,7 +8,9 @@ const request = require("supertest");
 
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "gods-tales-storage-"));
 const mediaRoot = path.join(tempRoot, "media");
+process.env.NODE_ENV = "test";
 process.env.USE_EMBEDDED_DB = "true";
+delete process.env.EMBEDDED_DB_DIR;
 process.env.MEDIA_STORAGE_ROOT = mediaRoot;
 process.env.UPLOAD_DIR = path.join(mediaRoot, "uploads");
 process.env.PAYMONGO_SECRET_KEY = "sk_test_storage_suite";

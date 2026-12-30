@@ -1,0 +1,5 @@
+{
+  "append_only": true,
+  "note": "Live server audit log is stored immutably in PostgreSQL/PGlite table ai_audit_log (no DELETE endpoint).",
+  "entries": []
+}

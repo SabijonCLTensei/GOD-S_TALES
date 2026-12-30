@@ -234,15 +234,24 @@ function verifyWebhookSignature(rawPayload, signatureHeader, secret, liveMode) {
   return crypto.timingSafeEqual(a, b);
 }
 
+function getPayMongoTestKey() {
+  const raw = (process.env.PAYMONGO_SECRET_KEY || "").trim();
+  if (!raw) return { key: "", blockedLive: false };
+  if (raw.startsWith("sk_live_")) return { key: "", blockedLive: true };
+  return { key: raw.startsWith("sk_test_") ? raw : "", blockedLive: false };
+}
+
 // GET /api/dp/packages — Configurable DP purchasing packages (Admin-managed via platform_setting)
 router.get("/packages", async (_req, res) => {
   const packages = await getConfiguredPackages();
-  const providerConfigured = Boolean((process.env.PAYMONGO_SECRET_KEY || "").trim());
+  const { key, blockedLive } = getPayMongoTestKey();
   const webhookConfigured = Boolean(getWebhookSecret());
   return res.json({
     packages,
     payment_provider: "PAYMONGO",
-    provider_configured: providerConfigured,
+    payment_mode: "TEST",
+    provider_configured: Boolean(key),
+    live_key_blocked: blockedLive,
     webhook_configured: webhookConfigured
   });
 });
@@ -287,10 +296,19 @@ router.post("/purchase/initiate", requireAuth, async (req, res) => {
     );
     const order = ins.rows[0];
 
-    const paymongoKey = (process.env.PAYMONGO_SECRET_KEY || "").trim();
+    const { key: paymongoKey, blockedLive } = getPayMongoTestKey();
+    if (blockedLive) {
+      return res.status(503).json({
+        error: "Live PayMongo keys are disabled. Configure an sk_test_ key for test mode only.",
+        order,
+        provider_configured: false,
+        live_key_blocked: true,
+        checkout_url: null
+      });
+    }
     if (!paymongoKey) {
       return res.status(201).json({
-        message: "Order recorded as PENDING. Live payment provider credentials (PAYMONGO_SECRET_KEY) are not configured yet — DP will NOT be credited until payment is verified.",
+        message: "Order recorded as PENDING. PayMongo test credentials (PAYMONGO_SECRET_KEY=sk_test_...) are not configured yet — DP will NOT be credited until payment is verified.",
         order,
         provider_configured: false,
         checkout_url: null
@@ -365,13 +383,19 @@ router.post("/purchase/webhook", async (req, res) => {
     const event = req.body?.data;
     const eventAttributes = event?.attributes || {};
     const liveMode = eventAttributes.livemode === true;
+    if (liveMode) {
+      return res.status(401).json({ error: "Live PayMongo webhooks are disabled in test-only mode." });
+    }
+    const { key: testKey, blockedLive } = getPayMongoTestKey();
+    if (blockedLive) {
+      return res.status(503).json({ error: "Live PayMongo keys are disabled. Configure an sk_test_ key for test mode only." });
+    }
     const sigHeader = req.headers["paymongo-signature"] || "";
-    if (!verifyWebhookSignature(req.rawBody, sigHeader, secret, liveMode)) {
+    if (!verifyWebhookSignature(req.rawBody, sigHeader, secret, false)) {
       return res.status(401).json({ error: "Invalid webhook signature." });
     }
-
-    if (String(process.env.PAYMONGO_SECRET_KEY || "").startsWith("sk_live_") !== liveMode) {
-      return res.status(401).json({ error: "Webhook mode does not match the configured PayMongo key." });
+    if (!testKey) {
+      return res.status(401).json({ error: "PayMongo test key (sk_test_) is not configured for webhook verification." });
     }
     if (eventAttributes.type !== "checkout_session.payment.paid") {
       return res.json({ message: "Signed event acknowledged; no DP purchase action was needed." });

@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -354,7 +355,22 @@ fun GameArcadeScreen(
     var periodLeaders by remember { mutableStateOf<List<GameLeaderboardEntry>>(emptyList()) }
     var activeSession by remember { mutableStateOf<GameSessionItem?>(null) }
     var gameHistory by remember { mutableStateOf<List<GameHistoryItem>>(emptyList()) }
+    var serverGames by remember { mutableStateOf<List<PaasGameItem>?>(null) }
     var activeGame by remember { mutableStateOf(repo.games.firstOrNull { it.status == "APPROVED" } ?: repo.games.firstOrNull()) }
+
+    LaunchedEffect(categoryFilter, searchQuery) {
+        if (categoryFilter == "ALL" && searchQuery.isBlank()) {
+            serverGames = null
+            return@LaunchedEffect
+        }
+        kotlinx.coroutines.delay(220)
+        runCatching {
+            ApiClient.service.listGames(
+                category = if (categoryFilter == "ALL") null else categoryFilter,
+                q = searchQuery.trim().ifBlank { null }
+            ).games
+        }.onSuccess { serverGames = it }
+    }
 
     LaunchedEffect(initialGameId, repo.games.size) {
         if (!initialGameId.isNullOrBlank()) {
@@ -398,6 +414,8 @@ fun GameArcadeScreen(
     var runtimeType by remember { mutableStateOf("SANDBOX_HTML") }
     var forgeCategory by remember { mutableStateOf("CASUAL") }
     var forgeOrientation by remember { mutableStateOf("RESPONSIVE") }
+    var forgeConceptId by remember { mutableStateOf(repo.allConcepts.firstOrNull()?.id.orEmpty()) }
+    var forgeVersion by remember { mutableStateOf("1.0.0") }
     var controlsHint by remember { mutableStateOf("") }
     var appUrl by remember { mutableStateOf("") }
     var htmlBundle by remember { mutableStateOf(ANDROID_STARTER_GAME_HTML) }
@@ -467,10 +485,10 @@ fun GameArcadeScreen(
                         if (gameHistory.isEmpty()) {
                             Text("No games played yet.", style = MaterialTheme.typography.bodySmall, color = TuxColors.TextTertiary)
                         } else {
-                            gameHistory.take(8).forEach { h ->
+                            gameHistory.take(20).forEach { h ->
                                 Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("${h.gameTitle} • ${h.score} pts", style = MaterialTheme.typography.bodySmall, color = TuxColors.TextHigh)
-                                    Text(if (h.dpAwarded > 0) "+${h.dpAwarded.toInt()} DP" else "—", style = MaterialTheme.typography.labelSmall, color = TuxColors.AccentGold)
+                                    Text("${h.gameTitle} • ${h.outcome} • ${h.score} pts", style = MaterialTheme.typography.bodySmall, color = TuxColors.TextHigh)
+                                    Text(if (h.dpAwarded > 0) "+${String.format("%.1f", h.dpAwarded)} DP" else "—", style = MaterialTheme.typography.labelSmall, color = TuxColors.AccentGold)
                                 }
                             }
                         }
@@ -564,7 +582,7 @@ fun GameArcadeScreen(
                         Icon(Icons.Default.EmojiEvents, contentDescription = null, tint = TuxColors.AccentGold, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            if (showLeaders) "Hide Leaderboard" else "Leaderboard (${leaders.size})",
+                            if (showLeaders) "Hide Leaderboard" else "Leaderboard (${if (periodLeaders.isNotEmpty()) periodLeaders.size else leaders.size})",
                             color = TuxColors.AccentGold,
                             style = MaterialTheme.typography.labelMedium
                         )
@@ -613,7 +631,7 @@ fun GameArcadeScreen(
             )
         }
 
-        val filteredGames = repo.games.filter { gm ->
+        val filteredGames = serverGames ?: repo.games.filter { gm ->
             (categoryFilter == "ALL" || gm.category.equals(categoryFilter, ignoreCase = true)) &&
                 (searchQuery.isBlank() ||
                     gm.title.contains(searchQuery.trim(), ignoreCase = true) ||
@@ -690,12 +708,30 @@ fun GameArcadeScreen(
 
                 OutlinedTextField(value = controlsHint, onValueChange = { controlsHint = it }, label = { Text("Controls Hint (e.g. Tap / Joystick)") }, colors = tuxTextFieldColors(), modifier = Modifier.fillMaxWidth())
 
+                OutlinedTextField(value = forgeVersion, onValueChange = { forgeVersion = it }, label = { Text("Version (e.g. 1.0.0)") }, singleLine = true, colors = tuxTextFieldColors(), modifier = Modifier.fillMaxWidth())
+
+                if (repo.allConcepts.isNotEmpty()) {
+                    Text("Concept Alignment", style = MaterialTheme.typography.labelSmall, color = TuxColors.TextSecondary)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(repo.allConcepts, key = { it.id }) { c ->
+                            FilterChip(
+                                selected = forgeConceptId == c.id,
+                                onClick = { forgeConceptId = c.id },
+                                label = { Text(c.name, fontSize = 11.sp) }
+                            )
+                        }
+                    }
+                }
+
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = dpReward, onValueChange = { dpReward = it }, label = { Text("DP / Win") }, colors = tuxTextFieldColors(), modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = dailyCap, onValueChange = { dailyCap = it }, label = { Text("Daily Cap") }, colors = tuxTextFieldColors(), modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = dpReward, onValueChange = { dpReward = it }, label = { Text("DP / Win (1–25)") }, colors = tuxTextFieldColors(), modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = dailyCap, onValueChange = { dailyCap = it }, label = { Text("Daily Cap (1–20)") }, colors = tuxTextFieldColors(), modifier = Modifier.weight(1f))
                 }
 
                 if (runtimeType == "SANDBOX_HTML") {
+                    TextButton(onClick = { htmlBundle = ANDROID_STARTER_GAME_HTML; onNotify("Starter template reloaded.") }) {
+                        Text("Reload Starter Template", color = TuxColors.AccentCyan, fontSize = 12.sp)
+                    }
                     OutlinedTextField(
                         value = htmlBundle,
                         onValueChange = { htmlBundle = it },
@@ -723,24 +759,29 @@ fun GameArcadeScreen(
 
                 Button(
                     onClick = {
-                        if (title.isBlank()) {
-                            onNotify("Game title is required.")
-                            return@Button
+                        val rewardNum = dpReward.toDoubleOrNull()
+                        val capNum = dailyCap.toIntOrNull()
+                        when {
+                            title.isBlank() -> { onNotify("Game title is required."); return@Button }
+                            rewardNum == null || rewardNum < 1.0 || rewardNum > 25.0 -> { onNotify("DP/Win must be between 1 and 25."); return@Button }
+                            capNum == null || capNum < 1 || capNum > 20 -> { onNotify("Daily win cap must be between 1 and 20."); return@Button }
+                            runtimeType == "SANDBOX_HTML" && htmlBundle.isBlank() -> { onNotify("HTML5 bundle is required."); return@Button }
+                            runtimeType != "SANDBOX_HTML" && appUrl.isBlank() -> { onNotify("Game URL or uploaded HTML file is required."); return@Button }
                         }
                         scope.launch {
-                            val conceptId = repo.allConcepts.firstOrNull()?.id
                             val msg = repo.deployGame(
                                 title = title.trim(),
                                 description = desc.trim(),
-                                conceptId = conceptId,
+                                conceptId = forgeConceptId.ifBlank { repo.allConcepts.firstOrNull()?.id },
                                 runtimeType = runtimeType,
                                 appUrl = appUrl.trim(),
                                 htmlBundle = htmlBundle,
-                                dpReward = dpReward.toDoubleOrNull() ?: 5.0,
-                                dailyCap = dailyCap.toIntOrNull() ?: 5,
+                                dpReward = rewardNum,
+                                dailyCap = capNum,
                                 category = forgeCategory,
                                 orientation = forgeOrientation,
-                                controlsHint = controlsHint.trim()
+                                controlsHint = controlsHint.trim(),
+                                version = forgeVersion.trim().ifBlank { "1.0.0" }
                             )
                             onNotify(msg)
                             title = ""

@@ -5,6 +5,7 @@ import MediaUploadPicker from "./MediaUploadPicker";
 import DeveloperServerCard from "./DeveloperServerCard";
 import VideoPlayer from "./VideoPlayer";
 import { formatRelativeTime, getAuraBannerStyle, getConceptGradient, getInitials } from "../utils/cosmicArt";
+import { DP_PER_PESO_DEFAULT, dpToPeso, formatDP, formatNumber, formatPeso } from "../utils/format";
 
 export default function DomainView({
   dashboard,
@@ -37,6 +38,7 @@ export default function DomainView({
   const [followingVis, setFollowingVis] = useState(god.following_visibility || "PUBLIC");
   const [commentVis, setCommentVis] = useState(god.comment_visibility || "PUBLIC");
   const [activityVis, setActivityVis] = useState(god.activity_visibility || "PRIVATE");
+  const [hideAiAccounts, setHideAiAccounts] = useState(Boolean(god.hide_ai_accounts));
   const [invAvatarName, setInvAvatarName] = useState("");
   const [vaultFilter, setVaultFilter] = useState("ALL");
   const [previewBookmark, setPreviewBookmark] = useState(null);
@@ -143,27 +145,75 @@ export default function DomainView({
     setPreviewBookmark(bm);
   };
 
+  const [avatarFailed, setAvatarFailed] = useState(false);
+  const profileDirty =
+    editBio !== (god.bio || "") ||
+    avatarUrl.trim() !== (god.avatar_url || "").trim() ||
+    coverUrl.trim() !== (god.cover_url || "").trim() ||
+    auraTheme !== (god.aura_theme || "CELESTIAL_GOLD") ||
+    profileVis !== (god.profile_visibility || "PUBLIC") ||
+    conceptVis !== (god.concept_visibility || "PUBLIC") ||
+    worldVis !== (god.world_visibility || "PUBLIC") ||
+    followerVis !== (god.follower_visibility || "PUBLIC") ||
+    allowPm !== (god.allow_pm_from || "EVERYONE") ||
+    videoVis !== (god.video_visibility || "PUBLIC") ||
+    likedVis !== (god.liked_visibility || "PRIVATE") ||
+    echoVis !== (god.echo_visibility || "PUBLIC") ||
+    followingVis !== (god.following_visibility || "PUBLIC") ||
+    commentVis !== (god.comment_visibility || "PUBLIC") ||
+    activityVis !== (god.activity_visibility || "PRIVATE");
   const primaryConcept = (dashboard.concepts || []).find((c) => c.association_role === "PRIMARY");
   const resolvedAvatar = resolveMediaUrl(god.avatar_url);
   const resolvedCover = resolveMediaUrl(god.cover_url);
+  const dpFmt = formatDP(god.dp_balance);
 
   return (
     <div>
-      <div className="card" style={{ ...getAuraBannerStyle(god.aura_theme), borderColor: "rgba(245,196,81,0.45)" }}>
-        {resolvedCover && <img src={resolvedCover} alt="Domain Cover" className="domain-cover-banner" />}
+      <div className="card" style={getAuraBannerStyle(god.aura_theme)}>
+        {resolvedCover && <img src={resolvedCover} alt="Domain Cover" width={800} height={180} loading="lazy" decoding="async" className="domain-cover-banner" />}
         <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: "1rem", alignItems: "center" }}>
-          <div style={{ display: "flex", gap: "0.9rem", alignItems: "center" }}>
-            <div className="avatar-orb" style={{ width: 66, height: 66, fontSize: "1.3rem", background: getConceptGradient(primaryConcept?.name).background, border: "2px solid var(--gold)" }}>
-              {resolvedAvatar ? <img src={resolvedAvatar} alt={god.godname} className="avatar-img" /> : getInitials(god.godname)}
+          <div style={{ display: "flex", gap: "12px", alignItems: "center", flexWrap: "wrap" }}>
+            <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
+              <div className="dp-badge-wrap" title={`${dpFmt.full} · ${formatNumber(DP_PER_PESO_DEFAULT * 100)} DP = ${formatPeso(100)}`}>
+                <span className="dp-badge">{dpFmt.text}</span>
+                <span className="dp-value-hint">{formatPeso(dpToPeso(god.dp_balance))} value</span>
+              </div>
+              <a
+                href="#change-photo"
+                onClick={(e) => {
+                  e.preventDefault();
+                  document.getElementById("domain-profile-settings")?.scrollIntoView({ behavior: "smooth" });
+                }}
+                className="avatar-upload-trigger profile-dp-to-avatar"
+                aria-label="Change Photo"
+              >
+                <div className="avatar-orb avatar-profile" style={{ background: getConceptGradient(primaryConcept?.name).background }}>
+                  {resolvedAvatar && !avatarFailed ? (
+                    <img src={resolvedAvatar} alt={god.godname} width={96} height={96} loading="lazy" decoding="async" className="avatar-img" onError={() => setAvatarFailed(true)} />
+                  ) : getInitials(god.godname)}
+                </div>
+                <span className="avatar-upload-overlay">📷 Change Photo</span>
+              </a>
+              <button
+                type="button"
+                className="btn tap-target"
+                style={{ marginTop: 8, fontSize: "0.78rem" }}
+                onClick={() => document.getElementById("domain-profile-settings")?.scrollIntoView({ behavior: "smooth" })}
+              >
+                Change Photo
+              </button>
             </div>
-            <div>
-              <span className="badge badge-gold">DOMAIN: {god.domain_name}</span>{" "}
+            <div className="profile-avatar-to-name">
+              <span className="badge">DOMAIN: {god.domain_name}</span>{" "}
               <span className="badge">{god.aura_theme}</span>
-              <h1 style={{ margin: "0.35rem 0 0.2rem" }}>{god.godname}</h1>
-              <p style={{ color: "#cbd5e1", margin: 0 }}>{god.bio}</p>
+              <h1 style={{ margin: "0.35rem 0 0.2rem" }}>
+                {god.godname}{" "}
+                {god.is_admin && <span className="crown-premium" title="Premium / Sovereign User" aria-label="Premium User">👑</span>}
+              </h1>
+              <p style={{ color: "#e5e7eb", margin: 0 }}>{god.bio}</p>
             </div>
           </div>
-          <div style={{ display: "flex", gap: "0.5rem", alignItems: "flex-start" }}>
+          <div style={{ display: "flex", gap: "8px", alignItems: "flex-start", flexWrap: "wrap" }}>
             <input
               className="input"
               style={{ width: 210, marginTop: 0 }}
@@ -171,28 +221,29 @@ export default function DomainView({
               value={newDomainName}
               onChange={(e) => setNewDomainName(e.target.value)}
             />
-            <button className="btn" onClick={handleRename}>
-              Rename ({isFreeRename ? "Free" : `${renamePolicy.dp_cost} DP / ${renamePolicy.alt_angel_threshold} Angels`})
+            <button className="btn tap-target" onClick={handleRename}>
+              Rename ({isFreeRename ? "Free" : `${formatNumber(renamePolicy.dp_cost)} DP / ${formatNumber(renamePolicy.alt_angel_threshold)} Angels`})
             </button>
           </div>
         </div>
 
         <div className="grid-4" style={{ marginTop: "1.25rem" }}>
           <div className="card" style={{ marginBottom: 0 }}>
-            <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>PRIMARY CONCEPT</div>
+            <div className="caption">PRIMARY CONCEPT</div>
             <div style={{ fontSize: "1.25rem", fontWeight: 800, color: "var(--cyan)" }}>{primaryConcept?.name || "None"}</div>
           </div>
-          <div className="card" style={{ marginBottom: 0 }}>
-            <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>DIVINE POWER</div>
-            <div style={{ fontSize: "1.25rem", fontWeight: 800, color: "var(--gold)" }}>{Number(god.dp_balance).toFixed(1)} DP</div>
+          <div className="card" style={{ marginBottom: 0 }} title={`${dpFmt.full} · ${formatNumber(DP_PER_PESO_DEFAULT * 100)} DP = ${formatPeso(100)}`}>
+            <div className="caption">DIVINE POWER</div>
+            <div className="tabular-nums" style={{ fontSize: "1.25rem", fontWeight: 800 }}>{dpFmt.text}</div>
+            <div className="dp-value-hint">{formatPeso(dpToPeso(god.dp_balance))} value</div>
           </div>
           <div className="card" style={{ marginBottom: 0 }}>
-            <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>ANGELS (FOLLOWERS)</div>
-            <div style={{ fontSize: "1.25rem", fontWeight: 800 }}>{dashboard.stats?.angel_count ?? 0}</div>
+            <div className="caption">ANGELS (FOLLOWERS)</div>
+            <div className="tabular-nums" style={{ fontSize: "1.25rem", fontWeight: 800 }}>{formatNumber(dashboard.stats?.angel_count ?? 0)}</div>
           </div>
           <div className="card" style={{ marginBottom: 0 }}>
-            <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>NEIGHBORS (FRIENDS)</div>
-            <div style={{ fontSize: "1.25rem", fontWeight: 800 }}>{dashboard.stats?.neighbor_count ?? 0}</div>
+            <div className="caption">NEIGHBORS (FRIENDS)</div>
+            <div className="tabular-nums" style={{ fontSize: "1.25rem", fontWeight: 800 }}>{formatNumber(dashboard.stats?.neighbor_count ?? 0)}</div>
           </div>
         </div>
       </div>
@@ -239,7 +290,7 @@ export default function DomainView({
                 <strong>{w.name}</strong> <span className="badge badge-emerald">{w.status}</span>
                 <div style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>Creator • {w.member_count} Avatars</div>
               </div>
-              <button className="btn" onClick={() => onOpenWorld(w.world_id)}>Open</button>
+              <button className="btn tap-target" onClick={() => onOpenWorld(w.world_id)}>Read Story</button>
             </div>
           ))}
           {(dashboard.my_avatars || []).map((a) => (
@@ -414,7 +465,7 @@ export default function DomainView({
       />
 
       {/* PRIVACY, AVATAR & COVER SETTINGS */}
-      <form onSubmit={handleSaveProfile} className="card">
+      <form id="domain-profile-settings" onSubmit={handleSaveProfile} className="card">
         <h3 style={{ marginTop: 0 }}><ImageIcon size={17} color="var(--gold)" /> Domain Avatar, Cover & Privacy Controls</h3>
         <div className="grid-2" style={{ gap: "0.85rem", marginBottom: "0.75rem" }}>
           <MediaUploadPicker
@@ -536,8 +587,34 @@ export default function DomainView({
               <option value="PUBLIC">Public</option>
             </select>
           </div>
+          <div>
+            <label className="label">Ex Machina AI Visibility</label>
+            <label style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 44, marginTop: 4, cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={hideAiAccounts}
+                onChange={async (e) => {
+                  const next = e.target.checked;
+                  setHideAiAccounts(next);
+                  try {
+                    await api.setHideAiAccounts(next);
+                    notify(next ? "AI accounts are now hidden from your feed." : "AI accounts are visible again.");
+                    await onRefresh();
+                  } catch (err) {
+                    setHideAiAccounts(!next);
+                    notify(err.message);
+                  }
+                }}
+                style={{ width: 20, height: 20 }}
+              />
+              <span>Hide AI accounts</span>
+            </label>
+          </div>
         </div>
-        <button className="btn btn-primary" type="submit" style={{ marginTop: "1rem" }}>Save Settings</button>
+        <button className="btn btn-primary tap-target" type="submit" disabled={!profileDirty} style={{ marginTop: "1rem" }}>
+          Save Profile
+        </button>
+        {!profileDirty && <div className="disabled-reason">Change something to enable Save</div>}
       </form>
 
       {previewBookmark && (

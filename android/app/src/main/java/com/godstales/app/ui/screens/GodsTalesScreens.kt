@@ -897,6 +897,7 @@ fun UniverseHomeScaffold(
                     },
                     onOpenArcade = { tabIndex = 2 },
                     onOpenDpLedger = { tabIndex = 5 },
+                    onOpenConcepts = { tabIndex = 9 },
                     onNotify = { statusMessage = it }
                 )
                 5 -> DivinePowerTab(repo, onBack = { tabIndex = 4 }) { statusMessage = it }
@@ -916,6 +917,7 @@ fun UniverseHomeScaffold(
                     onClose = { tabIndex = 7 },
                     onNotify = { statusMessage = it }
                 )
+                9 -> ConceptsScreen(repo, onBack = { tabIndex = 4 }) { statusMessage = it }
             }
 
             // Floating TUX Status Pill Toast
@@ -1087,10 +1089,17 @@ fun DomainTab(
     onOpenWorld: (String) -> Unit,
     onOpenArcade: () -> Unit,
     onOpenDpLedger: () -> Unit,
+    onOpenConcepts: () -> Unit = {},
     onNotify: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val me = repo.currentGod.value ?: return
+    val renamePolicy = repo.dashboardPolicies.value["OD-05_DOMAIN_RENAME"]
+    val freeEdits = (renamePolicy?.get("free_edits") as? Number)?.toInt() ?: 1
+    val renameDpCost = (renamePolicy?.get("dp_cost") as? Number)?.toInt() ?: 500
+    val renameAngelThreshold = (renamePolicy?.get("alt_angel_threshold") as? Number)?.toInt() ?: 50
+    val isFreeRename = me.domainRenameCount < freeEdits
+    var invAvatarName by remember { mutableStateOf("") }
     var subTab by remember { mutableIntStateOf(0) }
     var renameText by remember { mutableStateOf("") }
     var editBio by remember(me.bio) { mutableStateOf(me.bio) }
@@ -1098,6 +1107,9 @@ fun DomainTab(
     var coverUrl by remember(me.coverUrl) { mutableStateOf(me.coverUrl) }
     var auraTheme by remember(me.auraTheme) { mutableStateOf(me.auraTheme) }
     var profileVis by remember(me.profileVisibility) { mutableStateOf(me.profileVisibility) }
+    var conceptVis by remember(me.conceptVisibility) { mutableStateOf(me.conceptVisibility) }
+    var worldVis by remember(me.worldVisibility) { mutableStateOf(me.worldVisibility) }
+    var followerVis by remember(me.followerVisibility) { mutableStateOf(me.followerVisibility) }
     var videoVis by remember(me.videoVisibility) { mutableStateOf(me.videoVisibility) }
     var likedVis by remember(me.likedVisibility) { mutableStateOf(me.likedVisibility) }
     var echoVis by remember(me.echoVisibility) { mutableStateOf(me.echoVisibility) }
@@ -1150,11 +1162,20 @@ fun DomainTab(
                     Text("10:100 DP Ledger", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                 }
                 OutlinedButton(
+                    onClick = onOpenConcepts,
+                    shape = RoundedCornerShape(TuxRadius.pill),
+                    border = BorderStroke(1.dp, TuxColors.AccentCyan.copy(alpha = 0.6f)),
+                    modifier = Modifier.height(38.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp)
+                ) {
+                    Text("Concepts", style = MaterialTheme.typography.labelMedium, color = TuxColors.AccentCyan)
+                }
+                OutlinedButton(
                     onClick = { scope.launch { onNotify(repo.claimDailyCheckin()) } },
                     shape = RoundedCornerShape(TuxRadius.pill),
                     border = BorderStroke(1.dp, TuxColors.BorderControl),
                     modifier = Modifier.height(38.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp)
+                    contentPadding = PaddingValues(horizontal = 12.dp)
                 ) {
                     Text("Daily +5", style = MaterialTheme.typography.labelMedium)
                 }
@@ -1258,19 +1279,110 @@ fun DomainTab(
                 }
 
                 1 -> item {
-                    TuxCard(modifier = Modifier.fillMaxWidth()) {
-                        Text("Owned Concepts", style = MaterialTheme.typography.titleSmall, color = TuxColors.AccentCyan)
-                        Spacer(Modifier.height(6.dp))
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(repo.ownedConcepts) { c ->
-                                TuxBadge(text = c, textColor = TuxColors.AccentGold, containerColor = TuxColors.AccentGoldDim)
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        TuxCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Owned Concepts", style = MaterialTheme.typography.titleSmall, color = TuxColors.AccentCyan)
+                                    TextButton(onClick = onOpenConcepts) { Text("Synthesize / Dictionary →", color = TuxColors.AccentGold, fontSize = 11.sp) }
+                                }
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(repo.ownedConcepts) { c ->
+                                        TuxBadge(text = c, textColor = TuxColors.AccentGold, containerColor = TuxColors.AccentGoldDim)
+                                    }
+                                }
+                                if (repo.angelLinkedConcepts.isNotEmpty()) {
+                                    Spacer(Modifier.height(6.dp))
+                                    Text("Angel-Linked Concepts", style = MaterialTheme.typography.titleSmall, color = TuxColors.TextSecondary)
+                                    repo.angelLinkedConcepts.forEach { link ->
+                                        Text("• $link", style = MaterialTheme.typography.bodySmall, color = TuxColors.TextHigh)
+                                    }
+                                }
+                                if (repo.domainHistory.isNotEmpty()) {
+                                    HorizontalDivider(Modifier.padding(vertical = 4.dp), color = TuxColors.FillSubtle)
+                                    Text("Domain Name History", style = MaterialTheme.typography.titleSmall, color = TuxColors.TextSecondary)
+                                    repo.domainHistory.forEach { h ->
+                                        val costText = if (h.dpCost > 0) "${h.dpCost.toInt()} DP" else "Free / Threshold"
+                                        Text("${h.oldDomainName} → ${h.newDomainName} ($costText)", style = MaterialTheme.typography.bodySmall, color = TuxColors.TextTertiary)
+                                    }
+                                }
                             }
                         }
-                        if (repo.angelLinkedConcepts.isNotEmpty()) {
-                            Spacer(Modifier.height(12.dp))
-                            Text("Angel-Linked Concepts", style = MaterialTheme.typography.titleSmall, color = TuxColors.TextSecondary)
-                            repo.angelLinkedConcepts.forEach { link ->
-                                Text("• $link", style = MaterialTheme.typography.bodySmall, color = TuxColors.TextHigh, modifier = Modifier.padding(top = 4.dp))
+
+                        if (repo.pendingInvitations.isNotEmpty()) {
+                            TuxCard(modifier = Modifier.fillMaxWidth(), borderColor = TuxColors.AccentGold.copy(alpha = 0.45f)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("Pending World Invitations (${repo.pendingInvitations.size})", style = MaterialTheme.typography.titleSmall, color = TuxColors.AccentGold)
+                                    OutlinedTextField(
+                                        value = invAvatarName,
+                                        onValueChange = { invAvatarName = it },
+                                        label = { Text("Avatar Name (optional for Accept)") },
+                                        singleLine = true,
+                                        colors = tuxTextFieldColors(),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    repo.pendingInvitations.forEach { inv ->
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text(inv.worldName, fontWeight = FontWeight.Bold, color = TuxColors.TextPrimary)
+                                                Text("Invited by ${inv.inviterGodname}", style = MaterialTheme.typography.labelSmall, color = TuxColors.TextTertiary)
+                                            }
+                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Button(
+                                                    onClick = {
+                                                        scope.launch {
+                                                            onNotify(repo.respondWorldInvitation(inv.worldId, inv.invitationId, "ACCEPTED", invAvatarName))
+                                                            invAvatarName = ""
+                                                        }
+                                                    },
+                                                    shape = RoundedCornerShape(TuxRadius.pill),
+                                                    colors = ButtonDefaults.buttonColors(containerColor = TuxColors.SuccessEmerald, contentColor = TuxColors.CanvasBlack),
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                    modifier = Modifier.height(32.dp)
+                                                ) { Text("Accept", fontSize = 11.sp) }
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        scope.launch { onNotify(repo.respondWorldInvitation(inv.worldId, inv.invitationId, "DECLINED")) }
+                                                    },
+                                                    shape = RoundedCornerShape(TuxRadius.pill),
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                    modifier = Modifier.height(32.dp)
+                                                ) { Text("Decline", fontSize = 11.sp) }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        TuxCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("My Worlds & My Avatars", style = MaterialTheme.typography.titleSmall, color = TuxColors.AccentGold)
+                                if (repo.myWorlds.isEmpty() && repo.myAvatars.isEmpty()) {
+                                    Text("You haven't created a World or Avatar yet.", style = MaterialTheme.typography.bodySmall, color = TuxColors.TextTertiary)
+                                }
+                                repo.myWorlds.forEach { w ->
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(w.name, fontWeight = FontWeight.Bold, color = TuxColors.TextPrimary)
+                                            Text("Creator • ${w.status} • ${w.memberCount} Avatars", style = MaterialTheme.typography.labelSmall, color = TuxColors.TextTertiary)
+                                        }
+                                        TextButton(onClick = { onOpenWorld(w.id) }) { Text("Open", color = TuxColors.AccentCyan) }
+                                    }
+                                }
+                                repo.myAvatars.forEach { a ->
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text("${a.avatarName} in ${a.worldName}", fontWeight = FontWeight.SemiBold, color = TuxColors.TextPrimary, fontSize = 13.sp)
+                                            Text(
+                                                "${a.roleName ?: "Pending"} • ${if (a.isIdentityRevealed) "Revealed" else "Anonymous"}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = TuxColors.TextTertiary
+                                            )
+                                        }
+                                        TextButton(onClick = { onOpenWorld(a.worldId) }) { Text("Enter", color = TuxColors.AccentGold) }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1293,8 +1405,14 @@ fun DomainTab(
                                         },
                                         shape = RoundedCornerShape(TuxRadius.pill),
                                         colors = ButtonDefaults.buttonColors(containerColor = TuxColors.AccentGold, contentColor = TuxColors.CanvasBlack)
-                                    ) { Text("Rename") }
+                                    ) { Text(if (isFreeRename) "Rename (Free)" else "Rename ($renameDpCost DP)", fontSize = 12.sp) }
                                 }
+                                Text(
+                                    if (isFreeRename) "Your first rename is free. After that: $renameDpCost DP or $renameAngelThreshold Angels."
+                                    else "Cost: $renameDpCost DP or $renameAngelThreshold Angels threshold.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TuxColors.TextTertiary
+                                )
                             }
                         }
                     }
@@ -1332,6 +1450,24 @@ fun DomainTab(
                                     options = listOf("PUBLIC" to "Public", "NEIGHBORS" to "Neighbors", "PRIVATE" to "Private"),
                                     selectedKey = profileVis,
                                     onSelect = { profileVis = it }
+                                )
+                                Text("Concepts Visibility", style = MaterialTheme.typography.labelSmall, color = TuxColors.TextSecondary)
+                                TuxSegmentedPillRow(
+                                    options = listOf("PUBLIC" to "Public", "NEIGHBORS" to "Neighbors", "PRIVATE" to "Private"),
+                                    selectedKey = conceptVis,
+                                    onSelect = { conceptVis = it }
+                                )
+                                Text("Worlds Visibility", style = MaterialTheme.typography.labelSmall, color = TuxColors.TextSecondary)
+                                TuxSegmentedPillRow(
+                                    options = listOf("PUBLIC" to "Public", "NEIGHBORS" to "Neighbors", "PRIVATE" to "Private"),
+                                    selectedKey = worldVis,
+                                    onSelect = { worldVis = it }
+                                )
+                                Text("Angel Count Visibility", style = MaterialTheme.typography.labelSmall, color = TuxColors.TextSecondary)
+                                TuxSegmentedPillRow(
+                                    options = listOf("PUBLIC" to "Public", "NEIGHBORS" to "Neighbors", "PRIVATE" to "Private"),
+                                    selectedKey = followerVis,
+                                    onSelect = { followerVis = it }
                                 )
                                 Text("Videos Visibility", style = MaterialTheme.typography.labelSmall, color = TuxColors.TextSecondary)
                                 TuxSegmentedPillRow(
@@ -1375,7 +1511,8 @@ fun DomainTab(
                                             onNotify(
                                                 repo.updateDomainProfile(
                                                     editBio, avatarUrl, coverUrl, auraTheme, profileVis, allowPm,
-                                                    videoVis, likedVis, echoVis, followingVis, commentVis, activityVis
+                                                    videoVis, likedVis, echoVis, followingVis, commentVis, activityVis,
+                                                    conceptVis, worldVis, followerVis
                                                 )
                                             )
                                         }
@@ -1416,10 +1553,19 @@ fun DivinePowerTab(repo: UniverseRepository, onBack: () -> Unit, onNotify: (Stri
     val scope = rememberCoroutineScope()
     val me = repo.currentGod.value ?: return
     val recipients = repo.fypGods.filter { it.id != me.id }
+    val giftPolicy = repo.giftPolicy.value
+    val minSpend = (giftPolicy["min_spend"] as? Number)?.toDouble() ?: 1.0
+    val maxPerTx = (giftPolicy["max_per_tx"] as? Number)?.toDouble() ?: 100.0
+    val multiplier = (giftPolicy["multiplier"] as? Number)?.toDouble() ?: 10.0
+    val dailyCap = (giftPolicy["daily_cap"] as? Number)?.toDouble() ?: 500.0
     var selectedIdx by remember { mutableIntStateOf(0) }
     var showRecipientPicker by remember { mutableStateOf(false) }
     var spendText by remember { mutableStateOf("10") }
+    var giftNote by remember { mutableStateOf("") }
+    var sendingGift by remember { mutableStateOf(false) }
+    var purchasingPkg by remember { mutableStateOf<String?>(null) }
     val previewSpend = spendText.toDoubleOrNull() ?: 0.0
+    val purchaseContext = LocalContext.current
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(TuxColors.BaseSurface),
@@ -1431,61 +1577,105 @@ fun DivinePowerTab(repo: UniverseRepository, onBack: () -> Unit, onNotify: (Stri
                 Text("← Back to Domain", color = TuxColors.AccentCyan)
             }
 
-            // Buy DP Section (Part 14)
+            // Styled Balance & Daily Cap Card
+            TuxCard(modifier = Modifier.fillMaxWidth(), borderColor = TuxColors.AccentGold.copy(alpha = 0.55f)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column {
+                        Text("DIVINE POWER BALANCE", style = MaterialTheme.typography.labelSmall, color = TuxColors.TextTertiary)
+                        Text("${String.format("%.1f", me.dpBalance)} DP", style = MaterialTheme.typography.headlineSmall, color = TuxColors.AccentGold, fontWeight = FontWeight.ExtraBold)
+                    }
+                    TuxBadge(
+                        text = "Daily Cap: ${dailyCap.toInt()} DP",
+                        textColor = TuxColors.AccentCyan,
+                        containerColor = TuxColors.AccentCyanDim
+                    )
+                }
+            }
+
+            // Buy DP Section (Dynamic server-verified packages, test-mode only)
             TuxCard(modifier = Modifier.fillMaxWidth(), borderColor = TuxColors.AccentGold) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = TuxColors.AccentGold)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Buy Divine Power (DP)", style = MaterialTheme.typography.titleMedium, color = TuxColors.AccentGold)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = TuxColors.AccentGold)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Buy Divine Power (DP)", style = MaterialTheme.typography.titleMedium, color = TuxColors.AccentGold)
+                        }
+                        TuxBadge(
+                            text = when {
+                                repo.dpLiveKeyBlocked.value -> "Live Key Blocked"
+                                repo.dpProviderConfigured.value -> "Test Mode Ready"
+                                else -> "PENDING Only"
+                            },
+                            textColor = if (repo.dpProviderConfigured.value) TuxColors.SuccessEmerald else TuxColors.WarningCoral,
+                            containerColor = TuxColors.FillSubtle
+                        )
                     }
                     Text(
-                        "Purchase celestial DP packages using local PHP payment methods. Verified server-side crediting upon payment.",
+                        "DP is credited ONLY after a signed server-side test webhook confirms payment. Orders stay PENDING until verified.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TuxColors.TextSecondary
                     )
-                    val dpPackages = listOf(
-                        Triple("DP_10K", "10,000 DP", "₱100 PHP"),
-                        Triple("DP_50K", "50,000 DP", "₱450 PHP (10% Bonus)"),
-                        Triple("DP_100K", "100,000 DP", "₱800 PHP (20% Bonus)")
-                    )
-                    dpPackages.forEach { (pkgId, title, price) ->
-                        val purchaseContext = LocalContext.current
-                        OutlinedButton(
-                            onClick = {
-                                scope.launch {
-                                    runCatching {
-                                        val res = ApiClient.service.initiateDpPurchase(mapOf("package_id" to pkgId))
-                                        val checkoutUrl = res["checkout_url"]?.toString()?.takeIf { it.isNotBlank() }
-                                        if (checkoutUrl != null) {
-                                            purchaseContext.startActivity(
-                                                Intent(Intent.ACTION_VIEW, Uri.parse(checkoutUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                            )
-                                            onNotify("Payment checkout opened. DP will be credited only after verified payment confirmation.")
-                                        } else {
-                                            onNotify(res["message"]?.toString() ?: "Purchase order created and awaiting verified payment.")
+                    if (repo.dpPackages.isEmpty()) {
+                        Text("No DP packages loaded from server yet.", style = MaterialTheme.typography.bodySmall, color = TuxColors.TextTertiary)
+                    } else {
+                        repo.dpPackages.forEach { pkg ->
+                            val isBusy = purchasingPkg == pkg.packageId
+                            OutlinedButton(
+                                onClick = {
+                                    if (purchasingPkg != null) return@OutlinedButton
+                                    scope.launch {
+                                        purchasingPkg = pkg.packageId
+                                        runCatching {
+                                            val res = ApiClient.service.initiateDpPurchase(mapOf("package_id" to pkg.packageId))
+                                            val checkoutUrl = res["checkout_url"]?.toString()?.takeIf { it.isNotBlank() }
+                                            if (checkoutUrl != null) {
+                                                purchaseContext.startActivity(
+                                                    Intent(Intent.ACTION_VIEW, Uri.parse(checkoutUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                )
+                                                onNotify("Test checkout opened. DP credits only after verified payment webhook.")
+                                            } else {
+                                                onNotify(res["message"]?.toString() ?: "Purchase order recorded as PENDING.")
+                                            }
+                                            repo.refreshAllLive()
+                                        }.onFailure { onNotify(it.message ?: "Failed to initiate purchase") }
+                                        purchasingPkg = null
+                                    }
+                                },
+                                enabled = purchasingPkg == null,
+                                shape = RoundedCornerShape(TuxRadius.pill),
+                                border = BorderStroke(1.dp, TuxColors.AccentGold.copy(alpha = 0.6f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(horizontalAlignment = Alignment.Start) {
+                                        Text(
+                                            pkg.title.ifBlank { "${pkg.dpAmount.toInt()} DP" },
+                                            fontWeight = FontWeight.Bold,
+                                            color = TuxColors.TextPrimary
+                                        )
+                                        if (pkg.description.isNotBlank()) {
+                                            Text(pkg.description, fontSize = 10.sp, color = TuxColors.TextTertiary)
                                         }
-                                    }.onFailure { onNotify(it.message ?: "Failed to initiate purchase") }
+                                    }
+                                    Text(
+                                        if (isBusy) "Creating…" else "₱${String.format("%.2f", pkg.phpAmount)} PHP",
+                                        fontWeight = FontWeight.Bold,
+                                        color = TuxColors.AccentGold
+                                    )
                                 }
-                            },
-                            shape = RoundedCornerShape(TuxRadius.pill),
-                            border = BorderStroke(1.dp, TuxColors.AccentGold.copy(alpha = 0.6f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Text(title, fontWeight = FontWeight.Bold, color = TuxColors.TextPrimary)
-                                Text(price, fontWeight = FontWeight.Bold, color = TuxColors.AccentGold)
                             }
                         }
                     }
                 }
             }
 
+            // 10:100 Gift Engine with caps, blessing note & breakdown
             TuxCard(modifier = Modifier.fillMaxWidth(), borderColor = TuxColors.AccentGold.copy(alpha = 0.35f)) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("10:100 DP Gifting Engine", style = MaterialTheme.typography.titleMedium, color = TuxColors.AccentGold)
                     Text(
-                        "Spend ${previewSpend.toInt()} DP → Recipient receives ${(previewSpend * 10).toInt()} DP (+${(previewSpend * 9).toInt()} newly issued).",
+                        "Spend ${String.format("%.0f", previewSpend)} DP → Recipient receives ${String.format("%.0f", previewSpend * multiplier)} DP (+${String.format("%.0f", previewSpend * (multiplier - 1.0))} newly issued).",
                         style = MaterialTheme.typography.bodySmall,
                         color = TuxColors.TextSecondary
                     )
@@ -1499,16 +1689,66 @@ fun DivinePowerTab(repo: UniverseRepository, onBack: () -> Unit, onNotify: (Stri
                         ) {
                             Text("Recipient: ${target.godname}  (Change)")
                         }
-                        OutlinedTextField(value = spendText, onValueChange = { spendText = it }, label = { Text("Spend DP") }, colors = tuxTextFieldColors(), modifier = Modifier.fillMaxWidth(), singleLine = true)
+                        OutlinedTextField(
+                            value = spendText,
+                            onValueChange = { spendText = it },
+                            label = { Text("Spend DP (${minSpend.toInt()}–${maxPerTx.toInt()})") },
+                            colors = tuxTextFieldColors(),
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true
+                        )
+                        OutlinedTextField(
+                            value = giftNote,
+                            onValueChange = { giftNote = it },
+                            label = { Text("Blessing Note (optional)") },
+                            colors = tuxTextFieldColors(),
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true
+                        )
                         Button(
                             onClick = {
-                                val amt = spendText.toDoubleOrNull() ?: 0.0
-                                scope.launch { onNotify(repo.sendGift10x(target, amt)) }
+                                if (sendingGift) return@Button
+                                val amt = spendText.toDoubleOrNull()
+                                if (amt == null || amt < minSpend || amt > maxPerTx) {
+                                    onNotify("Enter a valid DP amount between ${minSpend.toInt()} and ${maxPerTx.toInt()}.")
+                                    return@Button
+                                }
+                                scope.launch {
+                                    sendingGift = true
+                                    onNotify(repo.sendGift10x(target, amt, giftNote))
+                                    giftNote = ""
+                                    sendingGift = false
+                                }
                             },
+                            enabled = !sendingGift,
                             shape = RoundedCornerShape(TuxRadius.pill),
                             colors = ButtonDefaults.buttonColors(containerColor = TuxColors.AccentGold, contentColor = TuxColors.CanvasBlack),
                             modifier = Modifier.fillMaxWidth().height(TuxSpacing.ButtonHeight)
-                        ) { Text("Send 10:100 Blessing", fontWeight = FontWeight.Bold) }
+                        ) { Text(if (sendingGift) "Sending Blessing…" else "Send 10:100 Blessing", fontWeight = FontWeight.Bold) }
+                    }
+                }
+            }
+        }
+        if (repo.dpOrders.isNotEmpty()) {
+            item {
+                Text("Purchase History (${repo.dpOrders.size})", style = MaterialTheme.typography.titleSmall, color = TuxColors.TextSecondary)
+            }
+            items(repo.dpOrders, key = { it.orderId }) { ord ->
+                TuxCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(12.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("${ord.dpAmount.toInt()} DP • ₱${String.format("%.2f", ord.phpAmount)}", fontWeight = FontWeight.Bold, color = TuxColors.TextPrimary)
+                            Text("${ord.paymentProvider} • ${ord.createdAt.take(16).replace("T", " ")}", style = MaterialTheme.typography.labelSmall, color = TuxColors.TextTertiary)
+                        }
+                        TuxBadge(
+                            text = ord.status,
+                            textColor = when (ord.status) {
+                                "COMPLETED" -> TuxColors.SuccessEmerald
+                                "REFUNDED", "FAILED" -> TuxColors.WarningCoral
+                                else -> TuxColors.AccentGold
+                            },
+                            containerColor = TuxColors.FillSubtle
+                        )
                     }
                 }
             }
@@ -1521,11 +1761,11 @@ fun DivinePowerTab(repo: UniverseRepository, onBack: () -> Unit, onNotify: (Stri
                 Text(tx.type, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge, color = TuxColors.TextPrimary)
                 if (tx.note.isNotBlank()) Text(tx.note, style = MaterialTheme.typography.bodySmall, color = TuxColors.TextSecondary)
                 Spacer(Modifier.height(4.dp))
-                Text(
-                    "Debit: -${tx.senderDebit}  •  Credit: +${tx.recipientCredit}  •  Issued: ${tx.newlyIssued}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TuxColors.AccentCyan
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (tx.senderDebit > 0) Text("-${tx.senderDebit} DP", style = MaterialTheme.typography.labelSmall, color = TuxColors.WarningCoral, fontWeight = FontWeight.Bold)
+                    if (tx.recipientCredit > 0) Text("+${tx.recipientCredit} DP", style = MaterialTheme.typography.labelSmall, color = TuxColors.SuccessEmerald, fontWeight = FontWeight.Bold)
+                    if (tx.newlyIssued > 0) Text("Issued: +${tx.newlyIssued}", style = MaterialTheme.typography.labelSmall, color = TuxColors.AccentGold)
+                }
             }
         }
     }
@@ -1594,8 +1834,15 @@ fun UniversalSearchDialog(
                 )
                 LazyColumn(modifier = Modifier.heightIn(max = 280.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     results?.let { res ->
+                        val empty = res.gods.isEmpty() && res.concepts.isEmpty() && res.worlds.isEmpty() && res.tales.isEmpty() && res.heavenlyPosts.isEmpty()
+                        if (empty) {
+                            item { Text("No results found for \"${query.trim()}\".", color = TuxColors.TextTertiary, style = MaterialTheme.typography.bodySmall) }
+                        }
                         items(res.gods) { g ->
                             Text("✦ ${g.godname} (${g.resolvedConcept})", color = TuxColors.AccentGold, modifier = Modifier.fillMaxWidth().clickable { onOpenGod(g.id) }.padding(vertical = 2.dp))
+                        }
+                        items(res.concepts) { c ->
+                            Text("◆ Concept: ${c.name} (${c.category})", color = TuxColors.AccentCyan, modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp))
                         }
                         items(res.worlds) { w ->
                             Text("World: ${w.name}", color = TuxColors.AccentCyan, modifier = Modifier.fillMaxWidth().clickable { onOpenWorld(w.id) }.padding(vertical = 2.dp))
@@ -1687,6 +1934,8 @@ fun GodProfileDialog(
     var profile by remember { mutableStateOf<GodProfileResponse?>(null) }
     var profileTab by remember { mutableStateOf("OVERVIEW") }
     var pmText by remember { mutableStateOf("") }
+    var showReportBox by remember { mutableStateOf(false) }
+    var reportReason by remember { mutableStateOf("") }
 
     LaunchedEffect(godId) {
         profile = runCatching { ApiClient.service.getGodProfile(godId) }.getOrNull()
@@ -1802,7 +2051,21 @@ fun GodProfileDialog(
                             Spacer(Modifier.width(10.dp))
                             Column {
                                 Text(data.god.domainName, color = TuxColors.AccentGold, fontWeight = FontWeight.Bold)
-                                Text("${data.god.dpBalance} DP • ${data.god.neighborCount} Neighbors", style = MaterialTheme.typography.labelSmall, color = TuxColors.TextSecondary)
+                                Text(
+                                    "${data.god.dpBalance.toInt()} DP • ${data.god.angelCount} Angels • ${data.god.neighborCount} Neighbors",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TuxColors.TextSecondary
+                                )
+                                Text(
+                                    buildString {
+                                        append(data.god.auraTheme.replace("_", " "))
+                                        if (!data.god.isOnline && !data.god.lastSeenAt.isNullOrBlank()) {
+                                            append(" • Last seen ${data.god.lastSeenAt.take(16).replace("T", " ")}")
+                                        }
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TuxColors.TextTertiary
+                                )
                             }
                         }
                         if (data.god.bio.isNotBlank()) {
@@ -1828,6 +2091,23 @@ fun GodProfileDialog(
 
                     when (profileTab) {
                         "OVERVIEW" -> {
+                            if (data.concepts.isNotEmpty() || data.angelContributedConcepts.isNotEmpty()) {
+                                item { Text("Concepts & Lineage", fontWeight = FontWeight.Bold, color = TuxColors.AccentGold) }
+                                item {
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        items(data.concepts) { c ->
+                                            TuxBadge(text = c.name, textColor = TuxColors.AccentGold, containerColor = TuxColors.AccentGoldDim)
+                                        }
+                                        items(data.angelContributedConcepts) { ac ->
+                                            TuxBadge(
+                                                text = "${ac["concept_name"] ?: "Concept"} (Angel)",
+                                                textColor = TuxColors.AccentCyan,
+                                                containerColor = TuxColors.AccentCyanDim
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                             if (data.worlds.isNotEmpty()) {
                                 item { Text("Public Worlds", fontWeight = FontWeight.Bold, color = TuxColors.AccentCyan) }
                                 items(data.worlds) { w ->
@@ -1931,6 +2211,53 @@ fun GodProfileDialog(
                                     },
                                     shape = RoundedCornerShape(TuxRadius.pill)
                                 ) { Text("Send") }
+                            }
+                            Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = {
+                                        scope.launch {
+                                            val msg = if (data.relationship.isBlocked) repo.unblockGod(godId) else repo.blockGod(godId)
+                                            onNotify(msg)
+                                            profile = runCatching { ApiClient.service.getGodProfile(godId) }.getOrNull()
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(TuxRadius.pill),
+                                    modifier = Modifier.weight(1f)
+                                ) { Text(if (data.relationship.isBlocked) "Unblock" else "Block", color = TuxColors.WarningCoral, fontSize = 11.sp) }
+                                OutlinedButton(
+                                    onClick = { showReportBox = !showReportBox },
+                                    shape = RoundedCornerShape(TuxRadius.pill),
+                                    modifier = Modifier.weight(1f)
+                                ) { Text("Report", color = TuxColors.TextSecondary, fontSize = 11.sp) }
+                            }
+                            if (showReportBox) {
+                                Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    OutlinedTextField(
+                                        value = reportReason,
+                                        onValueChange = { reportReason = it },
+                                        placeholder = { Text("Reason…") },
+                                        singleLine = true,
+                                        colors = tuxTextFieldColors(),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Button(
+                                        onClick = {
+                                            if (reportReason.isBlank()) return@Button
+                                            scope.launch {
+                                                runCatching {
+                                                    ApiClient.service.submitReport(
+                                                        mapOf("target_type" to "GOD", "target_id" to godId, "reason" to reportReason.trim())
+                                                    )
+                                                }.onSuccess {
+                                                    onNotify("Report submitted to Guardians.")
+                                                    reportReason = ""
+                                                    showReportBox = false
+                                                }.onFailure { onNotify(it.message ?: "Report failed.") }
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(TuxRadius.pill)
+                                    ) { Text("Submit") }
+                                }
                             }
                         }
                     }

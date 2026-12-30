@@ -266,3 +266,23 @@
 - **Platform difference:** 9
 
 > *Notes on Web-only issues identified during audit:* While Web is the source of truth, a small set of genuine Web bugs/missing Android-origin features were also documented above (`App.jsx` notification click `ReferenceError`, `WhisperCallModal.jsx` missing camera flip & unrendered `errorMsg`, `GameArcadeView.jsx` leaderboard scope missing `game_id`, `ActivityHistoryView.jsx` hidden date filter leak & Enter key, `HeavenlyView.jsx` dropped `replyTo` & unrendered reactions, `InstagramView.jsx` carousel type desync, `FacebookModeView.jsx` story click opens profile & hardcoded report reason, `YouTubeMusicPlayer.jsx` dead mute/volume, `ShortsFeedView.jsx` missing Echo/Save/Share, `PantheonFeedView.jsx` missing Classic Live strip, `styles.css` undefined `--text-primary`, `AdminView.jsx` missing `try/catch` & resolution note input). Each will be addressed cleanly in the corresponding chunk.
+
+---
+
+## Implementation Status Update — 2026-12-30
+
+The original table above is preserved as the Phase 1 read-only baseline. Subsequent implementation status:
+
+- **Chunks 1–5 (Committed in `24b386c`):** Auth, Shell, Tokens, Cleartext Config, Classic Feed, Discover, Instagram Mode, Pantheon Mode, Whispers (attachments/edit/delete-scope/reactions/read-receipts), Live (host mic toggle, viewer mute, 4-tier gift tray, OBS-RTMP setup dialog), WhisperCallManager (`speakerOn` reset, `CALL_ANSWER` `flushIce()`, `restartIce()`), and Worlds/Avatars/Tales/Media/Convo fixes.
+- **Chunk 6 (Completed & `assembleDebug` Verified):**
+  - Added [ConceptsScreen.kt](file:///C:/Users/ADMIN/Desktop/test/GODS_TALES/android/app/src/main/java/com/godstales/app/ui/screens/ConceptsScreen.kt) (dictionary, Approved Lineage Recipes, Synthesize combination, Propose concept).
+  - Domain: 11 privacy controls, rename policy cost hint + history, `My Worlds` / `My Avatars`, Pending World Invitations (Accept/Decline), Concepts navigation entry.
+  - Divine Power: dynamic `/dp/packages` + test-mode badge, balance card + daily cap badge, gift cap validation + Blessing Note + `UUID.randomUUID()` idempotency key + loading guard, color-coded ledger, Purchase History (Orders).
+  - Social: Remove Neighbor, DP follow-cost copy on Angels, `submission_note` + `1–500` DP task validation, Blocked Gods tab + Unblock.
+  - God Profile: Angels count, aura/last-seen text, Concepts & Angel-linked concepts, Block/Unblock + Report actions.
+  - Universal Search: Concepts results + `"No results found"` empty state.
+- **Chunk 7 (Completed & `assembleDebug` Verified):**
+  - Arcade: backend `listGames(category, q)` filtering, Deploy Game Concept dropdown / Version / Starter Template reload / `1–25` DP & `1–20` cap & required bundle validation, leaderboard badge count fix, up to 20 history entries with `outcome`.
+  - Activity History: friendly category labels, `to` date filter, My Live & Host Live Analytics filters, `%.1f DP` KPIs always visible, loading bar, timestamps, Story view icon.
+  - Admin Console: replaced broken `when (activeAdminTab)` fallthrough with all **13 dedicated categories** (Overview KPIs + Active Lives + Service Status, Users Suspend/Restore, Content/Concepts/Reports w/ error handling + resolution note, Policy JSON editors for allowlisted keys, Arcade decimal DP + `Suspend` label, DP Sovereign confirm + DP Orders `Mark Refunded`, Media `OD-10_MEDIA_LIMITS` editor, Live Streams, Notification status, Audit Logs).
+- **Also Added (2026-12-30):** Standalone `web/public/story.html` with Maya/InstaPay ₱150 QR card (`web/public/images/maya-qr.png` exact copy of `images/maya-qr.png`) and fail-closed PayMongo test-mode enforcement in `backend/src/routes/dp.js`.

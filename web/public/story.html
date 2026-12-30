@@ -1,0 +1,455 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Premium Story — GOD'S TALES</title>
+  <meta name="description" content="Unlock a Premium Story on GOD'S TALES via Maya, GCash, or InstaPay (₱150.00).">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #111111;
+      --surface: #181818;
+      --border: rgba(255, 255, 255, 0.14);
+      --text: #f5f5f5;
+      --muted: #b0b3b8;
+      --gold: #d4a017;
+      --story-size: 17px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+      font-size: 16px;
+      line-height: 1.5;
+      padding: 16px 16px 48px;
+    }
+    .container { max-width: 680px; margin: 0 auto; }
+    .nav {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+    .nav a, .tap-btn {
+      min-width: 44px;
+      min-height: 44px;
+      padding: 10px 12px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text);
+      text-decoration: none;
+      font-weight: 600;
+      border-radius: 10px;
+      cursor: pointer;
+      background: transparent;
+      border: 1px solid var(--border);
+      font-size: 14px;
+    }
+    .nav a:hover { text-decoration: underline; }
+    .tabular { font-variant-numeric: tabular-nums; }
+    .story-card {
+      background: #ffffff;
+      color: #111111;
+      border: 1px solid #e5e7eb;
+      border-radius: 12px;
+      padding: 24px 20px;
+      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+    }
+    .story-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    h1 {
+      margin: 0 0 4px;
+      font-size: 24px;
+      line-height: 1.25;
+      color: #111111;
+    }
+    .caption {
+      font-size: 13px;
+      color: #4b5563;
+      margin: 0;
+    }
+    .story-body {
+      font-size: var(--story-size);
+      line-height: 1.7;
+      color: #222222;
+      max-width: 680px;
+      margin: 12px auto 16px;
+    }
+    .text-size-controls {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .text-size-controls button {
+      min-width: 44px;
+      min-height: 44px;
+      padding: 10px;
+      border: 1px solid #d1d5db;
+      background: #f5f5f5;
+      color: #111111;
+      border-radius: 10px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 44px;
+      padding: 8px 14px;
+      border-radius: 12px;
+      font-size: 14px;
+      font-weight: 600;
+      border: 1px solid #d1d5db;
+      background: #f5f5f5;
+      color: #111111;
+      margin: 12px 0;
+    }
+    .status-green { background: #ecfdf5; border-color: #10b981; color: #065f46; }
+    .status-gray { background: #f3f4f6; border-color: #9ca3af; color: #374151; }
+    .status-yellow { background: #fefce8; border-color: #eab308; color: #854d0e; }
+    .status-red { background: #fef2f2; border-color: #ef4444; color: #991b1b; }
+    .dp-info {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      background: #f5f5f5;
+      border: 1px solid #e5e7eb;
+      border-radius: 12px;
+      padding: 12px;
+      margin: 12px 0;
+    }
+    .dp-badge {
+      display: inline-block;
+      min-width: 80px;
+      text-align: right;
+      padding: 6px 10px;
+      border-radius: 999px;
+      background: #2a2a2a;
+      color: #ffffff;
+      font-weight: 700;
+      font-size: 14px;
+      cursor: default;
+      font-variant-numeric: tabular-nums;
+    }
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      min-height: 44px;
+      padding: 12px 18px;
+      background: var(--gold);
+      color: #111111;
+      border: none;
+      border-radius: 12px;
+      font-size: 16px;
+      font-weight: 800;
+      cursor: pointer;
+      transition: transform 120ms ease, opacity 120ms ease;
+    }
+    .btn-primary:hover:not(:disabled) { opacity: 0.92; }
+    .btn-primary:active:not(:disabled) { transform: scale(0.98); }
+    .btn-primary:disabled {
+      background: #d1d5db;
+      color: #4b5563;
+      cursor: not-allowed;
+    }
+    .btn-secondary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 44px;
+      padding: 10px 16px;
+      background: #f5f5f5;
+      color: #111111;
+      border: 1px solid #d1d5db;
+      border-radius: 12px;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      text-decoration: none;
+    }
+    .btn-secondary:hover { text-decoration: underline; }
+    .btn-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+    .pay-card {
+      background: #ffffff;
+      color: #111111;
+      text-align: center;
+      padding: 20px;
+      border: 1px solid #d1d5db;
+      border-radius: 12px;
+      margin-top: 16px;
+    }
+    .pay-card img { width: 220px; height: 220px; object-fit: contain; }
+    .field-error, .disabled-reason {
+      color: #b91c1c;
+      font-size: 13px;
+      margin-top: 6px;
+      font-weight: 600;
+    }
+    .upload-label {
+      display: block;
+      text-align: left;
+      font-size: 14px;
+      font-weight: 700;
+      margin: 12px 0 4px;
+      color: #111111;
+    }
+    .file-input {
+      width: 100%;
+      min-height: 44px;
+      padding: 8px;
+      border: 1px solid #d1d5db;
+      border-radius: 10px;
+      background: #f5f5f5;
+      color: #111111;
+    }
+    footer {
+      margin-top: 24px;
+      text-align: center;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    footer a { color: var(--muted); margin: 0 6px; text-decoration: none; }
+    footer a:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <nav class="nav">
+      <a href="/">← Back to Stories</a>
+      <div class="text-size-controls" aria-label="Story text size">
+        <button id="font-dec" type="button" aria-label="Decrease text size">A-</button>
+        <button id="font-inc" type="button" aria-label="Increase text size">A+</button>
+      </div>
+    </nav>
+
+    <main class="story-card">
+      <div class="story-header">
+        <div>
+          <h1>Unlock 1 Premium Story</h1>
+          <p class="caption">GOD'S TALES • <span id="story-count">1 Story</span></p>
+        </div>
+        <span class="dp-badge" id="rate-badge" title="10,000 DP = ₱100.00 (100 DP = ₱1.00)">15,000 DP</span>
+      </div>
+
+      <div id="ai-disclosure-banner" class="status-badge status-gray" role="status" hidden>
+        <span aria-hidden="true">🤖</span>
+        <span><strong>AI Account</strong> · This is an AI account, not a real person. Posted by Ex Machina AI.</span>
+      </div>
+
+      <div id="status-badge" class="status-badge status-gray" role="status">
+        <span aria-hidden="true">🔒</span>
+        <span id="status-text">Locked - ₱150.00 · Pay with Maya</span>
+      </div>
+
+      <p class="story-body" id="story-body">
+        Support the chronicle and unlock full access to 1 Premium Story.
+        Payments are verified manually via Maya / GCash / InstaPay receipt screenshot on our official Facebook page — no fake auto-unlocks.
+      </p>
+
+      <div class="dp-info">
+        <div>
+          <strong class="tabular" id="choice-text">Pay ₱150.00 OR Use 15,000 DP</strong>
+          <div class="caption">Rate: <span class="tabular">10,000 DP = ₱100.00</span> (100 DP = ₱1.00)</div>
+        </div>
+      </div>
+
+      <button
+        id="unlock-btn"
+        type="button"
+        class="btn-primary tabular"
+        aria-expanded="false"
+        aria-controls="maya-payment-panel"
+      >
+        Pay ₱150.00 with Maya
+      </button>
+
+      <div id="maya-payment-panel" hidden>
+        <div class="pay-card">
+          <h3 style="margin: 0 0 4px;">Pay with Maya / GCash - <span class="tabular" id="pay-heading-price">₱150.00</span></h3>
+          <p class="caption">Scan to pay for 1 Premium Story</p>
+          <img src="images/maya-qr.png" alt="Pay GOD'S TALES via InstaPay" width="220" height="220" decoding="async">
+          <p><b>@godstales</b><br>+63 *** *** 0039</p>
+          <p class="caption">
+            1. Scan with any bank / GCash / Maya<br>
+            2. Send <span class="tabular" id="pay-step-price">₱150.00</span><br>
+            3. Upload your receipt screenshot below, then send it to our Facebook page
+          </p>
+          <p class="caption">If QR doesn't scan, send to @godstales in Maya / GCash</p>
+
+          <form id="receipt-form" novalidate>
+            <label class="upload-label" for="receipt-file">Maya / GCash Receipt Screenshot (PNG/JPG/WebP, max 5 MB)</label>
+            <input id="receipt-file" class="file-input" type="file" accept="image/png,image/jpeg,image/webp">
+            <div id="receipt-error" class="field-error" role="alert" hidden></div>
+
+            <div class="btn-row">
+              <button id="send-receipt-btn" type="submit" class="btn-primary" disabled>Send Screenshot</button>
+              <button id="cancel-pay-btn" type="button" class="btn-secondary">Cancel Payment</button>
+            </div>
+            <div id="send-disabled-reason" class="disabled-reason">
+              Upload Maya receipt screenshot first to enable Pay
+            </div>
+          </form>
+
+          <div class="btn-row" style="justify-content:center; margin-top: 14px;">
+            <a id="fb-link" href="https://www.facebook.com/godstales" target="_blank" rel="noopener noreferrer" class="btn-secondary" style="background:#1877F2; color:#fff; border-color:#1877F2;">
+              Send Screenshot on Facebook
+            </a>
+            <a href="/" class="btn-secondary">Got It - Back to Stories</a>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <footer>
+      <a href="/legal/refund.html">Refund Policy</a> ·
+      <a href="/legal/privacy.html">Privacy</a> ·
+      <a href="/legal/terms.html">Terms</a>
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      var PREMIUM_PRICE = 150;
+      var DP_PER_PESO = 100;
+
+      function formatNumber(n) {
+        if (n == null || n === "") return "0";
+        var num = Number(n);
+        if (!isFinite(num)) return "0";
+        return num.toLocaleString("en-PH", { useGrouping: true, maximumFractionDigits: 0 });
+      }
+      function formatPeso(n) {
+        var num = Number(n);
+        var safe = isFinite(num) ? num : 0;
+        return "₱" + safe.toLocaleString("en-PH", { useGrouping: true, minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      }
+      function formatDP(n) {
+        var num = Number(n);
+        var safe = isFinite(num) ? num : 0;
+        var full = formatNumber(safe) + " DP";
+        if (Math.abs(safe) > 999999) {
+          return { text: (safe / 1000000).toLocaleString("en-PH", { maximumFractionDigits: 1 }) + "M DP", full: full };
+        }
+        return { text: full, full: full };
+      }
+      function formatStoryCount(n) {
+        var c = Math.max(0, Math.floor(Number(n) || 0));
+        return formatNumber(c) + (c === 1 ? " Story" : " Stories");
+      }
+
+      var priceText = formatPeso(PREMIUM_PRICE);
+      var dpObj = formatDP(PREMIUM_PRICE * DP_PER_PESO);
+      document.getElementById("unlock-btn").textContent = "Pay " + priceText + " with Maya";
+      document.getElementById("pay-heading-price").textContent = priceText;
+      document.getElementById("pay-step-price").textContent = priceText;
+      document.getElementById("choice-text").textContent = "Pay " + priceText + " OR Use " + dpObj.text;
+      document.getElementById("rate-badge").textContent = dpObj.text;
+      document.getElementById("rate-badge").title = dpObj.full + " (10,000 DP = ₱100.00)";
+      document.getElementById("story-count").textContent = formatStoryCount(1);
+
+      var btn = document.getElementById("unlock-btn");
+      var panel = document.getElementById("maya-payment-panel");
+      var cancelBtn = document.getElementById("cancel-pay-btn");
+      var fileInput = document.getElementById("receipt-file");
+      var fileErr = document.getElementById("receipt-error");
+      var sendBtn = document.getElementById("send-receipt-btn");
+      var disabledReason = document.getElementById("send-disabled-reason");
+      var statusBadge = document.getElementById("status-badge");
+      var statusText = document.getElementById("status-text");
+      var form = document.getElementById("receipt-form");
+
+      function setStatus(kind, icon, text) {
+        statusBadge.className = "status-badge status-" + kind;
+        statusBadge.firstElementChild.textContent = icon;
+        statusText.textContent = text;
+      }
+
+      function validateFile(showError) {
+        var file = fileInput.files && fileInput.files[0];
+        if (!file) {
+          sendBtn.disabled = true;
+          disabledReason.hidden = false;
+          if (showError) {
+            fileErr.textContent = "Please attach a Maya / GCash receipt screenshot (PNG, JPG, or WebP).";
+            fileErr.hidden = false;
+          }
+          return false;
+        }
+        var okType = /^image\/(png|jpeg|webp)$/i.test(file.type);
+        var okSize = file.size <= 5 * 1024 * 1024;
+        if (!okType || !okSize) {
+          sendBtn.disabled = true;
+          disabledReason.hidden = false;
+          if (showError) {
+            fileErr.textContent = !okType
+              ? "Invalid file type. Upload a PNG, JPG, or WebP screenshot."
+              : "Screenshot is too large (max 5 MB).";
+            fileErr.hidden = false;
+          }
+          return false;
+        }
+        fileErr.hidden = true;
+        sendBtn.disabled = false;
+        disabledReason.hidden = true;
+        return true;
+      }
+
+      btn.addEventListener("click", function () {
+        panel.hidden = false;
+        btn.setAttribute("aria-expanded", "true");
+        panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      });
+      cancelBtn.addEventListener("click", function () {
+        panel.hidden = true;
+        btn.setAttribute("aria-expanded", "false");
+        setStatus("gray", "🔒", "Locked - " + priceText + " · Pay with Maya");
+      });
+      fileInput.addEventListener("blur", function () { validateFile(true); });
+      fileInput.addEventListener("change", function () { validateFile(false); });
+      form.addEventListener("submit", function (e) {
+        e.preventDefault();
+        if (!validateFile(true)) return;
+        setStatus("yellow", "🟡", "Pending - Waiting for screenshot · Send Screenshot");
+        document.getElementById("fb-link").focus();
+      });
+
+      // Show AI disclosure banner/badge when story authorType=ai
+      var params = new URLSearchParams(window.location.search);
+      if ((params.get("authorType") || params.get("author") || "").toLowerCase() === "ai") {
+        var aiBanner = document.getElementById("ai-disclosure-banner");
+        if (aiBanner) aiBanner.hidden = false;
+        var cap = document.querySelector(".story-card .caption");
+        if (cap) cap.innerHTML = cap.innerHTML + ' · <strong>🤖 AI</strong> · Posted by Ex Machina AI';
+      }
+
+      // A+ / A- readable text sizing for outdoor & church readers
+      var storySize = Number(localStorage.getItem("gt_story_font_size") || 17);
+      function applySize() {
+        storySize = Math.min(26, Math.max(15, storySize));
+        document.documentElement.style.setProperty("--story-size", storySize + "px");
+        try { localStorage.setItem("gt_story_font_size", String(storySize)); } catch (_) {}
+      }
+      applySize();
+      document.getElementById("font-inc").addEventListener("click", function () { storySize += 2; applySize(); });
+      document.getElementById("font-dec").addEventListener("click", function () { storySize -= 2; applySize(); });
+    })();
+  </script>
+</body>
+</html>

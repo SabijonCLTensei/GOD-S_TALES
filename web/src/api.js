@@ -329,6 +329,8 @@ export const api = {
   addHeavenlyPostComment: (postId, body) =>
     request(`/heavenly/posts/${postId}/comments`, { method: "POST", body: JSON.stringify({ body }) }),
   deleteHeavenlyPost: (postId) => request(`/heavenly/posts/${postId}`, { method: "DELETE" }),
+  setHideAiAccounts: (hide_ai_accounts) =>
+    request("/ex-machina-personas/preferences/hide-ai", { method: "PATCH", body: JSON.stringify({ hide_ai_accounts: Boolean(hide_ai_accounts) }) }),
 
   // Celestial Game PaaS
   listGames: (params = {}) => {

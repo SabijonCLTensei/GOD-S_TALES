@@ -6,6 +6,7 @@ import {
 import { api, resolveMediaUrl } from "../api";
 import MediaUploadPicker from "./MediaUploadPicker";
 import { formatRelativeTime, getConceptGradient, getInitials } from "../utils/cosmicArt";
+import { formatDPText, formatNumber } from "../utils/format";
 
 export default function InstagramView({
   activeGod,
@@ -286,11 +287,11 @@ export default function InstagramView({
             <span style={{ fontSize: "0.72rem", color: "var(--text-muted)" }}>Your Story</span>
           </button>
 
-          {liveStreams.map((ls) => (
+          {liveStreams.map((ls, idx) => (
             <button key={`live-${ls.stream_id}`} type="button" className="story-item" onClick={() => onWatchLive(ls)}>
               <div className="story-ring" style={{ background: "linear-gradient(135deg, #fe2c55, #f59e0b)", position: "relative" }}>
                 <div className="story-ring-inner" style={{ background: getConceptGradient("Fire").background }}>
-                  {ls.host_avatar_url ? <img src={resolveMediaUrl(ls.host_avatar_url)} alt="" className="avatar-img" /> : getInitials(ls.host_godname)}
+                  {ls.host_avatar_url ? <img src={resolveMediaUrl(ls.host_avatar_url)} alt="" width={52} height={52} loading={idx < 6 ? "eager" : "lazy"} decoding="async" className="avatar-img" /> : getInitials(ls.host_godname)}
                 </div>
                 <span style={{ position: "absolute", bottom: -4, left: "50%", transform: "translateX(-50%)", background: "#fe2c55", color: "#fff", fontSize: "0.58rem", fontWeight: 800, padding: "1px 5px", borderRadius: 4 }}>LIVE</span>
               </div>
@@ -298,11 +299,11 @@ export default function InstagramView({
             </button>
           ))}
 
-          {storyTrays.map((tray) => (
+          {storyTrays.map((tray, idx) => (
             <button key={tray.god_id} type="button" className="story-item" onClick={() => openStoryTray(tray)}>
               <div className="story-ring" style={{ background: tray.has_unseen ? "linear-gradient(135deg, #f59e0b, #ec4899, #8b5cf6)" : "var(--border-subtle)" }}>
                 <div className="story-ring-inner" style={{ background: getConceptGradient("Time").background }}>
-                  {tray.avatar_url ? <img src={resolveMediaUrl(tray.avatar_url)} alt="" className="avatar-img" /> : getInitials(tray.godname)}
+                  {tray.avatar_url ? <img src={resolveMediaUrl(tray.avatar_url)} alt="" width={52} height={52} loading={liveStreams.length + idx < 6 ? "eager" : "lazy"} decoding="async" className="avatar-img" /> : getInitials(tray.godname)}
                 </div>
               </div>
               <span style={{ fontSize: "0.72rem", color: "var(--text-high)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", width: "100%" }}>{tray.godname}</span>
@@ -330,7 +331,7 @@ export default function InstagramView({
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "0.7rem 0.9rem" }}>
                   <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", cursor: item.authorId ? "pointer" : "default" }} onClick={() => item.authorId && onOpenGod(item.authorId)}>
                     <div className="avatar-orb" style={{ width: 34, height: 34, background: getConceptGradient(item.concept).background }}>
-                      {item.authorAvatar ? <img src={resolveMediaUrl(item.authorAvatar)} alt="" className="avatar-img" /> : getInitials(item.authorName)}
+                      {item.authorAvatar ? <img src={resolveMediaUrl(item.authorAvatar)} alt="" width={36} height={36} loading="lazy" decoding="async" className="avatar-img" /> : getInitials(item.authorName)}
                     </div>
                     <div>
                       <div style={{ fontWeight: 700, fontSize: "0.88rem" }}>{item.authorName}</div>
@@ -354,7 +355,7 @@ export default function InstagramView({
                     item.isVideo ? (
                       <video src={slideUrl} controls playsInline preload="metadata" style={{ width: "100%", height: "auto", maxHeight: "75vh", objectFit: "contain", display: "block" }} />
                     ) : (
-                      <img src={slideUrl} alt={item.title || ""} loading="lazy" decoding="async" style={{ width: "100%", height: "auto", maxHeight: "75vh", objectFit: "contain", display: "block" }} />
+                      <img src={slideUrl} alt={item.title || ""} width={800} height={800} loading="lazy" decoding="async" style={{ width: "100%", height: "auto", maxHeight: "75vh", objectFit: "contain", display: "block" }} />
                     )
                   ) : (
                     <div style={{ padding: "2rem", textAlign: "center", background: getConceptGradient(item.concept).background, width: "100%", height: "100%", display: "flex", flexDirection: "column", justifyContent: "center" }}>
@@ -448,7 +449,7 @@ export default function InstagramView({
                 style={{ aspectRatio: "1 / 1", background: getConceptGradient(item.concept).background, position: "relative", overflow: "hidden", cursor: "pointer" }}
               >
                 {thumb && !item.isVideo ? (
-                  <img src={thumb} alt="" loading="lazy" decoding="async" style={{ width: "100%", height: "100%", objectFit: "contain", background: "#000" }} />
+                  <img src={thumb} alt="" width={300} height={300} loading="lazy" decoding="async" style={{ width: "100%", height: "100%", objectFit: "contain", background: "#000" }} />
                 ) : thumb && item.isVideo ? (
                   <video src={thumb} muted preload="none" playsInline style={{ width: "100%", height: "100%", objectFit: "contain", background: "#000" }} />
                 ) : (
@@ -535,16 +536,16 @@ export default function InstagramView({
       {subTab === "PROFILE" && (
         <div>
           <div className="card" style={{ display: "flex", gap: "1rem", alignItems: "center" }}>
-            <div className="avatar-orb" style={{ width: 68, height: 68, background: getConceptGradient("Time").background, border: "2px solid var(--gold)" }}>
-              {activeGod?.avatar_url ? <img src={resolveMediaUrl(activeGod.avatar_url)} alt="" className="avatar-img" /> : getInitials(activeGod?.godname)}
+            <div className="avatar-orb avatar-profile" style={{ background: getConceptGradient("Time").background }}>
+              {activeGod?.avatar_url ? <img src={resolveMediaUrl(activeGod.avatar_url)} alt={activeGod?.godname || "Avatar"} width={96} height={96} loading="lazy" decoding="async" className="avatar-img" /> : getInitials(activeGod?.godname)}
             </div>
             <div style={{ flex: 1 }}>
               <h3 style={{ margin: 0 }}>{activeGod?.godname}</h3>
-              <div style={{ fontSize: "0.82rem", color: "var(--text-muted)", margin: "0.25rem 0" }}>{activeGod?.domain_name}</div>
-              <div style={{ display: "flex", gap: "1rem", fontSize: "0.82rem" }}>
-                <span><strong>{myPosts.length}</strong> posts</span>
-                <span><strong>{dashboard?.stats?.angel_count || 0}</strong> angels</span>
-                <span><strong>{Number(activeGod?.dp_balance || 0).toFixed(0)}</strong> DP</span>
+              <div className="caption" style={{ margin: "0.25rem 0" }}>{activeGod?.domain_name}</div>
+              <div style={{ display: "flex", gap: "1rem", fontSize: "0.82rem", flexWrap: "wrap" }} className="tabular-nums">
+                <span><strong>{formatNumber(myPosts.length)}</strong> posts</span>
+                <span><strong>{formatNumber(dashboard?.stats?.angel_count || 0)}</strong> angels</span>
+                <span><strong>{formatDPText(activeGod?.dp_balance || 0)}</strong></span>
               </div>
             </div>
           </div>
@@ -557,7 +558,7 @@ export default function InstagramView({
               const thumb = item.slides[0] ? resolveMediaUrl(item.slides[0]) : "";
               return (
                 <div key={item.key} onClick={() => openComments(item)} style={{ aspectRatio: "1 / 1", background: getConceptGradient(item.concept).background, overflow: "hidden", cursor: "pointer" }}>
-                  {thumb && !item.isVideo ? <img src={thumb} alt="" loading="lazy" decoding="async" style={{ width: "100%", height: "100%", objectFit: "contain", background: "#000" }} /> : <div style={{ padding: "0.5rem", fontSize: "0.75rem" }}>{item.title || item.caption?.slice(0, 48)}</div>}
+                  {thumb && !item.isVideo ? <img src={thumb} alt="" width={300} height={300} loading="lazy" decoding="async" style={{ width: "100%", height: "100%", objectFit: "contain", background: "#000" }} /> : <div style={{ padding: "0.5rem", fontSize: "0.75rem" }}>{item.title || item.caption?.slice(0, 48)}</div>}
                 </div>
               );
             })}
